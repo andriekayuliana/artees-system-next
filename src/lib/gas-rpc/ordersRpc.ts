@@ -1,0 +1,1010 @@
+import { prisma } from '@/lib/prisma';
+import {
+  GasUser,
+  requireGasUser,
+  isOwnerOrAdminRole,
+  formatWibDateTime,
+  formatWibDateOnly,
+  formatWibCompactDate,
+  makeRand3,
+  logGasActivity,
+  getSettingJson,
+} from './context';
+
+function extractSuratJalanColors(text: string): string {
+  const s = String(text || '').toLowerCase();
+  const colors = ['hitam', 'putih', 'merah', 'biru', 'navy', 'kuning', 'hijau', 'abu', 'orange', 'ungu', 'pink', 'maroon', 'coklat', 'cream', 'tosca'];
+  const found = colors.filter((c) => s.includes(c));
+  return found.length > 0 ? found.map((c) => c.charAt(0).toUpperCase() + c.slice(1)).join(', ') : '';
+}
+
+function extractItemSizeStr(rawSize: string | null | undefined): string {
+  if (!rawSize) return '-';
+  const s = String(rawSize).trim();
+  if (!s) return '-';
+  if (s.startsWith('{') || s.startsWith('[')) {
+    try {
+      const obj = JSON.parse(s);
+      if (Array.isArray(obj)) {
+        return obj.map((x: any) => (x.ukuran || x.size || '') + (x.qty ? ':' + x.qty : '')).filter(Boolean).join(', ') || '-';
+      }
+      const keys = Object.keys(obj);
+      if (keys.length > 0) {
+        return keys.filter((k) => Number(obj[k]) > 0).map((k) => `${k} (${obj[k]})`).join(', ') || s;
+      }
+    } catch {
+      return s;
+    }
+  }
+  return s;
+}
+
+export async function handleGetOrders(filters: any, token?: string | null, cookieUser?: GasUser | null) {
+  await requireGasUser(token, cookieUser);
+
+  const search = filters?.search ? String(filters.search).toLowerCase().trim() : '';
+  const tipeFilter = filters?.tipe ? String(filters.tipe).toLowerCase().trim() : '';
+  const statusFilter = filters?.status ? String(filters.status).toLowerCase().trim() : '';
+  const statusBayarFilter = filters?.statusBayar ? String(filters.statusBayar).toLowerCase().trim() : '';
+  const pelangganFilter = filters?.pelanggan ? String(filters.pelanggan).toLowerCase().trim() : '';
+  const platformFilter = filters?.platform ? String(filters.platform).toLowerCase().trim() : '';
+  const dateFrom = filters?.dateFrom ? String(filters.dateFrom).trim().slice(0, 10) : '';
+  const dateTo = filters?.dateTo ? String(filters.dateTo).trim().slice(0, 10) : '';
+
+  const allOrders = await prisma.order.findMany({
+    where: { isDeleted: false },
+    orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }, { nomorOrder: 'desc' }],
+  });
+
+  const customerSet = new Set<string>();
+  const platformSet = new Set<string>();
+  const statusSet = new Set<string>();
+  const filtered: any[] = [];
+  let sumOrders = 0;
+  let sumPcs = 0;
+  let sumTagihan = 0;
+  let sumSisa = 0;
+
+  for (const r of allOrders) {
+    const tipeOrder = (r.tipeOrder || '').toLowerCase();
+    if (tipeFilter && tipeOrder !== tipeFilter) continue;
+
+    const rawPelanggan = (r.namaPelanggan || '').trim();
+    const rawPlatform = (r.platform || '').trim();
+    const rawStatus = (r.statusOrder || '').trim();
+    if (rawPelanggan) customerSet.add(rawPelanggan);
+    if (rawPlatform) platformSet.add(rawPlatform);
+    if (rawStatus) statusSet.add(rawStatus);
+
+    const statusOrder = rawStatus.toLowerCase();
+    const statusBayarLow = (r.statusBayar || '').trim().toLowerCase();
+    const noOrder = (r.nomorOrder || '').toLowerCase();
+    const pelanggan = rawPelanggan.toLowerCase();
+    const platformLow = rawPlatform.toLowerCase();
+    const akun = (r.akunToko || '').toLowerCase();
+    const noMp = (r.nomorMarketplace || '').toLowerCase();
+    const tglOrd = (r.tanggalOrder || '').trim().slice(0, 10);
+
+    if (statusFilter && statusOrder !== statusFilter) continue;
+    if (statusBayarFilter && statusBayarLow !== statusBayarFilter) continue;
+    if (pelangganFilter && pelanggan !== pelangganFilter) continue;
+    if (platformFilter && platformLow !== platformFilter) continue;
+    if (dateFrom && (!tglOrd || tglOrd < dateFrom)) continue;
+    if (dateTo && (!tglOrd || tglOrd > dateTo)) continue;
+
+    if (search) {
+      const match =
+        noOrder.includes(search) ||
+        pelanggan.includes(search) ||
+        akun.includes(search) ||
+        noMp.includes(search);
+      if (!match) continue;
+    }
+
+    const rowPcs = r.totalPcs || 0;
+    const rowTag = r.totalTagihan || 0;
+    const rowSisa = r.sisaTagihan || 0;
+    sumOrders++;
+    sumPcs += rowPcs;
+    sumTagihan += rowTag;
+    sumSisa += rowSisa;
+
+    filtered.push({
+      orderId: r.id,
+      nomorOrder: r.nomorOrder,
+      tipeOrder: r.tipeOrder,
+      tanggalOrder: r.tanggalOrder,
+      namaPelanggan: r.namaPelanggan,
+      nomorWa: r.nomorWa || '-',
+      platform: r.platform || 'Direct',
+      akunToko: r.akunToko || '-',
+      nomorMarketplace: r.nomorMarketplace || '-',
+      sumberPesanan: r.sumberPesanan || '-',
+      jenisPesanan: r.jenisPesanan || 'Full Order',
+      totalPcs: rowPcs,
+      totalTagihan: rowTag,
+      totalBayar: r.totalBayar || 0,
+      sisaTagihan: rowSisa,
+      statusBayar: r.statusBayar,
+      statusOrder: r.statusOrder,
+      deadline: r.deadline || '-',
+      catatan: r.catatan || '-',
+      createdAt: r.createdAt || '-',
+      createdBy: r.createdBy || '-',
+    });
+  }
+
+  let page = Math.max(1, filters?.page ? parseInt(filters.page, 10) : 1);
+  const pageSize = Math.min(200, Math.max(5, filters?.pageSize ? parseInt(filters.pageSize, 10) : 25));
+  const totalItems = filtered.length;
+  const totalPages = Math.ceil(totalItems / pageSize) || 1;
+  if (page > totalPages) page = totalPages;
+  const startIndex = (page - 1) * pageSize;
+
+  return {
+    items: filtered.slice(startIndex, startIndex + pageSize),
+    pagination: { page, pageSize, totalItems, totalPages },
+    summary: { totalOrders: sumOrders, totalPcs: sumPcs, totalTagihan: sumTagihan, totalSisa: sumSisa },
+    customers: Array.from(customerSet).sort(),
+    platforms: Array.from(platformSet).sort(),
+    statuses: Array.from(statusSet).sort(),
+  };
+}
+
+export async function handleGetOrderDetails(orderId: string, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+
+  const ord = await prisma.order.findFirst({
+    where: { OR: [{ id: orderId }, { nomorOrder: orderId }] },
+    include: {
+      items: true,
+      namesets: true,
+      payments: true,
+    },
+  });
+  if (!ord) throw new Error('Order tidak ditemukan: ' + orderId);
+
+  const desainMap = await getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {});
+  const canSeeFinance = isOwnerOrAdminRole(user.role);
+
+  const items = ord.items.map((it) => {
+    let sizeBreakdown: any = {};
+    try {
+      const raw = it.ukuran || '';
+      if (raw.startsWith('{')) sizeBreakdown = JSON.parse(raw);
+      else if (raw) sizeBreakdown = { ukuran: raw };
+    } catch {
+      sizeBreakdown = { ukuran: it.ukuran || 'L' };
+    }
+    let stageProgress = { sublim: false, qc: false, packing: false };
+    try {
+      if (it.stageProgress && it.stageProgress.startsWith('{')) {
+        stageProgress = JSON.parse(it.stageProgress);
+      }
+    } catch {}
+    return {
+      itemId: it.id,
+      desainSent: !!(ord.desainSent || desainMap[ord.id + '__' + it.id] || desainMap[ord.id]),
+      namaModel: it.namaModel,
+      jenisProduk: it.jenisProduk || 'Setelan',
+      bawahanType: it.bawahanType || 'Celana Pendek',
+      materialKain: it.materialKain || '-',
+      modelLengan: it.modelLengan || 'Pendek',
+      modelKerah: it.modelKerah || 'V-Neck Kerah Belah',
+      modelBawah: it.modelBawah || 'Standar',
+      warna: it.warna || 'Custom',
+      sizeBreakdown,
+      totalPcs: it.totalPcs || 0,
+      hargaSatuan: canSeeFinance ? it.hargaSatuan || 0 : 0,
+      subtotal: canSeeFinance ? it.subtotal || 0 : 0,
+      fotoDepan: it.fotoDepan || '',
+      fotoBelakang: it.fotoBelakang || '',
+      fotoKerah: it.fotoKerah || '',
+      fotoBawah: it.fotoBawah || '',
+      stageProgress,
+      catatanItem: it.catatanItem || '',
+    };
+  });
+
+  const ordTotalPcs = ord.totalPcs || 1;
+  const seenNs = new Set<string>();
+  const namesets: any[] = [];
+  for (const ns of ord.namesets) {
+    if (ordTotalPcs === 1) {
+      const k = `${(ns.namaPemain || '').trim()}|${(ns.nomorPunggung || '').trim()}|${(ns.ukuran || '').trim()}`.toLowerCase();
+      if (seenNs.has(k)) continue;
+      seenNs.add(k);
+    }
+    namesets.push({
+      namesetId: ns.id,
+      itemId: ns.itemId || '-',
+      namaPemain: ns.namaPemain || '-',
+      nomorPunggung: ns.nomorPunggung || '-',
+      ukuran: ns.ukuran || 'L (Dewasa)',
+      keterangan: ns.keterangan || '-',
+    });
+  }
+
+  const payments = canSeeFinance
+    ? ord.payments.map((p) => ({
+        paymentId: p.id,
+        nomorPayment: p.noPayment,
+        tanggal: p.tanggal,
+        tahap: p.tahap,
+        metode: p.metode,
+        nominal: p.nominal,
+        buktiUrl: p.buktiUrl || '-',
+        catatan: p.catatan || '-',
+        createdBy: p.createdBy || '-',
+      }))
+    : [];
+
+  const resData: any = {
+    orderId: ord.id,
+    nomorOrder: ord.nomorOrder,
+    tipeOrder: ord.tipeOrder,
+    tanggalOrder: ord.tanggalOrder,
+    namaPelanggan: ord.namaPelanggan,
+    nomorWa: ord.nomorWa || '-',
+    platform: ord.platform || 'Direct',
+    akunToko: ord.akunToko || '-',
+    nomorMarketplace: ord.nomorMarketplace || '-',
+    sumberPesanan: ord.sumberPesanan || '-',
+    jenisPesanan: ord.jenisPesanan || 'Full Order',
+    totalPcs: ord.totalPcs || 0,
+    hargaKotor: canSeeFinance ? ord.hargaKotor : null,
+    diskon: canSeeFinance ? ord.diskon : null,
+    biayaTambahan: canSeeFinance ? ord.biayaTambahan : null,
+    biayaAdminMarketplace: canSeeFinance ? ord.biayaAdminMarketplace : null,
+    totalTagihan: canSeeFinance ? ord.totalTagihan : null,
+    totalBayar: canSeeFinance ? ord.totalBayar : null,
+    sisaTagihan: canSeeFinance ? ord.sisaTagihan : null,
+    statusBayar: canSeeFinance ? ord.statusBayar : '-',
+    statusOrder: ord.statusOrder,
+    deadline: ord.deadline || '-',
+    catatan: ord.catatan || '-',
+    items,
+    namesets,
+    payments,
+  };
+  resData.order = {
+    orderId: ord.id,
+    nomorOrder: ord.nomorOrder,
+    tipeOrder: ord.tipeOrder,
+    tanggalOrder: ord.tanggalOrder,
+    namaPelanggan: ord.namaPelanggan,
+    nomorWa: ord.nomorWa || '-',
+    platform: ord.platform || 'Direct',
+    akunToko: ord.akunToko || '-',
+    nomorMarketplace: ord.nomorMarketplace || '-',
+    sumberPesanan: ord.sumberPesanan || '-',
+    jenisPesanan: ord.jenisPesanan || 'Full Order',
+    totalPcs: ord.totalPcs || 0,
+    totalTagihan: canSeeFinance ? ord.totalTagihan : null,
+    totalBayar: canSeeFinance ? ord.totalBayar : null,
+    sisaTagihan: canSeeFinance ? ord.sisaTagihan : null,
+    statusBayar: canSeeFinance ? ord.statusBayar : '-',
+    statusOrder: ord.statusOrder,
+    deadline: ord.deadline || '-',
+    catatan: ord.catatan || '-',
+  };
+  return resData;
+}
+
+export async function handleSaveOrder(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang berhak membuat atau mengubah pesanan.');
+  }
+
+  const now = formatWibDateTime();
+  const todayDateOnly = formatWibDateOnly();
+  const compactDate = formatWibCompactDate();
+  const isEdit = !!payload.orderId;
+
+  let existingOrder: any = null;
+  if (isEdit) {
+    existingOrder = await prisma.order.findFirst({
+      where: { OR: [{ id: payload.orderId }, { nomorOrder: payload.orderId }] },
+    });
+    if (!existingOrder) throw new Error('Order tidak ditemukan untuk diedit.');
+  }
+
+  const orderId = existingOrder ? existingOrder.id : 'ORD-ID-' + compactDate + '-' + Date.now().toString().slice(-6) + '-' + makeRand3();
+
+  let totalPcs = 0;
+  let hargaKotor = 0;
+  if (Array.isArray(payload.items) && payload.items.length > 0) {
+    for (const itm of payload.items) {
+      const itmPcs = parseInt(itm.totalPcs, 10) || 0;
+      const itmHarga = parseFloat(itm.hargaSatuan) || 0;
+      totalPcs += itmPcs;
+      hargaKotor += itmPcs * itmHarga;
+    }
+  } else {
+    totalPcs = parseInt(payload.totalPcs, 10) || 0;
+    hargaKotor = parseFloat(payload.hargaKotor) || 0;
+  }
+
+  const diskon = parseFloat(payload.diskon) || 0;
+  const biayaTambahan = parseFloat(payload.biayaTambahan) || 0;
+  const biayaAdminMp = parseFloat(payload.biayaAdminMarketplace) || 0;
+  const totalTagihan = hargaKotor - diskon + biayaTambahan + biayaAdminMp;
+  let totalBayar = payload.totalBayar !== undefined ? parseFloat(payload.totalBayar) || 0 : existingOrder ? existingOrder.totalBayar : 0;
+  const sisaTagihan = totalTagihan - totalBayar;
+  let statusBayar = 'Belum Bayar';
+  if (totalBayar >= totalTagihan && totalTagihan > 0) statusBayar = 'Lunas';
+  else if (totalBayar > 0) statusBayar = 'DP / Sebagian';
+
+  const itemsToSave: any[] = isEdit && payload.preserveItems ? [] : Array.isArray(payload.items) ? [...payload.items] : [];
+  if (itemsToSave.length === 0 && !(isEdit && payload.preserveItems)) {
+    itemsToSave.push({
+      namaModel: payload.namaModel || (payload.tipeOrder === 'Online' ? 'Jersey Custom Online' : 'Setelan Jersey Tim Pro'),
+      jenisProduk: payload.jenisProduk || (payload.tipeOrder === 'Online' ? 'Satuan' : 'Setelan Jersey + Celana'),
+      bawahanType: payload.bawahanType || 'Celana Pendek',
+      materialKain: payload.materialKain || 'Milano Dryfit Premium 160gsm',
+      modelLengan: payload.modelLengan || 'Pendek',
+      modelKerah: payload.modelKerah || 'V-Neck Kerah Belah',
+      modelBawah: payload.modelBawah || 'Standar',
+      warna: payload.warna || 'Custom',
+      totalPcs,
+      hargaSatuan: totalPcs > 0 ? hargaKotor / totalPcs : 0,
+      fotoDepan: payload.fotoDepanUrl || '',
+      fotoBelakang: payload.fotoBelakangUrl || '',
+      fotoKerah: payload.fotoKerahUrl || '',
+      fotoBawah: payload.fotoBawahUrl || '',
+      fotoDepanBase64: payload.fotoDepanBase64 || '',
+      fotoBelakangBase64: payload.fotoBelakangBase64 || '',
+      fotoKerahBase64: payload.fotoKerahBase64 || '',
+      fotoBawahBase64: payload.fotoBawahBase64 || '',
+    });
+  }
+
+  const uploadedByRef: Record<string, string> = {};
+  const resolvePhoto = (existingUrl: string, b64OrRef: string | undefined): string => {
+    if (!b64OrRef) return existingUrl;
+    const s = String(b64OrRef);
+    if (s.startsWith('@REF:')) return uploadedByRef[s.substring(5)] || existingUrl;
+    return s.startsWith('data:') || s.startsWith('http') ? s : `data:image/jpeg;base64,${s}`;
+  };
+
+  let nomorOrder = payload.nomorOrder || existingOrder?.nomorOrder;
+  if (!nomorOrder) {
+    const cnt = await prisma.order.count();
+    nomorOrder = 'ORD-' + compactDate + '-' + String(cnt + 1).padStart(4, '0');
+  }
+
+  const preparedItems: any[] = [];
+  const preparedNamesets: any[] = [];
+  let itemNamesetsWritten = 0;
+
+  itemsToSave.forEach((it, m) => {
+    const itmPcs = Math.max(1, parseInt(it.totalPcs, 10) || 1);
+    const itmHrg = parseFloat(it.hargaSatuan) || (totalPcs > 0 ? hargaKotor / totalPcs : 0);
+    const pDepan = resolvePhoto(it.fotoDepan || '', it.fotoDepanBase64);
+    if (it.fotoDepanRef && pDepan) uploadedByRef[it.fotoDepanRef] = pDepan;
+    const pBelakang = resolvePhoto(it.fotoBelakang || '', it.fotoBelakangBase64);
+    if (it.fotoBelakangRef && pBelakang) uploadedByRef[it.fotoBelakangRef] = pBelakang;
+    const pKerah = resolvePhoto(it.fotoKerah || '', it.fotoKerahBase64);
+    if (it.fotoKerahRef && pKerah) uploadedByRef[it.fotoKerahRef] = pKerah;
+    const pBawah = resolvePhoto(it.fotoBawah || '', it.fotoBawahBase64);
+    if (it.fotoBawahRef && pBawah) uploadedByRef[it.fotoBawahRef] = pBawah;
+
+    const wRaw = it.warna && it.warna !== 'Custom' && it.warna !== '-' ? String(it.warna).trim() : '';
+    const resolvedWarna = wRaw || extractSuratJalanColors((it.catatanItem || '') + ' ' + (payload.catatan || '')) || 'Custom';
+    const resolvedUkuran = it.ukuran || (it.sizeBreakdown ? JSON.stringify(it.sizeBreakdown) : 'Standar');
+    const unitItemId = it.itemId || `ITM-${compactDate}-${Math.floor(1000 + Math.random() * 9000)}-${m + 1}`;
+
+    preparedItems.push({
+      id: unitItemId,
+      orderId,
+      namaModel: it.namaModel || 'Jersey Custom',
+      jenisProduk: it.jenisProduk || 'Setelan',
+      bawahanType: it.bawahanType || 'Celana Pendek',
+      materialKain: it.materialKain || 'Milano Dryfit Premium 160gsm',
+      modelLengan: it.modelLengan || 'Pendek',
+      modelKerah: it.modelKerah || 'V-Neck Kerah Belah',
+      modelBawah: it.modelBawah || 'Standar',
+      warna: resolvedWarna,
+      ukuran: resolvedUkuran,
+      totalPcs: itmPcs,
+      hargaSatuan: itmHrg,
+      subtotal: Math.round(itmPcs * itmHrg),
+      fotoDepan: pDepan,
+      fotoBelakang: pBelakang,
+      fotoKerah: pKerah,
+      fotoBawah: pBawah,
+      stageProgress: '',
+      catatanItem: it.catatanItem || '',
+    });
+
+    if (it.namaPemain || it.noPunggung) {
+      for (let un = 0; un < itmPcs; un++) {
+        itemNamesetsWritten++;
+        preparedNamesets.push({
+          id: `NS-${compactDate}-${Math.floor(Math.random() * 100000)}-${m + 1}x${un + 1}-${Math.floor(Math.random() * 99)}`,
+          orderId,
+          itemId: unitItemId,
+          namaPemain: it.namaPemain || '',
+          nomorPunggung: it.noPunggung || '',
+          ukuran: it.ukuran || 'L (Dewasa)',
+          keterangan: it.keterangan || it.namaModel || '-',
+        });
+      }
+    } else {
+      for (let u = 0; u < itmPcs; u++) {
+        itemNamesetsWritten++;
+        preparedNamesets.push({
+          id: `NS-${compactDate}-${Math.floor(Math.random() * 100000)}-${m + 1}x${u + 1}-${Math.floor(Math.random() * 99)}`,
+          orderId,
+          itemId: unitItemId,
+          namaPemain: (it.namaModel || 'Jersey Custom') + (itmPcs > 1 ? ` #${u + 1}` : ''),
+          nomorPunggung: '-',
+          ukuran: resolvedUkuran,
+          keterangan: it.catatanItem || it.namaModel || '-',
+        });
+      }
+    }
+  });
+
+  if (itemNamesetsWritten === 0 && Array.isArray(payload.namesets) && payload.namesets.length > 0) {
+    payload.namesets.forEach((ns: any, nIdx: number) => {
+      preparedNamesets.push({
+        id: `NS-${compactDate}-${Math.floor(Math.random() * 100000)}-${nIdx}`,
+        orderId,
+        itemId: ns.itemId || '-',
+        namaPemain: ns.namaPemain || '',
+        nomorPunggung: ns.nomorPunggung || '',
+        ukuran: ns.ukuran || 'L',
+        keterangan: ns.keterangan || '-',
+      });
+    });
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (isEdit && existingOrder) {
+      await tx.order.update({
+        where: { id: orderId },
+        data: {
+          tanggalOrder: payload.tanggalOrder || existingOrder.tanggalOrder,
+          namaPelanggan: payload.namaPelanggan,
+          nomorWa: payload.nomorWa || '-',
+          platform: payload.platform || 'Direct',
+          akunToko: payload.akunToko || '-',
+          nomorMarketplace: payload.nomorMarketplace || '-',
+          sumberPesanan: payload.sumberPesanan || '-',
+          jenisPesanan: payload.jenisPesanan || 'Full Order',
+          totalPcs,
+          hargaKotor,
+          diskon,
+          biayaTambahan,
+          biayaAdminMarketplace: biayaAdminMp,
+          totalTagihan,
+          totalBayar,
+          sisaTagihan,
+          statusBayar,
+          deadline: payload.deadline || '-',
+          catatan: payload.catatan || '-',
+        },
+      });
+      if (!payload.preserveItems) {
+        await tx.orderItem.deleteMany({ where: { orderId } });
+        await tx.orderNameset.deleteMany({ where: { orderId } });
+      }
+    } else {
+      await tx.order.create({
+        data: {
+          id: orderId,
+          nomorOrder,
+          tipeOrder: payload.tipeOrder || 'Online',
+          tanggalOrder: payload.tanggalOrder || todayDateOnly,
+          namaPelanggan: payload.namaPelanggan,
+          nomorWa: payload.nomorWa || '-',
+          platform: payload.platform || 'Direct',
+          akunToko: payload.akunToko || '-',
+          nomorMarketplace: payload.nomorMarketplace || '-',
+          sumberPesanan: payload.sumberPesanan || '-',
+          jenisPesanan: payload.jenisPesanan || 'Full Order',
+          totalPcs,
+          hargaKotor,
+          diskon,
+          biayaTambahan,
+          biayaAdminMarketplace: biayaAdminMp,
+          totalTagihan,
+          totalBayar,
+          sisaTagihan,
+          statusBayar,
+          statusOrder: 'Siap Produksi',
+          deadline: payload.deadline || '-',
+          catatan: payload.catatan || '-',
+          createdAt: now,
+          createdBy: user.namaLengkap,
+          isDeleted: false,
+        },
+      });
+    }
+
+    if (preparedItems.length > 0) {
+      await tx.orderItem.createMany({ data: preparedItems });
+    }
+    if (preparedNamesets.length > 0) {
+      await tx.orderNameset.createMany({ data: preparedNamesets });
+    }
+  });
+
+  // Auto-upsert CRM
+  try {
+    const cName = String(payload.namaPelanggan || '').trim();
+    if (cName && cName !== '-') {
+      const existingCust = await prisma.customer.findFirst({
+        where: { namaPelanggan: { equals: cName, mode: 'insensitive' } },
+      });
+      if (existingCust) {
+        await prisma.customer.update({
+          where: { id: existingCust.id },
+          data: {
+            totalOrder: (existingCust.totalOrder || 0) + (isEdit ? 0 : 1),
+            ...(payload.nomorWa && payload.nomorWa !== '-' ? { nomorWa: payload.nomorWa } : {}),
+            ...(payload.platform ? { platformUtama: payload.platform } : {}),
+            ...(payload.akunToko ? { akunToko: payload.akunToko } : {}),
+          },
+        });
+      } else {
+        await prisma.customer.create({
+          data: {
+            id: `CUST-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+            namaPelanggan: cName,
+            nomorWa: payload.nomorWa || '-',
+            platformUtama: payload.platform || 'Shopee',
+            akunToko: payload.akunToko || '-',
+            alamat: '-',
+            catatan: 'Auto dari Order ' + nomorOrder,
+            totalOrder: 1,
+            createdAt: now,
+            createdBy: user.namaLengkap,
+          },
+        });
+      }
+    }
+  } catch {}
+
+  await logGasActivity(
+    user.userId,
+    user.username,
+    isEdit ? 'Edit Order' : 'Tambah Order',
+    'Order',
+    orderId,
+    '-',
+    nomorOrder,
+    isEdit ? 'Perbaikan data pesanan' : 'Input pesanan baru'
+  );
+
+  return {
+    success: true,
+    message: `Pesanan ${nomorOrder} berhasil disimpan!`,
+    orderId,
+    nomorOrder,
+    uploadWarnings: [],
+  };
+}
+
+export async function handleSavePayment(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const ord = await prisma.order.findFirst({
+    where: { OR: [{ id: payload.orderId }, { nomorOrder: payload.orderId }] },
+  });
+  if (!ord) throw new Error('Order tidak ditemukan.');
+
+  const compactDate = formatWibCompactDate();
+  const todayDate = formatWibDateOnly();
+  const nominal = parseFloat(payload.nominal) || 0;
+  const payCount = await prisma.orderPayment.count();
+  const noPayment = 'PAY-' + compactDate + '-' + String(payCount + 1).padStart(4, '0');
+  const paymentId = 'PAY-ID-' + compactDate + '-' + Math.floor(Math.random() * 10000);
+
+  const newPaid = (ord.totalBayar || 0) + nominal;
+  const newSisa = (ord.totalTagihan || 0) - newPaid;
+  let newStatus = 'Belum Bayar';
+  if (newPaid >= (ord.totalTagihan || 0) && (ord.totalTagihan || 0) > 0) newStatus = 'Lunas';
+  else if (newPaid > 0) newStatus = 'DP / Sebagian';
+
+  await prisma.$transaction([
+    prisma.orderPayment.create({
+      data: {
+        id: paymentId,
+        noPayment,
+        orderId: ord.id,
+        tanggal: payload.tanggalBayar || todayDate,
+        tahap: payload.tahapBayar || 'DP',
+        metode: payload.metodeBayar || 'Transfer',
+        nominal,
+        buktiUrl: payload.buktiUrl || '',
+        catatan: payload.catatan || '-',
+        createdBy: user.namaLengkap,
+      },
+    }),
+    prisma.order.update({
+      where: { id: ord.id },
+      data: { totalBayar: newPaid, sisaTagihan: newSisa, statusBayar: newStatus },
+    }),
+    prisma.financeBiaya.create({
+      data: {
+        id: `BIAYA-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+        noTransaksi: noPayment,
+        tanggal: payload.tanggalBayar || todayDate,
+        jenisArus: 'Pemasukan',
+        kategori: 'Pemasukan Order Pelanggan',
+        nominal,
+        refId: ord.id,
+        keterangan: `Pembayaran ${payload.tahapBayar || 'Order'} dari ${ord.namaPelanggan}`,
+        createdBy: user.namaLengkap,
+      },
+    }),
+  ]);
+
+  await logGasActivity(user.userId, user.username, 'Catat Pembayaran', 'Finance', ord.id, String(ord.totalBayar), String(newPaid), 'Penerimaan uang order ' + noPayment);
+  return {
+    success: true,
+    message: `Pembayaran ${noPayment} sebesar Rp ${nominal.toLocaleString('id-ID')} berhasil dicatat!`,
+    newPaid,
+    newSisa,
+    statusBayar: newStatus,
+  };
+}
+
+export async function handleSoftDeleteOrder(orderId: string, alasan: string, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat membatalkan pesanan.');
+  }
+  const ord = await prisma.order.findFirst({ where: { OR: [{ id: orderId }, { nomorOrder: orderId }] } });
+  if (!ord) throw new Error('Order tidak ditemukan.');
+
+  await prisma.order.update({
+    where: { id: ord.id },
+    data: { isDeleted: true, statusOrder: 'Dibatalkan' },
+  });
+  await logGasActivity(user.userId, user.username, 'Batalkan Order', 'Order', ord.id, 'Aktif', 'Dibatalkan', alasan || 'Pembatalan pesanan');
+  return { success: true, message: 'Pesanan berhasil dibatalkan (Soft Delete).' };
+}
+
+export async function handleUploadOrderPhoto(args: unknown[], cookieUser?: GasUser | null) {
+  const [orderId, slotKey, base64Data, mimeType, , token] = args as [string, string, string, string?, string?, string?];
+  const user = await requireGasUser(token, cookieUser);
+  if (!orderId || !slotKey || !base64Data) throw new Error('Parameter upload tidak lengkap.');
+
+  const dataUri = base64Data.includes(';base64,') ? base64Data : `data:${mimeType || 'image/jpeg'};base64,${base64Data}`;
+  const slotMap: Record<string, string> = {
+    fotoDepan: 'fotoDepan',
+    fotoBelakang: 'fotoBelakang',
+    fotoKerah: 'fotoKerah',
+    fotoBawah: 'fotoBawah',
+  };
+  const col = slotMap[slotKey];
+  if (col) {
+    const firstItem = await prisma.orderItem.findFirst({ where: { orderId } });
+    if (firstItem) {
+      await prisma.orderItem.update({ where: { id: firstItem.id }, data: { [col]: dataUri } });
+    }
+  }
+  await logGasActivity(user.userId, user.username, 'Upload Foto ' + slotKey, 'Order', orderId, '-', 'Saved', 'Upload referensi foto');
+  return { success: true, message: 'Foto referensi berhasil diunggah!', fileId: 'NEON-IMG', url: dataUri, slotKey, orderId };
+}
+
+export async function handleReturOrder(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat memproses retur order.');
+
+  const ord = await prisma.order.findFirst({
+    where: { OR: [{ id: payload.orderId }, { nomorOrder: payload.orderId }] },
+    include: { items: true },
+  });
+  if (!ord) throw new Error('Order tidak ditemukan.');
+  if (ord.statusOrder === 'Retur') throw new Error(`Order ${ord.nomorOrder} sudah berstatus Retur.`);
+
+  const todayStr = formatWibDateOnly();
+  const compactDate = formatWibCompactDate();
+  const alasan = String(payload.alasan || 'Retur Marketplace / Paket Kembali').trim();
+
+  await prisma.order.update({
+    where: { id: ord.id },
+    data: { sisaTagihan: 0, statusBayar: 'Retur', statusOrder: 'Retur' },
+  });
+
+  let insertedCount = 0;
+  if (ord.items.length > 0) {
+    for (const it of ord.items) {
+      const qty = it.totalPcs || 1;
+      const hargaSat = it.hargaSatuan || Math.round((ord.totalTagihan || 0) / Math.max(1, ord.totalPcs || 1));
+      await prisma.returStock.create({
+        data: {
+          id: `RET-${compactDate}-${makeRand3()}-${Math.floor(Math.random() * 99)}`,
+          tanggalRetur: todayStr,
+          orderId: ord.id,
+          noOrder: ord.nomorOrder,
+          pelanggan: ord.namaPelanggan || '-',
+          namaModel: it.namaModel || 'Jersey Custom',
+          bahan: it.materialKain || '-',
+          ukuran: extractItemSizeStr(it.ukuran),
+          qtyAwal: qty,
+          qtySisa: qty,
+          hargaEst: Math.round(hargaSat),
+          alasanRetur: alasan,
+          status: 'Siap Jual',
+          hargaJualUlang: 0,
+          tglTerjual: '-',
+          catatan: payload.catatan || '-',
+          isDeleted: false,
+          fotoDepan: it.fotoDepan || '',
+        },
+      });
+      insertedCount += qty;
+    }
+  } else {
+    const qty = ord.totalPcs || 1;
+    await prisma.returStock.create({
+      data: {
+        id: `RET-${compactDate}-${makeRand3()}`,
+        tanggalRetur: todayStr,
+        orderId: ord.id,
+        noOrder: ord.nomorOrder,
+        pelanggan: ord.namaPelanggan || '-',
+        namaModel: 'Jersey Custom',
+        bahan: '-',
+        ukuran: '-',
+        qtyAwal: qty,
+        qtySisa: qty,
+        hargaEst: Math.round((ord.totalTagihan || 0) / Math.max(1, qty)),
+        alasanRetur: alasan,
+        status: 'Siap Jual',
+        hargaJualUlang: 0,
+        tglTerjual: '-',
+        catatan: payload.catatan || '-',
+        isDeleted: false,
+        fotoDepan: '',
+      },
+    });
+    insertedCount = qty;
+  }
+
+  await logGasActivity(user.userId, user.username, 'Retur Order Marketplace', 'Order', ord.id, 'Aktif', `Retur (${insertedCount} Pcs)`, alasan);
+  return { success: true, message: `Order ${ord.nomorOrder} ditandai Retur! ${insertedCount} Pcs otomatis masuk ke Stok Barang Jadi (Ex-Retur).` };
+}
+
+export async function handleGetReturStock(token?: string | null, cookieUser?: GasUser | null) {
+  await requireGasUser(token, cookieUser);
+  const rows = await prisma.returStock.findMany({ where: { isDeleted: false }, orderBy: { id: 'desc' } });
+  let siapJualPcs = 0;
+  let terjualUlangPcs = 0;
+  let terjualUlangOmzet = 0;
+  let rusakPcs = 0;
+
+  const items = rows.map((r) => {
+    if (r.status === 'Rusak') {
+      rusakPcs += r.qtyAwal;
+    } else {
+      siapJualPcs += r.qtySisa;
+      terjualUlangPcs += Math.max(0, r.qtyAwal - r.qtySisa);
+      terjualUlangOmzet += Math.round(r.hargaJualUlang || 0);
+    }
+    return {
+      returId: r.id,
+      tanggalRetur: r.tanggalRetur,
+      orderId: r.orderId,
+      noOrder: r.noOrder,
+      pelanggan: r.pelanggan,
+      namaModel: r.namaModel,
+      bahan: r.bahan || '-',
+      ukuran: r.ukuran || '-',
+      qtyAwal: r.qtyAwal,
+      qtySisa: r.qtySisa,
+      hargaEst: Math.round(r.hargaEst || 0),
+      alasanRetur: r.alasanRetur || '-',
+      status: r.status,
+      hargaJualUlang: Math.round(r.hargaJualUlang || 0),
+      tglTerjual: r.tglTerjual || '-',
+      catatan: r.catatan || '-',
+      fotoDepan: r.fotoDepan || '',
+    };
+  });
+
+  return { kpi: { siapJualPcs, terjualUlangPcs, terjualUlangOmzet, rusakPcs }, items };
+}
+
+export async function handleJualUlangRetur(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak.');
+  const item = await prisma.returStock.findUnique({ where: { id: payload.returId } });
+  if (!item) throw new Error('Stok barang retur tidak ditemukan.');
+
+  const qtyJual = parseInt(payload.qtyJual, 10) || 0;
+  const nominalTotal = Math.round(parseFloat(payload.nominalTotal) || 0);
+  if (qtyJual <= 0 || qtyJual > item.qtySisa) {
+    throw new Error(`Jumlah terjual tidak valid (sisa stok ready: ${item.qtySisa} Pcs).`);
+  }
+  if (nominalTotal <= 0) throw new Error('Nominal penjualan ulang wajib > 0.');
+
+  const newSisa = item.qtySisa - qtyJual;
+  const newStatus = newSisa <= 0 ? 'Terjual Habis' : 'Terjual Sebagian';
+  const todayStr = formatWibDateOnly();
+  const compactDate = formatWibCompactDate();
+
+  await prisma.$transaction([
+    prisma.returStock.update({
+      where: { id: item.id },
+      data: { qtySisa: newSisa, status: newStatus, hargaJualUlang: (item.hargaJualUlang || 0) + nominalTotal, tglTerjual: todayStr },
+    }),
+    prisma.financeBiaya.create({
+      data: {
+        id: `BIAYA-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+        noTransaksi: item.noOrder,
+        tanggal: todayStr,
+        jenisArus: 'Pemasukan',
+        kategori: 'Penjualan Stok Retur',
+        nominal: nominalTotal,
+        refId: item.id,
+        keterangan: `Jual ulang stok retur ${item.namaModel} (${qtyJual} Pcs) • ${payload.pembeli || 'Umum'}`,
+        createdBy: user.namaLengkap,
+      },
+    }),
+  ]);
+
+  await logGasActivity(user.userId, user.username, 'Jual Ulang Stok Retur', 'Inventory', item.id, `${item.qtySisa} Pcs`, `${newSisa} Pcs`, `Terjual ${qtyJual} Pcs (Rp ${nominalTotal})`);
+  return { success: true, message: `Penjualan ulang ${qtyJual} Pcs (Rp ${nominalTotal.toLocaleString('id-ID')}) berhasil dicatat ke Kas!` };
+}
+
+export async function handleMarkReturRusak(returId: string, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak.');
+  const item = await prisma.returStock.findUnique({ where: { id: returId } });
+  if (!item) throw new Error('Data retur tidak ditemukan.');
+  await prisma.returStock.update({ where: { id: returId }, data: { qtySisa: 0, status: 'Rusak' } });
+  await logGasActivity(user.userId, user.username, 'Tandai Retur Rusak', 'Inventory', returId, 'Siap Jual', 'Rusak', 'Barang retur tidak layak jual');
+  return { success: true, message: 'Barang retur ditandai sebagai Rusak / Reject.' };
+}
+
+export async function handleUploadReturPhoto(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak.');
+  const item = await prisma.returStock.findUnique({ where: { id: payload.returId } });
+  if (!item) throw new Error('Data retur tidak ditemukan.');
+  const b64 = String(payload.base64Data || '');
+  const dataUri = b64.includes('base64,') ? b64 : `data:${payload.mimeType || 'image/jpeg'};base64,${b64}`;
+  await prisma.returStock.update({ where: { id: item.id }, data: { fotoDepan: dataUri } });
+  await logGasActivity(user.userId, user.username, 'Upload Foto Retur', 'Inventory', item.id, '-', 'Saved', 'Upload foto depan barang retur');
+  return { success: true, message: 'Foto produk retur berhasil diunggah!', url: dataUri };
+}
+
+export async function handleGetCustomers(query: string | undefined, token?: string | null, cookieUser?: GasUser | null) {
+  await requireGasUser(token, cookieUser);
+  const rows = await prisma.customer.findMany({ orderBy: { totalOrder: 'desc' } });
+  const orders = await prisma.order.findMany({
+    where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
+  });
+
+  const statsByName: Record<string, any> = {};
+  const statsByWa: Record<string, any> = {};
+  const todayMs = new Date().setHours(0, 0, 0, 0);
+
+  for (const ord of orders) {
+    const oNama = (ord.namaPelanggan || '').trim();
+    if (!oNama || oNama === '-') continue;
+    const oWa = (ord.nomorWa || '').replace(/\D/g, '');
+    const oTglYmd = (ord.tanggalOrder || '').trim().slice(0, 10);
+    const oRec = {
+      orderId: ord.id,
+      nomorOrder: ord.nomorOrder,
+      tanggal: oTglYmd || '-',
+      tipeOrder: ord.tipeOrder || 'Online',
+      totalPcs: ord.totalPcs || 0,
+      totalTagihan: ord.totalTagihan || 0,
+      sisaTagihan: Math.max(0, ord.sisaTagihan || 0),
+      statusOrder: ord.statusOrder || '-',
+    };
+    const key = oNama.toLowerCase();
+    if (!statsByName[key]) {
+      statsByName[key] = { orderCount: 0, totalPcs: 0, totalOmzet: 0, totalPiutang: 0, lastDate: '', orders: [] };
+    }
+    const stN = statsByName[key];
+    stN.orderCount++;
+    stN.totalPcs += oRec.totalPcs;
+    stN.totalOmzet += oRec.totalTagihan;
+    stN.totalPiutang += oRec.sisaTagihan;
+    if (oTglYmd && oTglYmd > stN.lastDate) stN.lastDate = oTglYmd;
+    stN.orders.push(oRec);
+    if (oWa.length >= 8) {
+      const waKey = oWa.replace(/^62|^0/, '');
+      if (!statsByWa[waKey]) statsByWa[waKey] = stN;
+    }
+  }
+
+  const q = String(query || '').toLowerCase().trim();
+  const customers = [];
+  for (const r of rows) {
+    if (q) {
+      const hit =
+        r.namaPelanggan.toLowerCase().includes(q) ||
+        (r.nomorWa || '').toLowerCase().includes(q) ||
+        (r.platformUtama || '').toLowerCase().includes(q) ||
+        (r.akunToko || '').toLowerCase().includes(q);
+      if (!hit) continue;
+    }
+    const waClean = (r.nomorWa || '').replace(/\D/g, '').replace(/^62|^0/, '');
+    const stat =
+      statsByName[r.namaPelanggan.trim().toLowerCase()] ||
+      (waClean ? statsByWa[waClean] : null) ||
+      { orderCount: 0, totalPcs: 0, totalOmzet: 0, totalPiutang: 0, lastDate: '', orders: [] };
+    const finalTotalOrder = Math.max(r.totalOrder || 1, stat.orderCount);
+    let daysSince: number | null = null;
+    if (stat.lastDate && /^\d{4}-\d{2}-\d{2}$/.test(stat.lastDate)) {
+      const [y, m, d] = stat.lastDate.split('-').map(Number);
+      daysSince = Math.max(0, Math.floor((todayMs - new Date(y, m - 1, d).getTime()) / 86400000));
+    }
+    const tier = finalTotalOrder >= 5 || stat.totalOmzet >= 5000000 ? 'VIP' : finalTotalOrder >= 2 ? 'REPEAT' : 'BARU';
+    customers.push({
+      customerId: r.id,
+      namaPelanggan: r.namaPelanggan,
+      nomorWa: r.nomorWa || '-',
+      platformUtama: r.platformUtama || 'Shopee',
+      akunToko: r.akunToko || '-',
+      alamat: r.alamat || '-',
+      catatan: r.catatan || '-',
+      totalOrder: finalTotalOrder,
+      totalPcs: stat.totalPcs,
+      totalOmzet: stat.totalOmzet,
+      totalPiutang: stat.totalPiutang,
+      lastOrderDate: stat.lastDate || '-',
+      daysSinceLastOrder: daysSince,
+      tier,
+      recentOrders: stat.orders.slice(-8).reverse(),
+    });
+  }
+
+  return { customers };
+}
+
+export async function handleSaveCustomer(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const now = formatWibDateTime();
+  const compactDate = formatWibCompactDate();
+
+  if (payload?.customerId) {
+    await prisma.customer.update({
+      where: { id: payload.customerId },
+      data: {
+        namaPelanggan: payload.namaPelanggan,
+        nomorWa: payload.nomorWa || '-',
+        platformUtama: payload.platformUtama || 'Shopee',
+        akunToko: payload.akunToko || '-',
+        alamat: payload.alamat || '-',
+        catatan: payload.catatan || '-',
+      },
+    });
+    return { success: true, message: 'Data pelanggan berhasil diperbarui!', customerId: payload.customerId };
+  }
+  const custId = `CUST-${compactDate}-${Math.floor(Math.random() * 10000)}`;
+  await prisma.customer.create({
+    data: {
+      id: custId,
+      namaPelanggan: payload.namaPelanggan,
+      nomorWa: payload.nomorWa || '-',
+      platformUtama: payload.platformUtama || 'Shopee',
+      akunToko: payload.akunToko || '-',
+      alamat: payload.alamat || '-',
+      catatan: payload.catatan || '-',
+      totalOrder: 1,
+      createdAt: now,
+      createdBy: user.namaLengkap,
+    },
+  });
+  return { success: true, message: 'Pelanggan baru berhasil ditambahkan!', customerId: custId };
+}
+
+export async function handleDeleteCustomer(customerId: string, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const cust = await prisma.customer.findUnique({ where: { id: customerId } });
+  if (!cust) throw new Error('Pelanggan tidak ditemukan.');
+  await prisma.customer.delete({ where: { id: customerId } });
+  await logGasActivity(user.userId, user.username, 'Hapus Pelanggan CRM', 'CRM', customerId, cust.namaPelanggan, '-', 'Menghapus data pelanggan tetap');
+  return { success: true, message: `Pelanggan "${cust.namaPelanggan}" berhasil dihapus dari database CRM!` };
+}

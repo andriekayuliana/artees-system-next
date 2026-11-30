@@ -1,0 +1,1917 @@
+import { prisma } from '@/lib/prisma';
+import {
+  GasUser,
+  requireGasUser,
+  isOwnerOrAdminRole,
+  formatWibDateTime,
+  formatWibDateOnly,
+  formatWibCompactDate,
+  formatWibTimeOnly,
+  makeRand3,
+  logGasActivity,
+  getSettingJson,
+  setSettingJson,
+} from './context';
+
+function assertStageRolePermission(user: GasUser, allowedRole: string, stageLabel: string) {
+  const r = (user.role || '').toUpperCase();
+  if (isOwnerOrAdminRole(r)) return;
+  if (r !== allowedRole) {
+    throw new Error(`Akses ditolak: Anda tidak berwenang mengubah status bagian ${stageLabel}.`);
+  }
+}
+
+function extractSuratJalanColors(text: string): string {
+  if (!text) return '';
+  const matches = String(text).toUpperCase().match(/\b(PUTIH|HITAM|MERAH|NAVY|KUNING)\b/g);
+  if (!matches || matches.length === 0) return '';
+  return Array.from(new Set(matches)).join(' / ');
+}
+
+function extractSuratJalanUrgent(text: string): string {
+  return /\bURGENT\b/i.test(String(text || '')) ? 'URGENT' : '';
+}
+
+function formatSuratJalanSize(rawSize?: string | null): string {
+  if (!rawSize) return '-';
+  const s = String(rawSize).trim();
+  if (s.startsWith('{')) {
+    try {
+      const obj = JSON.parse(s);
+      if (obj.ukuran) return String(obj.ukuran).trim().replace(/\s*\(Dewasa\)/gi, '').trim() || '-';
+      const parts = Object.keys(obj)
+        .filter((k) => Number(obj[k]) > 0)
+        .map((k) => `${k}(${obj[k]})`);
+      return parts.length ? parts.join(', ') : '-';
+    } catch {}
+  }
+  return s.replace(/\s*\(Dewasa\)/gi, '').trim() || '-';
+}
+
+export async function handleGetWorksheetSyncStatus(token?: string | null, cookieUser?: GasUser | null) {
+  await requireGasUser(token, cookieUser);
+  const stageRev = await getSettingJson<string>('WS_REV_STAGE', '0');
+  const orderRev = await getSettingJson<string>('WS_REV_ORDER', '0');
+  return { stageRev, orderRev };
+}
+
+async function bumpStageRev() {
+  await setSettingJson('WS_REV_STAGE', String(Date.now()));
+}
+
+export async function handleToggleDesainSent(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const r = (user.role || '').toUpperCase();
+  if (!isOwnerOrAdminRole(r) && r !== 'SUBLIM') {
+    throw new Error('Akses ditolak: Hanya Owner, Admin, atau Operator Printing/Sublim yang dapat mengubah status desain.');
+  }
+  const orderId = String(payload?.orderId || '').trim();
+  if (!orderId) throw new Error('Order ID tidak valid.');
+  const itemId = String(payload?.itemId || '').trim();
+  const flagKey = itemId ? `${orderId}__${itemId}` : orderId;
+
+  const map = await getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {});
+  const nextVal = payload?.desainSent !== undefined ? !!payload.desainSent : !map[flagKey];
+  if (nextVal) map[flagKey] = true;
+  else delete map[flagKey];
+  await setSettingJson('WORKSHEET_DESAIN_FLAGS_JSON', map);
+  if (!itemId) {
+    await prisma.order.updateMany({ where: { id: orderId }, data: { desainSent: nextVal } });
+  }
+  await bumpStageRev();
+  return {
+    status: 'success',
+    orderId,
+    itemId,
+    desainSent: nextVal,
+    message: nextVal ? 'Desain ditandai sudah dikirim ke Sublim.' : 'Tanda kirim desain dibatalkan.',
+  };
+}
+
+export async function handleToggleCuttingFlag(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const r = (user.role || '').toUpperCase();
+  if (!isOwnerOrAdminRole(r) && !['CUTTING', 'SUBLIM', 'QC'].includes(r)) {
+    throw new Error('Akses ditolak: Anda tidak berwenang mengubah status Cutting.');
+  }
+  const orderId = String(payload?.orderId || '').trim();
+  if (!orderId) throw new Error('Order ID tidak valid.');
+
+  const map = await getSettingJson<Record<string, boolean>>('WORKSHEET_CUTTING_FLAGS_JSON', {});
+  const nextVal = payload?.cuttingDone !== undefined ? !!payload.cuttingDone : !map[orderId];
+  if (nextVal) map[orderId] = true;
+  else delete map[orderId];
+  await setSettingJson('WORKSHEET_CUTTING_FLAGS_JSON', map);
+  await prisma.order.updateMany({ where: { id: orderId }, data: { cuttingDone: nextVal } });
+  await bumpStageRev();
+  return {
+    status: 'success',
+    orderId,
+    cuttingDone: nextVal,
+    message: nextVal ? 'Cutting ditandai selesai (CUTTING OK).' : 'Tanda Cutting dibatalkan.',
+  };
+}
+
+export async function handleToggleMakloonPartFlag(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const r = (user.role || '').toUpperCase();
+  if (!isOwnerOrAdminRole(r) && !['SUBLIM', 'QC', 'CUTTING'].includes(r)) {
+    throw new Error('Akses ditolak: Anda tidak berwenang mengubah penanda komponen Makloon.');
+  }
+  const orderId = String(payload?.orderId || '').trim();
+  const stage = String(payload?.stage || '').trim().toLowerCase();
+  const part = String(payload?.part || '').trim();
+  if (!orderId || (stage !== 'print' && stage !== 'qc') || !part) {
+    throw new Error('Parameter komponen Makloon tidak lengkap.');
+  }
+
+  const map = await getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {});
+  if (!map[orderId] || typeof map[orderId] !== 'object') map[orderId] = { print: {}, qc: {} };
+  if (!map[orderId][stage] || typeof map[orderId][stage] !== 'object') map[orderId][stage] = {};
+  const nextVal = payload?.done !== undefined ? !!payload.done : !map[orderId][stage][part];
+  if (nextVal) map[orderId][stage][part] = true;
+  else delete map[orderId][stage][part];
+  await setSettingJson('WORKSHEET_MAKLOON_PARTS_JSON', map);
+  await prisma.order.updateMany({ where: { id: orderId }, data: { makloonPartsJson: JSON.stringify(map[orderId]) } });
+  await bumpStageRev();
+  return {
+    status: 'success',
+    orderId,
+    stage,
+    part,
+    done: nextVal,
+    message: (stage === 'print' ? 'PRINT ' : 'QC ') + part + (nextVal ? ' ditandai selesai.' : ' dibatalkan.'),
+  };
+}
+
+export async function handleGetProductionWorksheet(token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const canSeeFinance = isOwnerOrAdminRole(user.role);
+
+  const [orders, desainMap, cuttingMap, makloonPartsMap] = await Promise.all([
+    prisma.order.findMany({
+      where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
+      orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }],
+      include: {
+        items: true,
+        namesets: true,
+        sublim: true,
+        qc: true,
+        konveksiKirim: true,
+        konveksiKembali: true,
+      },
+    }),
+    getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
+    getSettingJson<Record<string, boolean>>('WORKSHEET_CUTTING_FLAGS_JSON', {}),
+    getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}),
+  ]);
+
+  let countTotalOrders = 0;
+  let countTotalPcs = 0;
+  let countBelumSublimOrders = 0;
+  let countBelumSublimPcs = 0;
+  let countBelumQcOrders = 0;
+  let countBelumQcPcs = 0;
+  let countSiapKirimOrders = 0;
+  let countSiapKirimPcs = 0;
+  let countSelesaiOrders = 0;
+  let countSelesaiPcs = 0;
+
+  const itemsList = orders.map((ord) => {
+    const ordPcs = ord.totalPcs || 0;
+    const ordId = ord.id;
+    const subInfo = ord.sublim
+      ? {
+          status: ord.sublim.status,
+          operator: ord.sublim.operator || '-',
+          mulai: ord.sublim.mulai || '-',
+          selesai: ord.sublim.selesai || '-',
+          kendala: ord.sublim.kendala || '-',
+        }
+      : { status: 'Belum Mulai', operator: '-', kendala: '-' };
+    const qcInfo = ord.qc
+      ? {
+          periksa: ord.qc.jmlPeriksa || 0,
+          reject: ord.qc.jmlReject || 0,
+          alasan: ord.qc.alasanReject || '-',
+          siapJahit: ord.qc.jmlSiapJahit || 0,
+          petugas: ord.qc.petugas || '-',
+        }
+      : { periksa: 0, reject: 0, alasan: '-', siapJahit: 0, petugas: '-' };
+
+    const totalKirim = ord.konveksiKirim.reduce((s, k) => s + (k.jmlKirim || 0), 0);
+    const totalKembali = ord.konveksiKembali.reduce((s, k) => s + (k.jmlKembali || 0), 0);
+    const konveksiNama = ord.konveksiKirim[0]?.namaKonveksi || '-';
+    const batches = ord.konveksiKirim.map((k) => ({
+      noKirim: k.noSuratJalan,
+      tanggal: k.tanggal,
+      jumlah: k.jmlKirim,
+      tarif: k.tarifPcs,
+    }));
+
+    const allItems = ord.items.length
+      ? ord.items.map((it) => {
+          let stageProgress = { sublim: false, qc: false, packing: false };
+          try {
+            if (it.stageProgress && it.stageProgress.startsWith('{')) stageProgress = JSON.parse(it.stageProgress);
+          } catch {}
+          let ukuranStr = 'Standar';
+          if (it.ukuran) {
+            try {
+              const p = it.ukuran.startsWith('{') ? JSON.parse(it.ukuran) : null;
+              ukuranStr = p?.ukuran || it.ukuran;
+            } catch {
+              ukuranStr = it.ukuran;
+            }
+          }
+          return {
+            itemId: it.id,
+            namaModel: it.namaModel || '',
+            ukuran: ukuranStr,
+            material: it.materialKain || '',
+            materialKain: it.materialKain || '',
+            modelLengan: it.modelLengan || 'Pendek',
+            fotoDepan: it.fotoDepan || '',
+            fotoBelakang: it.fotoBelakang || '',
+            fotoKerah: it.fotoKerah || '',
+            fotoBawah: it.fotoBawah || '',
+            totalPcs: it.totalPcs || 1,
+            hargaSatuan: it.hargaSatuan || 0,
+            stageProgress,
+            catatanItem: it.catatanItem || '',
+          };
+        })
+      : [
+          {
+            itemId: '-',
+            namaModel: 'Jersey Custom Sublim',
+            ukuran: 'Standar',
+            material: 'Dryfit Milano 160gsm',
+            materialKain: 'Dryfit Milano 160gsm',
+            modelLengan: 'Pendek',
+            fotoDepan: '',
+            fotoBelakang: '',
+            fotoKerah: '',
+            fotoBawah: '',
+            totalPcs: 1,
+            hargaSatuan: 0,
+            stageProgress: { sublim: false, qc: false, packing: false },
+            catatanItem: '',
+          },
+        ];
+
+    const itemDet = allItems[0];
+    let itemSublimCount = 0;
+    let itemQcCount = 0;
+    let itemPackingCount = 0;
+    let hasItemProgress = false;
+    for (const a of allItems) {
+      if (a.stageProgress?.sublim) itemSublimCount++;
+      if (a.stageProgress?.qc) itemQcCount++;
+      if (a.stageProgress?.packing) itemPackingCount++;
+      if (a.stageProgress?.sublim || a.stageProgress?.qc || a.stageProgress?.packing) hasItemProgress = true;
+    }
+
+    countTotalOrders++;
+    countTotalPcs += ordPcs;
+
+    const statusOrd = ord.statusOrder;
+    const isSelesai =
+      statusOrd === 'Selesai' ||
+      statusOrd === 'Dikirim' ||
+      (hasItemProgress && itemPackingCount >= ordPcs && ordPcs > 0);
+    const isQcOk =
+      (qcInfo.siapJahit >= ordPcs && ordPcs > 0) ||
+      (totalKembali >= ordPcs && ordPcs > 0) ||
+      (hasItemProgress && itemQcCount >= ordPcs && ordPcs > 0);
+    const isSublimOk = subInfo.status === 'Selesai' || (hasItemProgress && itemSublimCount >= ordPcs && ordPcs > 0);
+
+    if (isSelesai) {
+      countSelesaiOrders++;
+      countSelesaiPcs += ordPcs;
+    } else if (isQcOk) {
+      countSiapKirimOrders++;
+      countSiapKirimPcs += ordPcs;
+    } else if (isSublimOk) {
+      countBelumQcOrders++;
+      countBelumQcPcs += ordPcs;
+    } else {
+      countBelumSublimOrders++;
+      countBelumSublimPcs += ordPcs;
+    }
+
+    let mp = makloonPartsMap[ordId];
+    if (!mp && ord.makloonPartsJson) {
+      try {
+        mp = JSON.parse(ord.makloonPartsJson);
+      } catch {}
+    }
+
+    return {
+      orderId: ordId,
+      nomorOrder: ord.nomorOrder,
+      tipeOrder: ord.tipeOrder,
+      tanggal: ord.tanggalOrder || '',
+      platform: ord.platform || 'Shopee',
+      akunToko: ord.akunToko || '-',
+      nomorMarketplace: ord.nomorMarketplace || '-',
+      namaPelanggan: ord.namaPelanggan,
+      nomorWa: ord.nomorWa || '-',
+      totalPcs: ordPcs,
+      totalTagihan: canSeeFinance ? ord.totalTagihan || 0 : null,
+      sisaTagihan: canSeeFinance ? ord.sisaTagihan || 0 : null,
+      deadline: ord.deadline || '-',
+      statusOrder: statusOrd,
+      catatan: ord.catatan || '-',
+      itemDetail: itemDet,
+      allItems,
+      firstNameset: ord.namesets[0]
+        ? {
+            namesetId: ord.namesets[0].id,
+            namaPemain: ord.namesets[0].namaPemain || '',
+            nomorPunggung: ord.namesets[0].nomorPunggung || '',
+            ukuran: ord.namesets[0].ukuran || 'L',
+            keterangan: ord.namesets[0].keterangan || '',
+          }
+        : null,
+      namesetCount: ord.namesets.length,
+      isGroupOrder: ordPcs > 1 || allItems.length > 1,
+      sublim: subInfo,
+      qc: qcInfo,
+      itemProgressSummary: {
+        hasProgress: hasItemProgress,
+        sublimCount: itemSublimCount,
+        qcCount: itemQcCount,
+        packingCount: itemPackingCount,
+      },
+      desainSent: !!(ord.desainSent || desainMap[ordId]),
+      cuttingDone: !!(ord.cuttingDone || cuttingMap[ordId]),
+      makloonParts: mp || { print: {}, qc: {} },
+      konveksi: {
+        totalKirim,
+        totalKembali,
+        sisaJahit: Math.max(0, totalKirim - totalKembali),
+        konveksiNama,
+        batches,
+      },
+    };
+  });
+
+  return {
+    kpi: {
+      totalOrders: countTotalOrders,
+      totalPcs: countTotalPcs,
+      belumSublimOrders: countBelumSublimOrders,
+      belumSublimPcs: countBelumSublimPcs,
+      belumQcOrders: countBelumQcOrders,
+      belumQcPcs: countBelumQcPcs,
+      siapKirimOrders: countSiapKirimOrders,
+      siapKirimPcs: countSiapKirimPcs,
+      selesaiOrders: countSelesaiOrders,
+      selesaiPcs: countSelesaiPcs,
+    },
+    summary: {
+      totalAktif: countTotalOrders,
+      belumSublim: countBelumSublimOrders,
+      prosesSublim: countBelumQcOrders,
+      selesaiSublim: countSiapKirimOrders,
+      sudahKirimKonveksi: countSiapKirimOrders,
+    },
+    orders: itemsList,
+  };
+}
+
+export async function handleToggleSublim(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  assertStageRolePermission(user, 'SUBLIM', 'Sublim');
+
+  const ord = await prisma.order.findFirst({
+    where: { OR: [{ id: payload.orderId }, { nomorOrder: payload.nomorOrder || payload.orderId }] },
+  });
+  if (!ord) throw new Error('Order tidak ditemukan.');
+
+  const now = formatWibDateTime();
+  const compactDate = formatWibCompactDate();
+  const newStatus = payload.newStatus || 'Proses';
+  const operator = payload.operator || user.namaLengkap;
+  const kendala = payload.catatanKendala || '-';
+
+  const existing = await prisma.productionSublim.findUnique({ where: { orderId: ord.id } });
+  if (existing) {
+    await prisma.productionSublim.update({
+      where: { orderId: ord.id },
+      data: {
+        status: newStatus,
+        operator,
+        ...(newStatus === 'Selesai' ? { selesai: now } : {}),
+        ...(newStatus === 'Belum Mulai' ? { selesai: '-', mulai: '-' } : {}),
+        kendala,
+        updatedAt: now,
+      },
+    });
+    await logGasActivity(user.userId, user.username, 'Update Sublim', 'Produksi', ord.id, existing.status, newStatus, 'Status Printing Sublim diubah');
+  } else {
+    await prisma.productionSublim.create({
+      data: {
+        id: `SBL-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+        orderId: ord.id,
+        itemId: payload.itemId || '-',
+        status: newStatus,
+        operator,
+        mulai: now,
+        selesai: newStatus === 'Selesai' ? now : '-',
+        kendala,
+        updatedAt: now,
+      },
+    });
+    await logGasActivity(user.userId, user.username, 'Mulai Sublim', 'Produksi', ord.id, 'Belum Mulai', newStatus, 'Pekerjaan Sublim dimulai');
+  }
+  await bumpStageRev();
+  return { success: true, message: 'Status Sublim diperbarui menjadi: ' + newStatus, status: newStatus };
+}
+
+export async function handleSaveQC(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  assertStageRolePermission(user, 'QC', 'QC');
+
+  const ord = await prisma.order.findFirst({
+    where: { OR: [{ id: payload.orderId }, { nomorOrder: payload.nomorOrder || payload.orderId }] },
+  });
+  if (!ord) throw new Error('Order tidak ditemukan.');
+
+  const now = formatWibDateTime();
+  const compactDate = formatWibCompactDate();
+  const periksa = parseInt(payload.jumlahDiperiksa, 10) || 0;
+  const reject = parseInt(payload.jumlahReject, 10) || 0;
+  const alasan = payload.alasanReject || '-';
+  const siapJahit = Math.max(0, periksa - reject);
+  const petugas = payload.petugasQC || user.namaLengkap;
+
+  const existing = await prisma.productionQC.findUnique({ where: { orderId: ord.id } });
+  if (existing) {
+    await prisma.productionQC.update({
+      where: { orderId: ord.id },
+      data: {
+        jmlPeriksa: periksa,
+        jmlReject: reject,
+        alasanReject: alasan,
+        jmlSiapJahit: siapJahit,
+        petugas,
+        tanggal: now,
+        catatan: payload.catatan || '-',
+      },
+    });
+    await logGasActivity(user.userId, user.username, 'Koreksi QC', 'QC', ord.id, '-', 'Siap Jahit: ' + siapJahit, 'Pembaruan data inspeksi QC');
+  } else {
+    await prisma.productionQC.create({
+      data: {
+        id: `QC-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+        orderId: ord.id,
+        itemId: payload.itemId || '-',
+        jmlPeriksa: periksa,
+        jmlReject: reject,
+        alasanReject: alasan,
+        jmlSiapJahit: siapJahit,
+        petugas,
+        tanggal: now,
+        catatan: payload.catatan || '-',
+      },
+    });
+    await logGasActivity(user.userId, user.username, 'Simpan QC', 'QC', ord.id, '-', `Reject: ${reject}, Siap: ${siapJahit}`, 'Inspeksi QC Hasil Press');
+  }
+  await bumpStageRev();
+  return {
+    success: true,
+    message: `Hasil QC berhasil dicatat: ${siapJahit} PCS siap dijahit (Reject: ${reject} PCS)`,
+    siapJahit,
+  };
+}
+
+export async function handleCancelQC(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  assertStageRolePermission(user, 'QC', 'QC');
+  const ord = await prisma.order.findFirst({
+    where: { OR: [{ id: payload.orderId }, { nomorOrder: payload.nomorOrder || payload.orderId }] },
+  });
+  if (ord) {
+    await prisma.productionQC.updateMany({
+      where: { orderId: ord.id },
+      data: { jmlPeriksa: 0, jmlReject: 0, jmlSiapJahit: 0, catatan: 'Inspeksi QC Dibatalkan', tanggal: formatWibDateTime() },
+    });
+    await logGasActivity(user.userId, user.username, 'Batal QC', 'QC', ord.id, 'Siap Jahit', '0', 'Hasil inspeksi QC dibatalkan');
+  }
+  await bumpStageRev();
+  return { success: true, message: 'Status QC berhasil dibatalkan (reset kembali ke belum diperiksa).' };
+}
+
+export async function handleCancelShipping(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  assertStageRolePermission(user, 'PACKING', 'Packing & Kirim');
+  const ord = await prisma.order.findFirst({
+    where: { OR: [{ id: payload.orderId }, { nomorOrder: payload.nomorOrder || payload.orderId }] },
+  });
+  if (!ord) throw new Error('Order tidak ditemukan: ' + payload.orderId);
+  const prev = ord.statusOrder;
+  await prisma.order.update({ where: { id: ord.id }, data: { statusOrder: 'Diproses' } });
+  await logGasActivity(user.userId, user.username, 'Batal Terkirim', 'Pengiriman', ord.id, prev, 'Diproses', 'Status pengiriman dibatalkan kembali ke Diproses');
+  await bumpStageRev();
+  return { success: true, message: 'Status pengiriman berhasil dibatalkan. Pesanan dikembalikan ke Diproses.' };
+}
+
+export async function handleToggleItemProgress(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const stg = payload?.stage;
+  if (stg === 'sublim') assertStageRolePermission(user, 'SUBLIM', 'Sublim');
+  else if (stg === 'qc') assertStageRolePermission(user, 'QC', 'QC');
+  else if (stg === 'packing') assertStageRolePermission(user, 'PACKING', 'Packing & Kirim');
+  else throw new Error('Parameter stage wajib diisi (sublim, qc, atau packing).');
+
+  const ord = await prisma.order.findFirst({
+    where: { OR: [{ id: payload.orderId || payload.nomorOrder }, { nomorOrder: payload.nomorOrder || payload.orderId }] },
+    include: { items: true },
+  });
+  if (!ord) throw new Error('Order tidak ditemukan.');
+
+  const allItems = ord.items;
+  let targetItem = payload.itemId ? allItems.find((i) => i.id === payload.itemId) : undefined;
+  if (!targetItem && payload.itemIndex !== undefined) targetItem = allItems[payload.itemIndex];
+  if (!targetItem) throw new Error('Item pesanan tidak ditemukan.');
+
+  let updatedProg = { sublim: false, qc: false, packing: false } as Record<string, boolean>;
+  try {
+    if (targetItem.stageProgress && targetItem.stageProgress.startsWith('{')) {
+      updatedProg = JSON.parse(targetItem.stageProgress);
+    }
+  } catch {}
+  updatedProg[stg] = !updatedProg[stg];
+
+  await prisma.orderItem.update({
+    where: { id: targetItem.id },
+    data: { stageProgress: JSON.stringify(updatedProg) },
+  });
+
+  let countSublim = 0;
+  let countQc = 0;
+  let countPacking = 0;
+  for (const it of allItems) {
+    const p =
+      it.id === targetItem.id
+        ? updatedProg
+        : (() => {
+            try {
+              return it.stageProgress?.startsWith('{') ? JSON.parse(it.stageProgress) : { sublim: false, qc: false, packing: false };
+            } catch {
+              return { sublim: false, qc: false, packing: false };
+            }
+          })();
+    if (p.sublim) countSublim++;
+    if (p.qc) countQc++;
+    if (p.packing) countPacking++;
+  }
+
+  const now = formatWibDateTime();
+  const compactDate = formatWibCompactDate();
+  const totalItems = allItems.length;
+
+  if (stg === 'sublim') {
+    const targetSubStatus = countSublim === totalItems && totalItems > 0 ? 'Selesai' : countSublim > 0 ? 'Proses' : 'Belum Mulai';
+    await prisma.productionSublim.upsert({
+      where: { orderId: ord.id },
+      update: {
+        status: targetSubStatus,
+        ...(targetSubStatus === 'Selesai' ? { selesai: now } : targetSubStatus === 'Belum Mulai' ? { selesai: '-' } : {}),
+        updatedAt: now,
+      },
+      create: {
+        id: `SBL-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+        orderId: ord.id,
+        itemId: '-',
+        status: targetSubStatus,
+        operator: user.namaLengkap,
+        mulai: now,
+        selesai: targetSubStatus === 'Selesai' ? now : '-',
+        kendala: '-',
+        updatedAt: now,
+      },
+    });
+  }
+
+  if (stg === 'qc') {
+    await prisma.productionQC.upsert({
+      where: { orderId: ord.id },
+      update: { jmlPeriksa: totalItems, jmlSiapJahit: countQc, tanggal: now },
+      create: {
+        id: `QC-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+        orderId: ord.id,
+        itemId: '-',
+        jmlPeriksa: totalItems,
+        jmlReject: 0,
+        alasanReject: '-',
+        jmlSiapJahit: countQc,
+        petugas: user.namaLengkap,
+        tanggal: now,
+        catatan: 'Checklist Per Baju',
+      },
+    });
+  }
+
+  await bumpStageRev();
+  await logGasActivity(user.userId, user.username, 'Checklist Item Baju', 'Produksi', ord.id, stg, updatedProg[stg] ? 'Selesai' : 'Batal', `Progress baju diubah (${stg})`);
+
+  return {
+    success: true,
+    message: `Status ${String(stg).toUpperCase()} baju berhasil diperbarui.`,
+    itemId: targetItem.id,
+    progress: updatedProg,
+    summary: { totalPcs: totalItems, sublimPcs: countSublim, qcPcs: countQc, packingPcs: countPacking },
+  };
+}
+
+export async function handleKirimKonveksi(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const todayStr = formatWibDateOnly();
+  const jam = formatWibTimeOnly().slice(0, 5);
+  const compactDate = formatWibCompactDate();
+  const count = await prisma.konveksiKirim.count();
+  const noKirim = `KNV-${compactDate}-${String(count + 1).padStart(4, '0')}`;
+  const jmlKirim = parseInt(payload.jumlahAktualKirim, 10) || 0;
+  const tarifPcs = parseFloat(payload.tarifJahitPerPcs) || 0;
+
+  await prisma.konveksiKirim.create({
+    data: {
+      id: `KNV-ID-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+      noSuratJalan: noKirim,
+      orderId: payload.orderId,
+      namaKonveksi: payload.konveksiNama || 'Konveksi Mitra',
+      tanggal: payload.tanggalKirim || todayStr,
+      jam,
+      model: payload.modelProduk || 'Jersey',
+      jmlQc: parseInt(payload.jumlahAcuanQC, 10) || 0,
+      jmlKirim,
+      tarifPcs,
+      totalEstimasi: jmlKirim * tarifPcs,
+      petugas: user.namaLengkap,
+      catatan: payload.catatan || '-',
+    },
+  });
+  await logGasActivity(user.userId, user.username, 'Kirim Konveksi', 'Konveksi', payload.orderId, '-', `${noKirim} (${jmlKirim} PCS ke ${payload.konveksiNama})`, 'Penyerahan bahan jahit');
+  return { success: true, message: `Pengiriman konveksi ${noKirim} berhasil dicatat (${jmlKirim} PCS)!`, noKirim };
+}
+
+export async function handleTerimaKonveksi(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const todayStr = formatWibDateOnly();
+  const jam = formatWibTimeOnly().slice(0, 5);
+  const compactDate = formatWibCompactDate();
+  const jmlKembali = parseInt(payload.jumlahKembali, 10) || 0;
+  const tarifPcs = parseFloat(payload.tarifJahitPerPcs) || 0;
+  const biayaAktual = jmlKembali * tarifPcs;
+  const sisaBelum = Math.max(0, (parseInt(payload.totalKirim, 10) || 0) - (parseInt(payload.totalSudahKembali, 10) || 0) - jmlKembali);
+  const kembaliId = `KMB-${compactDate}-${Math.floor(Math.random() * 10000)}`;
+
+  await prisma.konveksiKembali.create({
+    data: {
+      id: kembaliId,
+      kirimId: payload.kirimId || '-',
+      orderId: payload.orderId,
+      tanggal: payload.tanggalKembali || todayStr,
+      jam,
+      jmlKembali,
+      biayaAktual,
+      sisaBelum,
+      penerima: user.namaLengkap,
+      catatan: payload.catatan || '-',
+    },
+  });
+
+  if (biayaAktual > 0) {
+    await prisma.financeBiaya.create({
+      data: {
+        id: `BIAYA-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+        noTransaksi: kembaliId,
+        tanggal: todayStr,
+        jenisArus: 'Pengeluaran',
+        kategori: 'Biaya Jahit Konveksi',
+        nominal: biayaAktual,
+        refId: payload.orderId,
+        keterangan: `Ongkos jahit ${jmlKembali} PCS kembali dari ${payload.konveksiNama || 'Konveksi'}`,
+        createdBy: user.namaLengkap,
+      },
+    });
+  }
+
+  await logGasActivity(user.userId, user.username, 'Terima Pakaian Konveksi', 'Konveksi', payload.orderId, '-', `${jmlKembali} PCS (Biaya: Rp ${biayaAktual})`, 'Penerimaan pakaian jadi dari konveksi');
+  return {
+    success: true,
+    message: `Penerimaan ${jmlKembali} PCS pakaian jadi berhasil dicatat. Biaya jahit: Rp ${biayaAktual.toLocaleString('id-ID')}`,
+    sisaBelum,
+  };
+}
+
+export async function handlePackingPengiriman(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  assertStageRolePermission(user, 'PACKING', 'Packing & Kirim');
+  const ord = await prisma.order.findFirst({
+    where: { OR: [{ id: payload.orderId }, { nomorOrder: payload.nomorOrder || payload.orderId }] },
+  });
+  if (!ord) throw new Error('Order tidak ditemukan: ' + payload.orderId);
+
+  const totalPcsOrder = ord.totalPcs || 0;
+  const totalPcsKembali = parseInt(payload.totalPcsKembali, 10) || totalPcsOrder || 1;
+  if (totalPcsKembali < totalPcsOrder) {
+    throw new Error(`VALIDASI DITOLAK: Barang pesanan belum lengkap (${totalPcsKembali} dari ${totalPcsOrder} PCS). Pengiriman parsial dilarang oleh aturan bisnis Artees.`);
+  }
+
+  const todayStr = formatWibDateOnly();
+  const compactDate = formatWibCompactDate();
+  await prisma.$transaction([
+    prisma.packingPengiriman.upsert({
+      where: { orderId: ord.id },
+      update: {
+        tglPacking: todayStr,
+        petugas: user.namaLengkap,
+        namaPenerima: payload.namaPenerima || ord.namaPelanggan,
+        alamat: payload.alamatPengiriman || '-',
+        kurir: payload.kurir || 'J&T Express',
+        noResi: payload.nomorResi || '-',
+        tglKirimCust: todayStr,
+        status: 'Dikirim ke Pelanggan',
+        catatan: payload.catatan || '-',
+      },
+      create: {
+        id: `PCK-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+        orderId: ord.id,
+        tglPacking: todayStr,
+        petugas: user.namaLengkap,
+        namaPenerima: payload.namaPenerima || ord.namaPelanggan,
+        alamat: payload.alamatPengiriman || '-',
+        kurir: payload.kurir || 'J&T Express',
+        noResi: payload.nomorResi || '-',
+        tglKirimCust: todayStr,
+        status: 'Dikirim ke Pelanggan',
+        catatan: payload.catatan || '-',
+      },
+    }),
+    prisma.order.update({ where: { id: ord.id }, data: { statusOrder: 'Dikirim' } }),
+  ]);
+
+  await bumpStageRev();
+  await logGasActivity(user.userId, user.username, 'Kirim Paket Pelanggan', 'Pengiriman', ord.id, 'Siap Kirim', 'Dikirim', `Pesanan lengkap ${totalPcsOrder} PCS dikirim ke kurir ${payload.kurir || ''}`);
+  return { success: true, message: 'Pesanan telah 100% lengkap dan berhasil diproses untuk pengiriman pelanggan!' };
+}
+
+export async function handleGetProductionWorksheetOffline(poId: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const canSeeFinance = isOwnerOrAdminRole(user.role);
+  const selectedId = typeof poId === 'string' && poId !== token ? poId : null;
+
+  const orders = await prisma.order.findMany({
+    where: {
+      isDeleted: false,
+      tipeOrder: 'Offline',
+      NOT: { statusOrder: { in: ['Dibatalkan', 'Selesai', 'Dikirim'] } },
+    },
+    orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }],
+    include: { items: true, namesets: true, sublim: true },
+  });
+
+  const offlineOrders = orders.filter((ord) => {
+    const total = ord.namesets.length;
+    const packDone = ord.namesets.filter((n) => (n.keterangan || '').includes('[P:OK]')).length;
+    return !(total > 0 && packDone >= total);
+  });
+
+  if (offlineOrders.length === 0) {
+    return { poCards: [], selectedPO: null, canSeeFinance };
+  }
+
+  let targetOrder = selectedId
+    ? offlineOrders.find((o) => o.id === selectedId || o.nomorOrder === selectedId)
+    : undefined;
+  if (!targetOrder) targetOrder = offlineOrders[0];
+
+  const poCards = offlineOrders.map((o) => {
+    const nsTotal = o.namesets.length;
+    const nsSublim = o.namesets.filter((n) => (n.keterangan || '').includes('[S:OK]')).length;
+    let subPct = 0;
+    if (nsTotal > 0) subPct = Math.min(100, Math.round((nsSublim / nsTotal) * 100));
+    else if (o.sublim?.status === 'Selesai') subPct = 100;
+    return {
+      orderId: o.id,
+      nomorOrder: o.nomorOrder,
+      namaPelanggan: o.namaPelanggan || '-',
+      totalPcs: o.totalPcs || 0,
+      sublimPct: subPct,
+      statusBadge: o.statusOrder || 'Siap Produksi',
+      deadline: o.deadline || '-',
+      isSelected: o.id === targetOrder!.id,
+    };
+  });
+
+  const selItem = targetOrder.items[0];
+  const itemById: Record<string, any> = {};
+  for (const it of targetOrder.items) itemById[it.id] = it;
+
+  let sublimDone = 0;
+  let qcDone = 0;
+  let packingDone = 0;
+  const totalPcsPO = targetOrder.totalPcs || 0;
+  const seenOfflineNs = new Set<string>();
+  const playerList: any[] = [];
+
+  for (const ns of targetOrder.namesets) {
+    const ket = ns.keterangan || '';
+    const pNama = ns.namaPemain || '-';
+    const pNo = ns.nomorPunggung || '-';
+    const pUk = ns.ukuran || '-';
+    if (totalPcsPO === 1) {
+      const k = `${pNama.trim()}|${pNo.trim()}|${pUk.trim()}`.toLowerCase();
+      if (seenOfflineNs.has(k)) continue;
+      seenOfflineNs.add(k);
+    }
+    const sSublim = ket.includes('[S:OK]');
+    const sQC = ket.includes('[Q:OK]');
+    const sPack = ket.includes('[P:OK]');
+    if (sSublim) sublimDone++;
+    if (sQC) qcDone++;
+    if (sPack) packingDone++;
+    const nsItem = (ns.itemId && itemById[ns.itemId]) || selItem;
+    const no = playerList.length + 1;
+    playerList.push({
+      namesetId: ns.id,
+      noUrut: (no < 10 ? '0' : '') + no,
+      namaPemain: pNama,
+      nomorPunggung: pNo,
+      ukuran: pUk,
+      lengan: nsItem?.modelLengan || 'Pendek',
+      keterangan: ket.replace(/\[[SQP]:OK\]/g, '').trim() || '-',
+      stepSublim: sSublim,
+      stepQC: sQC,
+      stepPacking: sPack,
+    });
+  }
+
+  return {
+    poCards,
+    canSeeFinance,
+    selectedPO: {
+      orderId: targetOrder.id,
+      nomorPO: targetOrder.nomorOrder,
+      namaTim: targetOrder.namaPelanggan || '-',
+      totalPcs: totalPcsPO,
+      statusBayar: canSeeFinance ? targetOrder.statusBayar || '-' : null,
+      dpLunas: canSeeFinance ? targetOrder.totalBayar || 0 : null,
+      sisaTagihan: canSeeFinance ? targetOrder.sisaTagihan || 0 : null,
+      deadline: targetOrder.deadline || '-',
+      formatPaket: selItem?.jenisProduk || targetOrder.jenisPesanan || 'Full Order',
+      bahanKain: selItem?.materialKain || '-',
+      konstruksiKerah: selItem?.modelKerah || '-',
+      bahanRib: selItem?.modelBawah || '-',
+      konfigurasiLengan: selItem?.modelLengan || '-',
+      profilTinta: selItem?.warna || '-',
+      catatanKhusus: targetOrder.catatan || '-',
+      supervisor: targetOrder.createdBy || '-',
+      spkDicetak: targetOrder.createdAt || '-',
+      accPhotos: {
+        tampakDepan: selItem?.fotoDepan || '',
+        tampakBelakang: selItem?.fotoBelakang || '',
+        detailKerah: selItem?.fotoKerah || '',
+        detailLengan: selItem?.fotoBawah || '',
+      },
+      players: playerList,
+      metrics: {
+        sublimDone,
+        sublimTotal: playerList.length > 0 ? playerList.length : totalPcsPO,
+        qcDone,
+        qcTotal: playerList.length > 0 ? playerList.length : totalPcsPO,
+        packingDone,
+        packingTotal: playerList.length > 0 ? playerList.length : totalPcsPO,
+        sisaJahit: Math.max(0, (playerList.length > 0 ? playerList.length : totalPcsPO) - qcDone),
+      },
+    },
+  };
+}
+
+export async function handleTogglePlayerStep(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const stepKey = payload.stepKey;
+  if (stepKey === 'sublim') assertStageRolePermission(user, 'SUBLIM', 'Sublim');
+  else if (stepKey === 'qc') assertStageRolePermission(user, 'QC', 'QC');
+  else if (stepKey === 'packing') assertStageRolePermission(user, 'PACKING', 'Packing & Kirim');
+
+  const ns = await prisma.orderNameset.findUnique({ where: { id: payload.namesetId } });
+  if (!ns) throw new Error('Data pemain tidak ditemukan di server.');
+  const tagMap: Record<string, string> = { sublim: '[S:OK]', qc: '[Q:OK]', packing: '[P:OK]' };
+  const tag = tagMap[stepKey];
+  const cur = ns.keterangan || '';
+  const newKet = cur.includes(tag) ? cur.replace(tag, '').trim() : (cur + ' ' + tag).trim();
+  await prisma.orderNameset.update({ where: { id: ns.id }, data: { keterangan: newKet } });
+
+  const allNs = await prisma.orderNameset.findMany({ where: { orderId: ns.orderId } });
+  const packOk = allNs.filter((x) => (x.keterangan || '').includes('[P:OK]')).length;
+  let poCompleted = false;
+  if (allNs.length > 0 && packOk >= allNs.length) {
+    await prisma.order.updateMany({ where: { id: ns.orderId }, data: { statusOrder: 'Selesai' } });
+    poCompleted = true;
+  }
+
+  return {
+    success: true,
+    poCompleted,
+    message: poCompleted
+      ? 'Seluruh pemain selesai! PO otomatis dipindahkan ke Laporan Selesai.'
+      : `Status ${String(stepKey).toUpperCase()} diperbarui.`,
+  };
+}
+
+async function ensureMasterModelSeeds() {
+  const count = await prisma.masterModel.count();
+  if (count > 0) return;
+  const seeds = [
+    { id: 'MDL-001', namaModel: 'Jersey V-Neck Pendek', tarifJahit: 12000, catatan: 'Standar jahit reguler' },
+    { id: 'MDL-002', namaModel: 'Jersey Kerah Wangky', tarifJahit: 15000, catatan: 'Pakai kerah polo / wangky' },
+    { id: 'MDL-003', namaModel: 'Jersey Lengan Panjang', tarifJahit: 15000, catatan: 'Lengan panjang rib' },
+    { id: 'MDL-004', namaModel: 'Jersey Kiper Padded', tarifJahit: 18000, catatan: 'Busa siku / padded' },
+    { id: 'MDL-005', namaModel: 'Celana Printing', tarifJahit: 10000, catatan: 'Celana olahraga sublim' },
+  ];
+  await prisma.masterModel.createMany({ data: seeds.map((s) => ({ ...s, kategori: 'Jersey', isActive: true })) });
+}
+
+async function ensurePricelistSeeds() {
+  const count = await prisma.pricelistRule.count();
+  if (count > 0) return;
+  const seeds = [
+    ['PRC-001', 'Setelan Jersey Tim Pro', 'Milano Dryfit Premium 160gsm', 'Semua Standar (XS-L)', 135000],
+    ['PRC-002', 'Jersey V-Neck Pendek', 'Milano Dryfit Premium 160gsm', 'Semua Standar (XS-L)', 110000],
+    ['PRC-003', 'Jersey Kerah Wangky', 'Milano Dryfit Premium 160gsm', 'Semua Standar (XS-L)', 125000],
+    ['PRC-004', 'Jersey Lengan Panjang', 'Milano Dryfit Premium 160gsm', 'Semua Standar (XS-L)', 125000],
+    ['PRC-005', 'Jersey Kiper Padded', 'Milano Dryfit Premium 160gsm', 'Semua Standar (XS-L)', 145000],
+    ['PRC-006', 'Celana Printing', 'Milano Dryfit Premium 160gsm', 'Semua Standar (XS-L)', 65000],
+    ['PRC-007', 'Semua Model', 'Semua Bahan', 'XXL (Dewasa)', 10000],
+    ['PRC-008', 'Semua Model', 'Semua Bahan', '3XL (Dewasa)', 15000],
+    ['PRC-009', 'Semua Model', 'Semua Bahan', '4XL (Dewasa)', 20000],
+    ['PRC-010', 'Semua Model', 'Semua Bahan', 'Anak (2-4 Thn)', -15000],
+    ['PRC-011', 'Semua Model', 'Semua Bahan', 'Anak (5-7 Thn)', -15000],
+    ['PRC-012', 'Semua Model', 'Semua Bahan', 'Anak (8-12 Thn)', -10000],
+  ] as const;
+  await prisma.pricelistRule.createMany({
+    data: seeds.map(([id, namaModel, bahan, ukuran, harga]) => ({
+      id,
+      tipeOrder: 'Online',
+      namaModel,
+      bahan,
+      ukuran,
+      harga,
+      catatan: 'Aktif',
+    })),
+  });
+}
+
+export async function handleGetMasterModels(token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const canSeePrice = isOwnerOrAdminRole(user.role);
+  await ensureMasterModelSeeds();
+  const rows = await prisma.masterModel.findMany({ where: { isActive: true }, orderBy: { id: 'asc' } });
+  return rows.map((m) => ({
+    modelId: m.id,
+    namaModel: m.namaModel,
+    tarifJahit: canSeePrice ? m.tarifJahit : null,
+    catatan: m.catatan || '-',
+    status: m.isActive ? 'Aktif' : 'Dihapus',
+  }));
+}
+
+export async function handleSaveMasterModel(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const canSetPrice = isOwnerOrAdminRole(user.role);
+  if (!canSetPrice && user.role !== 'QC') throw new Error('Akses ditolak: Anda tidak berwenang menambah model.');
+  const nama = String(payload?.namaModel || '').trim();
+  if (!nama) throw new Error('Nama model wajib diisi.');
+  const tarif = canSetPrice ? parseFloat(payload.tarifJahit) || 0 : 0;
+
+  if (payload?.modelId) {
+    if (!canSetPrice) throw new Error('Hanya Owner/Admin yang dapat mengedit master model.');
+    await prisma.masterModel.update({
+      where: { id: payload.modelId },
+      data: { namaModel: nama, tarifJahit: tarif, catatan: payload.catatan || '-' },
+    });
+    await logGasActivity(user.userId, user.username, 'Edit Master Model', 'Konveksi', payload.modelId, '-', `${nama} (Rp ${tarif})`, 'Update master model');
+    return { success: true, message: `Model "${nama}" berhasil diperbarui!` };
+  }
+  const newId = `MDL-${formatWibCompactDate()}-${makeRand3()}`;
+  await prisma.masterModel.create({
+    data: { id: newId, namaModel: nama, kategori: 'Jersey', tarifJahit: tarif, catatan: payload.catatan || '-', isActive: true },
+  });
+  await logGasActivity(user.userId, user.username, 'Tambah Master Model', 'Konveksi', newId, '-', nama, 'Tambah model baru ke dropdown');
+  return { success: true, modelId: newId, namaModel: nama, message: `Model "${nama}" berhasil disimpan ke Master Dropdown!` };
+}
+
+export async function handleDeleteMasterModel(modelId: string, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak: Hanya Owner/Admin yang dapat menghapus model.');
+  const mdl = await prisma.masterModel.findUnique({ where: { id: modelId } });
+  if (!mdl) throw new Error('Model tidak ditemukan.');
+  await prisma.masterModel.update({ where: { id: modelId }, data: { isActive: false } });
+  await logGasActivity(user.userId, user.username, 'Hapus Master Model', 'Konveksi', modelId, mdl.namaModel, 'Dihapus', 'Hapus model jersey');
+  return { success: true, message: `Model "${mdl.namaModel}" berhasil dihapus.` };
+}
+
+export async function handleGetPricelist(token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  await ensurePricelistSeeds();
+  const rows = await prisma.pricelistRule.findMany({
+    where: { NOT: { catatan: 'Dihapus' } },
+    orderBy: { id: 'asc' },
+  });
+  const models = await handleGetMasterModels(token, user);
+  return {
+    rules: rows.map((r) => ({
+      priceId: r.id,
+      namaModel: r.namaModel,
+      bahanKain: r.bahan,
+      ukuran: r.ukuran || 'Semua Standar (XS-L)',
+      hargaJual: r.harga,
+      status: r.catatan || 'Aktif',
+    })),
+    models,
+  };
+}
+
+export async function handleSavePricelistRule(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat mengatur Pricelist.');
+  const harga = parseFloat(payload?.hargaJual);
+  if (isNaN(harga)) throw new Error('Nominal harga tidak valid.');
+
+  const namaModel = payload.namaModel || 'Semua Model';
+  if (payload?.priceId) {
+    await prisma.pricelistRule.update({
+      where: { id: payload.priceId },
+      data: {
+        namaModel,
+        bahan: payload.bahanKain || 'Semua Bahan',
+        ukuran: payload.ukuran || 'Semua Standar (XS-L)',
+        harga,
+      },
+    });
+    await logGasActivity(user.userId, user.username, 'Edit Pricelist', 'Order', payload.priceId, '-', `${namaModel} Rp ${harga}`, 'Update aturan pricelist');
+    return { success: true, message: 'Aturan Pricelist berhasil diperbarui & disinkronkan!' };
+  }
+  const newId = `PRC-${formatWibCompactDate()}-${makeRand3()}`;
+  await prisma.pricelistRule.create({
+    data: {
+      id: newId,
+      tipeOrder: 'Online',
+      namaModel,
+      bahan: payload.bahanKain || 'Semua Bahan',
+      ukuran: payload.ukuran || 'Semua Standar (XS-L)',
+      harga,
+      catatan: 'Aktif',
+    },
+  });
+  if (namaModel.toLowerCase() !== 'semua model') {
+    const existsModel = await prisma.masterModel.findFirst({ where: { namaModel: { equals: namaModel, mode: 'insensitive' }, isActive: true } });
+    if (!existsModel) {
+      await prisma.masterModel.create({
+        data: { id: `MDL-${formatWibCompactDate()}-${makeRand3()}`, namaModel, kategori: 'Jersey', tarifJahit: 0, catatan: 'Auto-sync dari Pricelist Jual', isActive: true },
+      });
+    }
+  }
+  await logGasActivity(user.userId, user.username, 'Tambah Pricelist', 'Order', newId, '-', `${namaModel} Rp ${harga}`, 'Tambah aturan pricelist');
+  return { success: true, message: 'Aturan Pricelist baru berhasil disimpan & disinkronkan ke Master Model!' };
+}
+
+export async function handleDeletePricelistRule(priceId: string, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat menghapus Pricelist.');
+  await prisma.pricelistRule.update({ where: { id: priceId }, data: { catatan: 'Dihapus' } });
+  await logGasActivity(user.userId, user.username, 'Hapus Pricelist', 'Order', priceId, '-', 'Dihapus', 'Hapus aturan pricelist');
+  return { success: true, message: 'Aturan Pricelist berhasil dihapus.' };
+}
+
+export async function handleGetSuratJalanData(token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const canSeePrice = isOwnerOrAdminRole(user.role);
+
+  const [orders, kirimRows, kembaliRows, masterModels, desainMap, sjLenganMap] = await Promise.all([
+    prisma.order.findMany({
+      include: { items: true, namesets: true, sublim: true, qc: true },
+      orderBy: [{ tanggalOrder: 'desc' }],
+    }),
+    prisma.konveksiKirim.findMany({ orderBy: { id: 'desc' } }),
+    prisma.konveksiKembali.findMany(),
+    handleGetMasterModels(token, user),
+    getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
+    getSettingJson<Record<string, string>>('SJ_LINE_LENGAN_JSON', {}),
+  ]);
+
+  const tarifByModel: Record<string, number> = {};
+  if (canSeePrice) {
+    for (const m of masterModels) {
+      tarifByModel[(m.namaModel || '').toLowerCase().trim()] = m.tarifJahit || 0;
+    }
+  }
+
+  const kembaliByKirimId: Record<string, number> = {};
+  const lastReturnByKirimId: Record<string, any> = {};
+  for (const b of kembaliRows) {
+    kembaliByKirimId[b.kirimId] = (kembaliByKirimId[b.kirimId] || 0) + (b.jmlKembali || 0);
+    lastReturnByKirimId[b.kirimId] = { tanggal: b.tanggal, jam: b.jam || '', petugas: b.penerima || '' };
+  }
+
+  const terkirimByOrderId: Record<string, number> = {};
+  const sjMap: Record<string, any> = {};
+  const sjOrderKeys: string[] = [];
+
+  for (const kr of kirimRows) {
+    const jmlKirim = kr.jmlKirim || 0;
+    const jmlKembali = kembaliByKirimId[kr.id] || 0;
+    const catStr = kr.catatan || '';
+    const isLunas = catStr.includes('[LUNAS:');
+    const mInv = catStr.match(/\[LUNAS:([^\]]+)\]/);
+    const invoiceNo = mInv ? mInv[1] : '';
+
+    terkirimByOrderId[kr.orderId] = (terkirimByOrderId[kr.orderId] || 0) + jmlKirim;
+    if (!sjMap[kr.noSuratJalan]) {
+      sjMap[kr.noSuratJalan] = {
+        noSuratJalan: kr.noSuratJalan,
+        namaKonveksi: kr.namaKonveksi,
+        tanggal: kr.tanggal,
+        jam: kr.jam || '-',
+        petugas: kr.petugas || '-',
+        catatan: catStr.replace(/\[LUNAS:[^\]]+\]/g, '').trim() || '-',
+        totalKirim: 0,
+        totalKembali: 0,
+        isLunas,
+        invoiceNo,
+        lines: [],
+      };
+      sjOrderKeys.push(kr.noSuratJalan);
+    }
+
+    const tarifRow = canSeePrice ? kr.tarifPcs || tarifByModel[(kr.model || '').toLowerCase().trim()] || 0 : null;
+    sjMap[kr.noSuratJalan].totalKirim += jmlKirim;
+    sjMap[kr.noSuratJalan].totalKembali += jmlKembali;
+    if (!isLunas) sjMap[kr.noSuratJalan].isLunas = false;
+
+    sjMap[kr.noSuratJalan].lines.push({
+      kirimId: kr.id,
+      orderId: kr.orderId,
+      namaModel: kr.model || 'Jersey',
+      jmlKirim,
+      jmlKembali,
+      sisaBelum: Math.max(0, jmlKirim - jmlKembali),
+      tarifPcs: tarifRow,
+      subtotal: canSeePrice ? jmlKembali * (tarifRow || 0) : null,
+      isLunas,
+      invoiceNo,
+    });
+  }
+
+  const orderInfoMap: Record<string, any> = {};
+  const readyOrders: any[] = [];
+
+  for (const ord of orders) {
+    const oItems = ord.items.map((it) => ({
+      namaModel: it.namaModel || 'Jersey Custom',
+      material: it.materialKain || 'Dryfit Milano 160gsm',
+      lengan: it.modelLengan || 'Pendek',
+      kerah: it.modelKerah || 'V-Neck',
+      bawah: it.modelBawah || 'Standar',
+      warna: it.warna || '',
+      ukuran: formatSuratJalanSize(it.ukuran),
+      catatanItem: it.catatanItem || '',
+      fotoDepan: it.fotoDepan || '',
+      fotoBelakang: it.fotoBelakang || '',
+      fotoKerah: it.fotoKerah || '',
+      fotoBawah: it.fotoBawah || '',
+      totalPcs: it.totalPcs || 1,
+    }));
+    const firstSpec = oItems[0] || {};
+    orderInfoMap[ord.id] = {
+      nomorOrder: ord.nomorOrder,
+      namaPelanggan: ord.namaPelanggan,
+      tipeOrder: ord.tipeOrder,
+      deadline: ord.deadline || '-',
+      catatan: ord.catatan || '-',
+      specDetail: firstSpec,
+    };
+
+    if (ord.isDeleted) continue;
+    if (['Dibatalkan', 'Dikirim', 'Selesai'].includes(ord.statusOrder)) continue;
+    if ((ord.tipeOrder || '').toLowerCase() === 'makloon' || (ord.jenisPesanan || '').toLowerCase().includes('maklun')) continue;
+
+    let itemSub = 0;
+    let itemQc = 0;
+    for (const it of ord.items) {
+      try {
+        const sp = it.stageProgress?.startsWith('{') ? JSON.parse(it.stageProgress) : {};
+        if (sp.sublim) itemSub++;
+        if (sp.qc) itemQc++;
+      } catch {}
+    }
+    const nsSub = ord.namesets.filter((n) => (n.keterangan || '').includes('[S:OK]')).length;
+    const nsQc = ord.namesets.filter((n) => (n.keterangan || '').includes('[Q:OK]')).length;
+
+    const isDesainOk = (ord.tipeOrder || '').toLowerCase() !== 'online' || !!(ord.desainSent || desainMap[ord.id]);
+    const isSublimOk = ord.sublim?.status === 'Selesai' || itemSub > 0 || nsSub > 0;
+    const isQcOk = (ord.qc?.jmlSiapJahit || 0) > 0 || itemQc > 0 || nsQc > 0;
+    if (!isDesainOk || !isSublimOk || !isQcOk) continue;
+
+    const sudahKirim = terkirimByOrderId[ord.id] || 0;
+    const sisaSiapKirim = Math.max(0, ord.totalPcs - sudahKirim);
+    if (sisaSiapKirim > 0) {
+      readyOrders.push({
+        orderId: ord.id,
+        nomorOrder: ord.nomorOrder,
+        tipeOrder: ord.tipeOrder,
+        tanggalOrder: ord.tanggalOrder,
+        deadline: ord.deadline || '-',
+        namaPelanggan: ord.namaPelanggan,
+        totalPcs: ord.totalPcs,
+        sudahKirim,
+        sisaSiapKirim,
+        defaultModel: firstSpec.namaModel || 'Jersey V-Neck Pendek',
+        defaultLengan: firstSpec.lengan || 'Lengan Pendek',
+        items: oItems,
+      });
+    }
+  }
+
+  const suratJalanList = sjOrderKeys.map((key) => {
+    const sj = sjMap[key];
+    let hasOffline = false;
+    let hasUrgent = false;
+    let lastRet: any = null;
+    for (const line of sj.lines) {
+      const inf = orderInfoMap[line.orderId] || {};
+      const sp = inf.specDetail || {};
+      const combinedNotes = [inf.catatan || '', sp.catatanItem || ''].join(' ');
+      const rawWarna = sp.warna && sp.warna !== 'Custom' && sp.warna !== '-' ? String(sp.warna).trim() : '';
+      const warnaAuto = extractSuratJalanColors(rawWarna + ' ' + combinedNotes);
+      line.nomorOrder = inf.nomorOrder || line.orderId;
+      line.namaPelanggan = inf.namaPelanggan || '-';
+      line.tipeOrder = inf.tipeOrder || 'Online';
+      line.deadline = inf.deadline || '-';
+      line.catatanOrder = inf.catatan || '-';
+      line.specDetail = sp;
+      line.ukuran = sp.ukuran || '-';
+      line.material = sp.material || '-';
+      line.lengan = sjLenganMap[line.kirimId] || sp.lengan || '-';
+      line.warnaAuto = warnaAuto || (rawWarna ? rawWarna.toUpperCase() : '-');
+      line.keteranganUrgent = extractSuratJalanUrgent(combinedNotes);
+      if (line.keteranganUrgent === 'URGENT') hasUrgent = true;
+      if (line.tipeOrder === 'Offline') hasOffline = true;
+      const rInfo = lastReturnByKirimId[line.kirimId];
+      if (rInfo && (!lastRet || `${rInfo.tanggal} ${rInfo.jam}` >= `${lastRet.tanggal} ${lastRet.jam}`)) {
+        lastRet = rInfo;
+      }
+    }
+    sj.tipeSuratJalan = hasOffline ? 'Offline' : 'Online';
+    sj.hasUrgent = hasUrgent;
+    sj.sisaBelum = Math.max(0, (sj.totalKirim || 0) - (sj.totalKembali || 0));
+    sj.lastReturnInfo = lastRet;
+    sj.statusPenerimaan = sj.totalKembali >= sj.totalKirim && sj.totalKirim > 0 ? 'LENGKAP' : sj.totalKembali > 0 ? 'PARSIAL' : 'DI KONVEKSI';
+    return sj;
+  });
+
+  return { readyOrders, suratJalanList, masterModels, canSeePrice };
+}
+
+export async function handleCreateSuratJalanBatch(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role) && user.role !== 'QC') {
+    throw new Error('Akses ditolak: Hanya Bagian QC, Admin, atau Owner yang dapat membuat Surat Jalan Konveksi.');
+  }
+  const lines = Array.isArray(payload?.lines) ? payload.lines : [];
+  if (lines.length === 0) throw new Error('Pilih minimal 1 pesanan untuk dibuatkan Surat Jalan.');
+
+  const tgl = payload.tanggal || formatWibDateOnly();
+  const tglCompact = tgl.replace(/[^0-9]/g, '').slice(0, 8) || formatWibCompactDate();
+  const jam = formatWibTimeOnly().slice(0, 5);
+  const prefix = `SJ-KNV-${tglCompact}-`;
+
+  const existing = await prisma.konveksiKirim.findMany({ where: { noSuratJalan: { startsWith: prefix } } });
+  const seqCount = new Set(existing.map((e) => e.noSuratJalan)).size;
+  const noSuratJalan = `${prefix}KLOTER ${seqCount + 1}`;
+
+  const models = await prisma.masterModel.findMany({ where: { isActive: true } });
+  const tarifMap: Record<string, number> = {};
+  for (const m of models) tarifMap[m.namaModel.toLowerCase().trim()] = m.tarifJahit || 0;
+
+  const sjLenganMap = await getSettingJson<Record<string, string>>('SJ_LINE_LENGAN_JSON', {});
+  let totalPcsAll = 0;
+  const toCreate: any[] = [];
+
+  lines.forEach((ln: any, i: number) => {
+    const pcs = parseInt(ln.jmlPcs, 10) || 0;
+    if (pcs <= 0) return;
+    totalPcsAll += pcs;
+    const kirimId = `KNV-${tglCompact}-${Math.floor(1000 + Math.random() * 9000)}-${i}`;
+    const modelName = ln.namaModel || 'Jersey V-Neck Pendek';
+    if (ln.lengan) sjLenganMap[kirimId] = String(ln.lengan).trim();
+    const tarif = tarifMap[modelName.toLowerCase().trim()] || 0;
+    toCreate.push({
+      id: kirimId,
+      noSuratJalan,
+      orderId: ln.orderId,
+      namaKonveksi: payload.namaKonveksi || 'Konveksi Mitra',
+      tanggal: payload.tanggal || tgl,
+      jam,
+      model: modelName,
+      jmlQc: pcs,
+      jmlKirim: pcs,
+      tarifPcs: tarif,
+      totalEstimasi: pcs * tarif,
+      petugas: user.namaLengkap,
+      catatan: payload.catatan || '-',
+    });
+  });
+
+  await prisma.konveksiKirim.createMany({ data: toCreate });
+  await setSettingJson('SJ_LINE_LENGAN_JSON', sjLenganMap);
+  await logGasActivity(user.userId, user.username, 'Terbit Surat Jalan Konveksi', 'Konveksi', noSuratJalan, '-', `${payload.namaKonveksi} (${totalPcsAll} PCS)`, 'QC terbitkan Surat Jalan');
+  return { success: true, noSuratJalan, message: `Surat Jalan ${noSuratJalan} (${totalPcsAll} PCS) berhasil diterbitkan!` };
+}
+
+export async function handleTerimaSuratJalan(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role) && user.role !== 'PACKING') {
+    throw new Error('Akses ditolak: Hanya Bagian Packing, Admin, atau Owner yang berhak mengecek penerimaan dari konveksi.');
+  }
+  const tgl = formatWibDateOnly();
+  const jam = formatWibTimeOnly().slice(0, 5);
+  const compactDate = formatWibCompactDate();
+  const lines = Array.isArray(payload?.lines) ? payload.lines : [];
+  let totalDiterimaNow = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    const jmlTerima = parseInt(ln.jmlTerimaBaru, 10) || 0;
+    if (jmlTerima <= 0) continue;
+    totalDiterimaNow += jmlTerima;
+    const kirim = await prisma.konveksiKirim.findUnique({ where: { id: ln.kirimId } });
+    const tarif = kirim?.tarifPcs || 0;
+    const sisa = Math.max(0, (parseInt(ln.sisaSebelum, 10) || jmlTerima) - jmlTerima);
+    await prisma.konveksiKembali.create({
+      data: {
+        id: `KMB-${compactDate}-${Math.floor(1000 + Math.random() * 9000)}-${i}`,
+        kirimId: ln.kirimId,
+        orderId: ln.orderId,
+        tanggal: tgl,
+        jam,
+        jmlKembali: jmlTerima,
+        biayaAktual: jmlTerima * tarif,
+        sisaBelum: sisa,
+        penerima: user.namaLengkap,
+        catatan: payload.catatan || 'Dicek oleh ' + user.namaLengkap,
+      },
+    });
+  }
+  if (totalDiterimaNow <= 0) throw new Error('Masukkan jumlah PCS diterima minimal 1 PCS.');
+  await logGasActivity(user.userId, user.username, 'Terima Jahitan Konveksi', 'Konveksi', payload.noSuratJalan, '-', `${totalDiterimaNow} PCS`, 'Packing audit penerimaan Surat Jalan');
+  return { success: true, message: `Penerimaan ${totalDiterimaNow} PCS untuk Surat Jalan ${payload.noSuratJalan} berhasil dicatat!` };
+}
+
+export async function handleBayarInvoiceJahit(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak: Hanya Admin dan Owner yang berhak memproses Invoice & Pembayaran Jasa Jahit.');
+  const todayStr = formatWibDateOnly();
+  const compactDate = formatWibCompactDate();
+  const noInvoice = `INV-JHT-${compactDate}-${makeRand3()}`;
+  const lines = Array.isArray(payload?.lines) ? payload.lines : [];
+  if (lines.length === 0) throw new Error('Tidak ada baris tagihan jahit untuk dibayar.');
+
+  let grandTotal = 0;
+  for (const ln of lines) {
+    const jmlBayar = parseInt(ln.jmlKembali, 10) || 0;
+    const tarif = parseFloat(ln.tarifPcs) || 0;
+    const sub = jmlBayar * tarif;
+    grandTotal += sub;
+    const kRow = await prisma.konveksiKirim.findUnique({ where: { id: ln.kirimId } });
+    if (kRow) {
+      const cleanCat = (kRow.catatan || '').replace(/\[LUNAS:[^\]]+\]/g, '').trim();
+      await prisma.konveksiKirim.update({
+        where: { id: kRow.id },
+        data: { tarifPcs: tarif, totalEstimasi: sub, catatan: `${cleanCat ? cleanCat + ' ' : ''}[LUNAS:${noInvoice}]` },
+      });
+    }
+  }
+  if (grandTotal <= 0) throw new Error('Total nominal pembayaran jasa jahit harus lebih besar dari Rp 0.');
+
+  await prisma.financeBiaya.create({
+    data: {
+      id: `BIAYA-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+      noTransaksi: noInvoice,
+      tanggal: todayStr,
+      jenisArus: 'Pengeluaran',
+      kategori: 'Ongkos Jahit Konveksi',
+      nominal: grandTotal,
+      refId: noInvoice,
+      keterangan: `Pembayaran Jasa Jahit Mingguan - ${payload.namaKonveksi || 'Semua Mitra'} (${payload.periodeLabel || todayStr})`,
+      createdBy: user.namaLengkap,
+    },
+  });
+  await logGasActivity(user.userId, user.username, 'Bayar Invoice Jahit Mingguan', 'Finance', noInvoice, 'Belum Lunas', `Rp ${grandTotal}`, `Pembayaran konveksi ${payload.namaKonveksi || ''}`);
+  return {
+    success: true,
+    noInvoice,
+    totalBayar: grandTotal,
+    message: `Invoice ${noInvoice} (Rp ${grandTotal.toLocaleString('id-ID')}) ditandai LUNAS & otomatis masuk Buku Kas Pengeluaran!`,
+  };
+}
+
+export async function handleUpdateSuratJalanBatch(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role) && user.role !== 'QC') {
+    throw new Error('Akses ditolak: Anda tidak berwenang mengedit Surat Jalan Konveksi.');
+  }
+  const noSJ = payload?.noSuratJalan;
+  if (!noSJ) throw new Error('Nomor Surat Jalan wajib diisi.');
+  const rows = await prisma.konveksiKirim.findMany({ where: { noSuratJalan: noSJ } });
+  if (rows.length === 0) throw new Error(`Surat Jalan ${noSJ} tidak ditemukan.`);
+  if (rows.some((r) => (r.catatan || '').includes('[LUNAS:'))) {
+    throw new Error('Surat Jalan ini sudah berstatus LUNAS di Invoice & Buku Kas, tidak dapat diedit.');
+  }
+  if (user.role === 'QC') {
+    const returns = await prisma.konveksiKembali.findMany({ where: { kirimId: { in: rows.map((r) => r.id) } } });
+    if (returns.some((r) => r.jmlKembali > 0)) {
+      throw new Error('Akses ditolak: Barang pada Surat Jalan ini sudah diterima Packing. Hanya Admin/Owner yang dapat mengedit.');
+    }
+  }
+
+  const models = await prisma.masterModel.findMany({ where: { isActive: true } });
+  const tarifMap: Record<string, number> = {};
+  for (const m of models) tarifMap[m.namaModel.toLowerCase().trim()] = m.tarifJahit || 0;
+  const lineMap: Record<string, any> = {};
+  for (const l of payload.lines || []) lineMap[l.kirimId] = l;
+
+  for (const r of rows) {
+    const upd = lineMap[r.id];
+    const newModel = upd?.namaModel || r.model || 'Jersey V-Neck Pendek';
+    const newPcs = upd ? parseInt(upd.jmlKirim, 10) || 1 : r.jmlKirim;
+    const newTarif = tarifMap[newModel.toLowerCase().trim()] ?? r.tarifPcs;
+    await prisma.konveksiKirim.update({
+      where: { id: r.id },
+      data: {
+        ...(payload.namaKonveksi ? { namaKonveksi: payload.namaKonveksi } : {}),
+        ...(payload.tanggal ? { tanggal: payload.tanggal } : {}),
+        ...(payload.catatan !== undefined ? { catatan: payload.catatan || '-' } : {}),
+        ...(upd ? { model: newModel, jmlQc: newPcs, jmlKirim: newPcs, tarifPcs: newTarif, totalEstimasi: newPcs * newTarif } : {}),
+      },
+    });
+  }
+  await logGasActivity(user.userId, user.username, 'Edit Surat Jalan Konveksi', 'Konveksi', noSJ, '-', payload.namaKonveksi || '-', 'Perubahan data Surat Jalan');
+  return { success: true, message: `Surat Jalan ${noSJ} berhasil diperbarui!` };
+}
+
+export async function handleDeleteSuratJalanBatch(noSuratJalan: string, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role) && user.role !== 'QC') {
+    throw new Error('Akses ditolak: Anda tidak berwenang menghapus Surat Jalan Konveksi.');
+  }
+  const rows = await prisma.konveksiKirim.findMany({ where: { noSuratJalan } });
+  if (rows.length === 0) throw new Error(`Surat Jalan ${noSuratJalan} tidak ditemukan.`);
+  if (rows.some((r) => (r.catatan || '').includes('[LUNAS:'))) {
+    throw new Error('Surat Jalan ini sudah LUNAS di Invoice & Buku Kas, tidak dapat dihapus.');
+  }
+  const ids = rows.map((r) => r.id);
+  const returns = await prisma.konveksiKembali.findMany({ where: { kirimId: { in: ids } } });
+  if (user.role === 'QC' && returns.some((r) => r.jmlKembali > 0)) {
+    throw new Error('Akses ditolak: Barang sudah diterima Packing. Hanya Admin/Owner yang dapat menghapus.');
+  }
+  await prisma.$transaction([
+    prisma.konveksiKembali.deleteMany({ where: { kirimId: { in: ids } } }),
+    prisma.konveksiKirim.deleteMany({ where: { id: { in: ids } } }),
+  ]);
+  await logGasActivity(user.userId, user.username, 'Hapus Surat Jalan Konveksi', 'Konveksi', noSuratJalan, noSuratJalan, 'Dihapus', 'Order dikembalikan ke antrean siap kirim');
+  return { success: true, message: `Surat Jalan ${noSuratJalan} berhasil dihapus & pesanan kembali ke antrean siap kirim.` };
+}
+
+export async function handleGenerateSuratJalanImagesPDF(noSuratJalan: string, token?: string | null, cookieUser?: GasUser | null) {
+  await requireGasUser(token, cookieUser);
+  const sjNo = String(noSuratJalan || '').trim();
+  const kirimRows = await prisma.konveksiKirim.findMany({ where: { noSuratJalan: sjNo } });
+  const orderIds = Array.from(new Set(kirimRows.map((k) => k.orderId)));
+  if (orderIds.length === 0) throw new Error(`Surat Jalan ${sjNo} tidak memiliki daftar order.`);
+
+  const items = await prisma.orderItem.findMany({ where: { orderId: { in: orderIds } } });
+  const dataUris: string[] = [];
+  const seen = new Set<string>();
+  for (const it of items) {
+    if (!it.fotoDepan || seen.has(it.fotoDepan)) continue;
+    seen.add(it.fotoDepan);
+    if (it.fotoDepan.startsWith('data:image/')) {
+      dataUris.push(it.fotoDepan);
+    } else if (it.fotoDepan.startsWith('http')) {
+      try {
+        const res = await fetch(it.fotoDepan);
+        if (res.ok) {
+          const buf = Buffer.from(await res.arrayBuffer());
+          const mime = res.headers.get('content-type') || 'image/jpeg';
+          dataUris.push(`data:${mime};base64,${buf.toString('base64')}`);
+        }
+      } catch {}
+    }
+  }
+  if (dataUris.length === 0) throw new Error(`Belum ada foto desain tampak depan pada Surat Jalan ${sjNo}.`);
+
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  doc.setFontSize(13);
+  doc.text(sjNo, 105, 14, { align: 'center' });
+  let col = 0;
+  let rowY = 20;
+  for (const uri of dataUris) {
+    const x = 10 + col * 64;
+    try {
+      const fmt = uri.includes('image/png') ? 'PNG' : 'JPEG';
+      doc.addImage(uri, fmt, x, rowY, 58, 58);
+    } catch {}
+    col++;
+    if (col >= 3) {
+      col = 0;
+      rowY += 64;
+      if (rowY > 230) {
+        doc.addPage();
+        rowY = 15;
+      }
+    }
+  }
+  const b64 = doc.output('datauristring').split(',')[1] || '';
+  return {
+    success: true,
+    filename: `GAMBAR_${sjNo.replace(/[^a-zA-Z0-9._-]/g, '_')}.pdf`,
+    base64: b64,
+    totalImages: dataUris.length,
+  };
+}
+
+export async function handleGetMakloonSuratJalan(token?: string | null, cookieUser?: GasUser | null) {
+  await requireGasUser(token, cookieUser);
+  const [sjRows, makloonOrds] = await Promise.all([
+    prisma.makloonSuratJalan.findMany({ where: { isDeleted: false }, orderBy: { id: 'desc' } }),
+    prisma.order.findMany({
+      where: { isDeleted: false, tipeOrder: 'Makloon' },
+      include: { items: true },
+      orderBy: { tanggalOrder: 'desc' },
+    }),
+  ]);
+  return {
+    suratJalanList: sjRows.map((r) => ({
+      sjId: r.id,
+      noSuratJalan: r.noSuratJalan,
+      tanggal: r.tanggal,
+      klien: r.klien,
+      namaPo: r.namaPo || '-',
+      layanan: r.layanan,
+      totalPcs: r.totalQty,
+      keterangan: r.keterangan || '-',
+      items: (() => {
+        try {
+          return JSON.parse(r.itemsJson || '[]');
+        } catch {
+          return [];
+        }
+      })(),
+      createdBy: r.createdBy || '-',
+      createdAt: r.tanggal,
+    })),
+    makloonOrders: makloonOrds.map((ord) => ({
+      orderId: ord.id,
+      nomorOrder: ord.nomorOrder,
+      tanggalOrder: ord.tanggalOrder,
+      klien: ord.namaPelanggan,
+      namaPo: ord.akunToko && ord.akunToko !== '-' ? ord.akunToko : '-',
+      layanan: ord.jenisPesanan || ord.sumberPesanan || 'Print + Press',
+      totalPcs: ord.totalPcs,
+      items: ord.items.map((it) => ({
+        jenisItem: it.namaModel || 'Setelan',
+        bahan: it.materialKain || '-',
+        ukuran: formatSuratJalanSize(it.ukuran),
+        qty: it.totalPcs || 1,
+      })),
+    })),
+  };
+}
+
+export async function handleCreateMakloonSuratJalan(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const r = (user.role || '').toUpperCase();
+  if (!isOwnerOrAdminRole(r) && !['QC', 'SUBLIM', 'CUTTING'].includes(r)) {
+    throw new Error('Akses ditolak: Anda tidak berwenang membuat Surat Jalan Makloon.');
+  }
+  const items = Array.isArray(payload?.items) ? payload.items : [];
+  if (items.length === 0) throw new Error('Tambahkan minimal 1 item ke Surat Jalan Makloon.');
+  const tgl = String(payload?.tanggal || formatWibDateOnly());
+  const tglCompact = tgl.replace(/[^0-9]/g, '').slice(0, 8) || formatWibCompactDate();
+  const prefix = `SJ-MKL-${tglCompact}-`;
+  const existingCount = await prisma.makloonSuratJalan.count({ where: { noSuratJalan: { startsWith: prefix } } });
+  const noSJ = prefix + String(existingCount + 1).padStart(3, '0');
+  const sjId = `SJMKL-${tglCompact}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const totalPcs = items.reduce((s: number, it: any) => s + (parseInt(it.qty, 10) || 0), 0);
+
+  await prisma.makloonSuratJalan.create({
+    data: {
+      id: sjId,
+      noSuratJalan: noSJ,
+      tanggal: tgl,
+      klien: String(payload.klien || '-').trim(),
+      namaPo: String(payload.namaPo || '-').trim() || '-',
+      layanan: String(payload.layanan || 'Print + Press').trim(),
+      totalQty: totalPcs,
+      keterangan: String(payload.keterangan || '-').trim() || '-',
+      itemsJson: JSON.stringify(items),
+      createdBy: user.namaLengkap || user.username,
+      isDeleted: false,
+    },
+  });
+  await logGasActivity(user.userId, user.username, 'Terbit Surat Jalan Makloon', 'Makloon', noSJ, '-', `${payload.klien} (${totalPcs} PCS)`, 'Surat Jalan Makloon diterbitkan');
+  return { success: true, sjId, noSuratJalan: noSJ, message: `Surat Jalan Makloon ${noSJ} berhasil diterbitkan!` };
+}
+
+export async function handleDeleteMakloonSuratJalan(sjId: string, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak: Hanya Owner dan Admin yang boleh menghapus Surat Jalan Makloon.');
+  await prisma.makloonSuratJalan.update({ where: { id: sjId }, data: { isDeleted: true } });
+  await logGasActivity(user.userId, user.username, 'Hapus Surat Jalan Makloon', 'Makloon', sjId, 'Aktif', 'Dihapus', 'Hapus Surat Jalan Makloon');
+  return { success: true, message: 'Surat Jalan Makloon berhasil dihapus.' };
+}
+
+export async function handleGetRejectDashboard(filters: any, token?: string | null, cookieUser?: GasUser | null) {
+  await requireGasUser(token, cookieUser);
+  const periode = filters?.periode ? String(filters.periode) : 'all';
+  const tzDateStr = formatWibDateOnly();
+  const [y, m, d] = tzDateStr.split('-').map(Number);
+  const baseDate = new Date(y, m - 1, d);
+  const dw = baseDate.getDay();
+  const diffToMon = dw === 0 ? -6 : 1 - dw;
+  const thisMon = new Date(baseDate.getTime() + diffToMon * 86400000);
+  const thisSun = new Date(thisMon.getTime() + 6 * 86400000);
+  const lastMon = new Date(thisMon.getTime() - 7 * 86400000);
+  const lastSun = new Date(thisMon.getTime() - 86400000);
+
+  const fmtYMD = (dt: Date) =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  const thisMonStr = fmtYMD(thisMon);
+  const thisSunStr = fmtYMD(thisSun);
+  const lastMonStr = fmtYMD(lastMon);
+  const lastSunStr = fmtYMD(lastSun);
+
+  let minDateStr = '';
+  let maxDateStr = '';
+  if (periode === 'thisWeek') {
+    minDateStr = thisMonStr;
+    maxDateStr = thisSunStr;
+  } else if (periode === 'lastWeek') {
+    minDateStr = lastMonStr;
+    maxDateStr = lastSunStr;
+  } else if (periode === '30d') {
+    minDateStr = fmtYMD(new Date(baseDate.getTime() - 29 * 86400000));
+  } else if (periode === '90d') {
+    minDateStr = fmtYMD(new Date(baseDate.getTime() - 89 * 86400000));
+  }
+
+  const formatShortRange = (monStr: string) => {
+    const [yy, mm, dd] = monStr.split('-').map(Number);
+    const monD = new Date(yy, mm - 1, dd);
+    const sunD = new Date(monD.getTime() + 6 * 86400000);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return `${String(monD.getDate()).padStart(2, '0')} ${months[monD.getMonth()]} – ${String(sunD.getDate()).padStart(2, '0')} ${months[sunD.getMonth()]} ${sunD.getFullYear()}`;
+  };
+
+  const getMondayStr = (ymd: string) => {
+    const p = String(ymd || '').split('-').map(Number);
+    if (p.length !== 3) return '';
+    const dt = new Date(p[0], p[1] - 1, p[2]);
+    const dayW = dt.getDay();
+    return fmtYMD(new Date(dt.getTime() + (dayW === 0 ? -6 : 1 - dayW) * 86400000));
+  };
+
+  const [rows, users, invItems] = await Promise.all([
+    prisma.rejectReport.findMany({ where: { isDeleted: false }, orderBy: { tanggal: 'desc' } }),
+    prisma.user.findMany({ where: { status: 'Aktif' } }),
+    prisma.inventoryItem.findMany(),
+  ]);
+
+  let thisWeekLembar = 0,
+    thisWeekKerugian = 0,
+    lastWeekLembar = 0,
+    lastWeekKerugian = 0,
+    periodLembar = 0,
+    periodKerugian = 0;
+
+  const dailyCompare = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((lbl) => ({
+    dayLabel: lbl,
+    thisWeekLembar: 0,
+    lastWeekLembar: 0,
+    thisWeekRp: 0,
+    lastWeekRp: 0,
+  }));
+
+  const bagianMap: Record<string, any> = {};
+  const weekMap: Record<string, any> = {};
+  const operatorMap: Record<string, any> = {};
+  const list: any[] = [];
+
+  for (const r of rows) {
+    const tgl = (r.tanggal || '').slice(0, 10);
+    const lembar = r.jumlahLembar || 0;
+    const kerugian = r.totalKerugian || Math.round(lembar * (r.hargaPerLembar || 0));
+
+    if (tgl >= thisMonStr && tgl <= thisSunStr) {
+      thisWeekLembar += lembar;
+      thisWeekKerugian += kerugian;
+      const [ty, tm, td] = tgl.split('-').map(Number);
+      const dIdx = new Date(ty, tm - 1, td).getDay();
+      const mapIdx = dIdx === 0 ? 6 : dIdx - 1;
+      dailyCompare[mapIdx].thisWeekLembar += lembar;
+      dailyCompare[mapIdx].thisWeekRp += kerugian;
+    } else if (tgl >= lastMonStr && tgl <= lastSunStr) {
+      lastWeekLembar += lembar;
+      lastWeekKerugian += kerugian;
+      const [ly, lm, ld] = tgl.split('-').map(Number);
+      const lIdx = new Date(ly, lm - 1, ld).getDay();
+      const mapIdx = lIdx === 0 ? 6 : lIdx - 1;
+      dailyCompare[mapIdx].lastWeekLembar += lembar;
+      dailyCompare[mapIdx].lastWeekRp += kerugian;
+    }
+
+    const wkKey = getMondayStr(tgl);
+    if (wkKey) {
+      if (!weekMap[wkKey]) {
+        weekMap[wkKey] = {
+          weekKey: wkKey,
+          rangeLabel: formatShortRange(wkKey),
+          isCurrentWeek: wkKey === thisMonStr,
+          isLastWeek: wkKey === lastMonStr,
+          kasusCount: 0,
+          totalLembar: 0,
+          totalKerugian: 0,
+          bagianCounts: {} as Record<string, number>,
+        };
+      }
+      weekMap[wkKey].kasusCount++;
+      weekMap[wkKey].totalLembar += lembar;
+      weekMap[wkKey].totalKerugian += kerugian;
+      weekMap[wkKey].bagianCounts[r.bagian] = (weekMap[wkKey].bagianCounts[r.bagian] || 0) + lembar;
+    }
+
+    if (minDateStr && tgl && tgl < minDateStr) continue;
+    if (maxDateStr && tgl && tgl > maxDateStr) continue;
+
+    periodLembar += lembar;
+    periodKerugian += kerugian;
+    if (!bagianMap[r.bagian]) bagianMap[r.bagian] = { bagian: r.bagian, kasusCount: 0, totalLembar: 0, totalKerugian: 0 };
+    bagianMap[r.bagian].kasusCount++;
+    bagianMap[r.bagian].totalLembar += lembar;
+    bagianMap[r.bagian].totalKerugian += kerugian;
+
+    const opKey = r.namaOperator.toLowerCase();
+    if (!operatorMap[opKey]) operatorMap[opKey] = { nama: r.namaOperator, bagian: r.bagian, kasusCount: 0, totalLembar: 0, totalKerugian: 0 };
+    operatorMap[opKey].kasusCount++;
+    operatorMap[opKey].totalLembar += lembar;
+    operatorMap[opKey].totalKerugian += kerugian;
+
+    list.push({
+      rejectId: r.id,
+      tanggal: tgl || '-',
+      bagian: r.bagian,
+      namaOperator: r.namaOperator,
+      noOrder: r.noOrder || '-',
+      bahan: r.bahan || '-',
+      jumlahLembar: lembar,
+      hargaPerLembar: Math.round(r.hargaPerLembar || 0),
+      totalKerugian: Math.round(kerugian),
+      penyebab: r.penyebab || '-',
+      statusTindakan: r.statusTindakan || 'Evaluasi / Ditanggung Usaha',
+      dicatatOleh: r.dicatatOleh || '-',
+    });
+  }
+
+  const byBagian = Object.values(bagianMap)
+    .map((b: any) => ({
+      ...b,
+      totalKerugian: Math.round(b.totalKerugian),
+      pct: periodLembar > 0 ? Math.round((b.totalLembar / periodLembar) * 1000) / 10 : 0,
+    }))
+    .sort((a: any, b: any) => b.totalLembar - a.totalLembar);
+
+  const weeklyRecap = Object.keys(weekMap)
+    .sort()
+    .reverse()
+    .map((wk) => {
+      const w = weekMap[wk];
+      let topB = '-';
+      let topV = 0;
+      for (const bk of Object.keys(w.bagianCounts)) {
+        if (w.bagianCounts[bk] > topV) {
+          topV = w.bagianCounts[bk];
+          topB = bk;
+        }
+      }
+      return {
+        weekKey: w.weekKey,
+        rangeLabel: w.rangeLabel,
+        isCurrentWeek: w.isCurrentWeek,
+        isLastWeek: w.isLastWeek,
+        kasusCount: w.kasusCount,
+        totalLembar: w.totalLembar,
+        totalKerugian: Math.round(w.totalKerugian),
+        topBagian: topB,
+      };
+    });
+
+  const operatorRecap = Object.values(operatorMap)
+    .map((o: any) => ({ ...o, totalKerugian: Math.round(o.totalKerugian) }))
+    .sort((a: any, b: any) => b.totalKerugian - a.totalKerugian);
+
+  return {
+    todayStr: tzDateStr,
+    thisWeekRange: formatShortRange(thisMonStr),
+    lastWeekRange: formatShortRange(lastMonStr),
+    kpi: {
+      thisWeekLembar,
+      thisWeekKerugian: Math.round(thisWeekKerugian),
+      lastWeekLembar,
+      lastWeekKerugian: Math.round(lastWeekKerugian),
+      diffLembarPct: lastWeekLembar > 0 ? Math.round(((thisWeekLembar - lastWeekLembar) / lastWeekLembar) * 100) : thisWeekLembar > 0 ? 100 : 0,
+      diffKerugianPct: lastWeekKerugian > 0 ? Math.round(((thisWeekKerugian - lastWeekKerugian) / lastWeekKerugian) * 100) : thisWeekKerugian > 0 ? 100 : 0,
+      periodLembar,
+      periodKerugian: Math.round(periodKerugian),
+      topBagian: byBagian[0] || null,
+    },
+    dailyCompare,
+    byBagian,
+    weeklyRecap,
+    operatorRecap,
+    list,
+    employees: users.map((u) => u.namaLengkap || u.username),
+    fabrics: invItems.filter((i) => i.kategori.toLowerCase() === 'kain').map((i) => i.nama),
+  };
+}
+
+export async function handleSaveRejectReport(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat mencatat Laporan Reject.');
+  const tgl = String(payload.tanggal || formatWibDateOnly()).slice(0, 10);
+  const bagian = String(payload.bagian || '').trim();
+  const nama = String(payload.namaOperator || '').trim();
+  const bahan = String(payload.bahan || '').trim();
+  const lembar = parseInt(payload.jumlahLembar, 10) || 0;
+  const harga = parseFloat(payload.hargaPerLembar) || 0;
+  const totalKerugian = Math.round(lembar * harga);
+  if (!bagian || !nama || !bahan || lembar <= 0) {
+    throw new Error('Bagian, Nama Operator, Bahan, dan Jumlah Lembar (> 0) wajib diisi.');
+  }
+
+  if (payload.rejectId) {
+    await prisma.rejectReport.update({
+      where: { id: payload.rejectId },
+      data: {
+        tanggal: tgl,
+        bagian,
+        namaOperator: nama,
+        noOrder: payload.noOrder || '-',
+        bahan,
+        jumlahLembar: lembar,
+        hargaPerLembar: Math.round(harga),
+        totalKerugian,
+        penyebab: payload.penyebab || '-',
+        statusTindakan: payload.statusTindakan || 'Evaluasi / Ditanggung Usaha',
+        dicatatOleh: user.namaLengkap,
+      },
+    });
+    await logGasActivity(user.userId, user.username, 'Edit Laporan Reject', 'Produksi', payload.rejectId, '-', `${lembar} Lbr (Rp ${totalKerugian})`, `${bagian} - ${nama}`);
+    return { success: true, message: 'Laporan Reject berhasil diperbarui!' };
+  }
+
+  const rejectId = `REJ-${formatWibCompactDate()}-${makeRand3()}`;
+  await prisma.rejectReport.create({
+    data: {
+      id: rejectId,
+      tanggal: tgl,
+      bagian,
+      namaOperator: nama,
+      noOrder: payload.noOrder || '-',
+      bahan,
+      jumlahLembar: lembar,
+      hargaPerLembar: Math.round(harga),
+      totalKerugian,
+      penyebab: payload.penyebab || '-',
+      statusTindakan: payload.statusTindakan || 'Evaluasi / Ditanggung Usaha',
+      dicatatOleh: user.namaLengkap,
+      isDeleted: false,
+    },
+  });
+  await logGasActivity(user.userId, user.username, 'Catat Laporan Reject', 'Produksi', rejectId, '-', `${lembar} Lbr (Rp ${totalKerugian})`, `${bagian} - ${nama}`);
+  return { success: true, message: `Laporan Reject (${lembar} lembar • Rp ${totalKerugian.toLocaleString('id-ID')}) berhasil dicatat!` };
+}
+
+export async function handleDeleteRejectReport(rejectId: string, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak.');
+  await prisma.rejectReport.update({ where: { id: rejectId }, data: { isDeleted: true } });
+  await logGasActivity(user.userId, user.username, 'Hapus Laporan Reject', 'Produksi', rejectId, 'Aktif', 'Dihapus', 'Hapus laporan reject');
+  return { success: true, message: 'Laporan Reject berhasil dihapus.' };
+}

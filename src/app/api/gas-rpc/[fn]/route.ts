@@ -1,0 +1,508 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getCurrentUser, SESSION_COOKIE_NAME, signSessionToken } from '@/lib/auth';
+import { extractTokenAndParam, GasUser } from '@/lib/gas-rpc/context';
+import {
+  handleAuthLogin,
+  handleVerifySession,
+  handleLogout,
+  handleChangePassword,
+  handleGetUsers,
+  handleSaveUser,
+  handleDeleteUser,
+  handleGetAppBranding,
+  handleSaveAppLogo,
+  handleGetActivityLogs,
+  handleGetDriveStatus,
+  handleBackupDatabase,
+} from '@/lib/gas-rpc/authRpc';
+import {
+  handleGetOrders,
+  handleGetOrderDetails,
+  handleSaveOrder,
+  handleSavePayment,
+  handleSoftDeleteOrder,
+  handleUploadOrderPhoto,
+  handleReturOrder,
+  handleGetReturStock,
+  handleJualUlangRetur,
+  handleMarkReturRusak,
+  handleUploadReturPhoto,
+  handleGetCustomers,
+  handleSaveCustomer,
+  handleDeleteCustomer,
+} from '@/lib/gas-rpc/ordersRpc';
+import {
+  handleGetWorksheetSyncStatus,
+  handleToggleDesainSent,
+  handleToggleCuttingFlag,
+  handleToggleMakloonPartFlag,
+  handleGetProductionWorksheet,
+  handleToggleSublim,
+  handleSaveQC,
+  handleCancelQC,
+  handleCancelShipping,
+  handleToggleItemProgress,
+  handleKirimKonveksi,
+  handleTerimaKonveksi,
+  handlePackingPengiriman,
+  handleGetProductionWorksheetOffline,
+  handleTogglePlayerStep,
+  handleGetMasterModels,
+  handleSaveMasterModel,
+  handleDeleteMasterModel,
+  handleGetPricelist,
+  handleSavePricelistRule,
+  handleDeletePricelistRule,
+  handleGetSuratJalanData,
+  handleGenerateSuratJalanImagesPDF,
+  handleCreateSuratJalanBatch,
+  handleUpdateSuratJalanBatch,
+  handleDeleteSuratJalanBatch,
+  handleTerimaSuratJalan,
+  handleBayarInvoiceJahit,
+  handleGetMakloonSuratJalan,
+  handleCreateMakloonSuratJalan,
+  handleDeleteMakloonSuratJalan,
+  handleGetRejectDashboard,
+  handleSaveRejectReport,
+  handleDeleteRejectReport,
+} from '@/lib/gas-rpc/productionRpc';
+import {
+  handleGetFinanceSummary,
+  handleGetHPP,
+  handleSaveHPP,
+  handleDeleteHPP,
+  handleRecordBiaya,
+  handleDeleteBiaya,
+  handleGetMakloonInvoices,
+  handleSaveMakloonInvoice,
+  handlePayMakloonInvoice,
+  handleDeleteMakloonInvoice,
+  handleGetDashboardAnalytics,
+} from '@/lib/gas-rpc/financeRpc';
+import {
+  handleGetInventory,
+  handleGetCuttingDashboard,
+  handleGetInventoryDashboard,
+  handleAdjustInventoryStock,
+  handleCuttingKain,
+  handleSaveInventoryItem,
+  handleDeleteInventoryItem,
+  handleGetPurchasing,
+  handleSavePurchasingPO,
+  handleTerimaPO,
+  handleUpdatePurchasingPO,
+  handleDeletePurchasingPO,
+  handleGetPurchasingDashboard,
+  handleLunasiPO,
+  handleSaveSupplier,
+} from '@/lib/gas-rpc/inventoryRpc';
+import {
+  handleAbsenMasuk,
+  handleAbsenPulang,
+  handleGetAbsensiHistory,
+  handleRecordLembur,
+  handleAjukanKasbon,
+  handleProsesKasbon,
+  handleLunasiKasbon,
+  handleGetHRDashboard,
+  handleSaveAdminAbsensiBatch,
+  handleDeleteAbsensi,
+  handleSaveKaryawan,
+  handleDeleteKaryawan,
+  handleGetSlipGajiPrefill,
+  handleSaveSlipGaji,
+  handleMarkSlipGajiLunas,
+  handleDeleteSlipGaji,
+  handleSaveCicilan,
+  handleBayarCicilan,
+  handleDeleteCicilan,
+} from '@/lib/gas-rpc/hrRpc';
+import { ensureSeedUsers } from '@/lib/seed';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+export async function POST(req: NextRequest, { params }: { params: Promise<{ fn: string }> }) {
+  try {
+    const { fn } = await params;
+    const body = await req.json().catch(() => ({}));
+    const args: unknown[] = Array.isArray(body?.args) ? body.args : [];
+    const { param, token } = extractTokenAndParam(args);
+    const sessionCookie = await getCurrentUser();
+    const cookieUser: GasUser | null = sessionCookie ? { ...sessionCookie } : null;
+
+    if (fn === 'apiLogin') {
+      const res = await handleAuthLogin(String(args[0] || ''), String(args[1] || ''));
+      const jsonResp = NextResponse.json({ result: res });
+      if (res.success && res.user) {
+        const cookieJwt = await signSessionToken(res.user);
+        jsonResp.cookies.set(SESSION_COOKIE_NAME, cookieJwt, {
+          httpOnly: true,
+          sameSite: 'lax',
+          path: '/',
+          secure: process.env.NODE_ENV === 'production',
+          maxAge: 60 * 60 * 24 * 7,
+        });
+      }
+      return jsonResp;
+    }
+
+    if (fn === 'apiLogout') {
+      const res = await handleLogout(token, cookieUser);
+      const jsonResp = NextResponse.json({ result: res });
+      jsonResp.cookies.delete(SESSION_COOKIE_NAME);
+      return jsonResp;
+    }
+
+    let result: unknown;
+
+    switch (fn) {
+      // Auth, Branding, Logs & Setup
+      case 'apiVerifySession':
+        result = await handleVerifySession(typeof args[0] === 'string' ? args[0] : null, cookieUser);
+        break;
+      case 'apiChangePassword':
+        result = await handleChangePassword(String(args[0] || ''), String(args[1] || ''), String(args[2] || ''), typeof args[3] === 'string' ? args[3] : token, cookieUser);
+        break;
+      case 'apiGetUsers':
+        result = await handleGetUsers(token, cookieUser);
+        break;
+      case 'apiSaveUser':
+        result = await handleSaveUser(param, token, cookieUser);
+        break;
+      case 'apiDeleteUser':
+        result = await handleDeleteUser(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiGetAppBranding':
+        result = await handleGetAppBranding();
+        break;
+      case 'apiSaveAppLogo':
+        result = await handleSaveAppLogo(param, token, cookieUser);
+        break;
+      case 'apiGetActivityLogs':
+        result = await handleGetActivityLogs(param, token, cookieUser);
+        break;
+      case 'apiGetDriveStatus':
+        result = await handleGetDriveStatus(token, cookieUser);
+        break;
+      case 'apiBackupDatabase':
+        result = await handleBackupDatabase(token, cookieUser);
+        break;
+      case 'apiInitDriveStorage':
+        result = { success: true, connected: true, rootUrl: '/migration' };
+        break;
+      case 'apiSetupDatabase':
+        await ensureSeedUsers();
+        result = { success: true, message: 'Database Neon PostgreSQL siap digunakan.' };
+        break;
+
+      // Orders, Customers & Retur
+      case 'apiGetOrders':
+        result = await handleGetOrders(param, token, cookieUser);
+        break;
+      case 'apiGetOrderDetails':
+        result = await handleGetOrderDetails(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiSaveOrder':
+        result = await handleSaveOrder(param, token, cookieUser);
+        break;
+      case 'apiSavePayment':
+        result = await handleSavePayment(param, token, cookieUser);
+        break;
+      case 'apiSoftDeleteOrder': {
+        if (typeof param === 'object' && param !== null) {
+          result = await handleSoftDeleteOrder(String(param.orderId || ''), String(param.alasan || ''), token, cookieUser);
+        } else {
+          const ordId = String(args[0] || '');
+          const alasan = args.length >= 3 ? String(args[1] || '') : '';
+          const tok = args.length >= 3 && typeof args[2] === 'string' ? args[2] : typeof args[1] === 'string' ? args[1] : token;
+          result = await handleSoftDeleteOrder(ordId, alasan, tok, cookieUser);
+        }
+        break;
+      }
+      case 'apiUploadOrderPhoto':
+        result = await handleUploadOrderPhoto(args, cookieUser);
+        break;
+      case 'apiReturOrder':
+        result = await handleReturOrder(param, token, cookieUser);
+        break;
+      case 'apiGetReturStock':
+        result = await handleGetReturStock(token, cookieUser);
+        break;
+      case 'apiJualUlangRetur':
+        result = await handleJualUlangRetur(param, token, cookieUser);
+        break;
+      case 'apiMarkReturRusak':
+        result = await handleMarkReturRusak(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiUploadReturPhoto':
+        result = await handleUploadReturPhoto(param, token, cookieUser);
+        break;
+      case 'apiGetCustomers': {
+        const q = args.length >= 2 && typeof args[0] === 'string' ? args[0] : typeof param === 'string' ? param : '';
+        result = await handleGetCustomers(q, token, cookieUser);
+        break;
+      }
+      case 'apiSaveCustomer':
+        result = await handleSaveCustomer(param, token, cookieUser);
+        break;
+      case 'apiDeleteCustomer':
+        result = await handleDeleteCustomer(String(param || args[0] || ''), token, cookieUser);
+        break;
+
+      // Production, Worksheet, Surat Jalan, Master Models, Pricelist, Reject
+      case 'apiGetWorksheetSyncStatus':
+        result = await handleGetWorksheetSyncStatus(token, cookieUser);
+        break;
+      case 'apiToggleDesainSent':
+        result = await handleToggleDesainSent(param, token, cookieUser);
+        break;
+      case 'apiToggleCuttingFlag':
+        result = await handleToggleCuttingFlag(param, token, cookieUser);
+        break;
+      case 'apiToggleMakloonPartFlag':
+        result = await handleToggleMakloonPartFlag(param, token, cookieUser);
+        break;
+      case 'apiGetProductionWorksheet':
+        result = await handleGetProductionWorksheet(token, cookieUser);
+        break;
+      case 'apiToggleSublim':
+        result = await handleToggleSublim(param, token, cookieUser);
+        break;
+      case 'apiSaveQC':
+        result = await handleSaveQC(param, token, cookieUser);
+        break;
+      case 'apiCancelQC':
+        result = await handleCancelQC(param, token, cookieUser);
+        break;
+      case 'apiCancelShipping':
+        result = await handleCancelShipping(param, token, cookieUser);
+        break;
+      case 'apiToggleItemProgress':
+        result = await handleToggleItemProgress(param, token, cookieUser);
+        break;
+      case 'apiKirimKonveksi':
+        result = await handleKirimKonveksi(param, token, cookieUser);
+        break;
+      case 'apiTerimaKonveksi':
+        result = await handleTerimaKonveksi(param, token, cookieUser);
+        break;
+      case 'apiPackingPengiriman':
+        result = await handlePackingPengiriman(param, token, cookieUser);
+        break;
+      case 'apiGetProductionWorksheetOffline':
+        result = await handleGetProductionWorksheetOffline(args.length >= 2 ? args[0] : param, token, cookieUser);
+        break;
+      case 'apiTogglePlayerStep':
+        result = await handleTogglePlayerStep(param, token, cookieUser);
+        break;
+      case 'apiGetMasterModels':
+        result = await handleGetMasterModels(token, cookieUser);
+        break;
+      case 'apiSaveMasterModel':
+        result = await handleSaveMasterModel(param, token, cookieUser);
+        break;
+      case 'apiDeleteMasterModel':
+        result = await handleDeleteMasterModel(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiGetPricelist':
+        result = await handleGetPricelist(token, cookieUser);
+        break;
+      case 'apiSavePricelistRule':
+        result = await handleSavePricelistRule(param, token, cookieUser);
+        break;
+      case 'apiDeletePricelistRule':
+        result = await handleDeletePricelistRule(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiGetSuratJalanData':
+        result = await handleGetSuratJalanData(token, cookieUser);
+        break;
+      case 'apiGenerateSuratJalanImagesPDF':
+        result = await handleGenerateSuratJalanImagesPDF(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiCreateSuratJalanBatch':
+        result = await handleCreateSuratJalanBatch(param, token, cookieUser);
+        break;
+      case 'apiUpdateSuratJalanBatch':
+        result = await handleUpdateSuratJalanBatch(param, token, cookieUser);
+        break;
+      case 'apiDeleteSuratJalanBatch':
+        result = await handleDeleteSuratJalanBatch(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiTerimaSuratJalan':
+        result = await handleTerimaSuratJalan(param, token, cookieUser);
+        break;
+      case 'apiBayarInvoiceJahit':
+        result = await handleBayarInvoiceJahit(param, token, cookieUser);
+        break;
+      case 'apiGetMakloonSuratJalan':
+        result = await handleGetMakloonSuratJalan(token, cookieUser);
+        break;
+      case 'apiCreateMakloonSuratJalan':
+        result = await handleCreateMakloonSuratJalan(param, token, cookieUser);
+        break;
+      case 'apiDeleteMakloonSuratJalan':
+        result = await handleDeleteMakloonSuratJalan(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiGetRejectDashboard':
+        result = await handleGetRejectDashboard(param, token, cookieUser);
+        break;
+      case 'apiSaveRejectReport':
+        result = await handleSaveRejectReport(param, token, cookieUser);
+        break;
+      case 'apiDeleteRejectReport':
+        result = await handleDeleteRejectReport(String(param || args[0] || ''), token, cookieUser);
+        break;
+
+      // Finance, HPP, Dashboard Analytics & Makloon Invoices
+      case 'apiGetFinanceSummary':
+        result = await handleGetFinanceSummary(param, token, cookieUser);
+        break;
+      case 'apiGetHPP':
+        result = await handleGetHPP(token, cookieUser);
+        break;
+      case 'apiSaveHPP':
+        result = await handleSaveHPP(param, token, cookieUser);
+        break;
+      case 'apiDeleteHPP':
+        result = await handleDeleteHPP(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiRecordBiaya':
+        result = await handleRecordBiaya(param, token, cookieUser);
+        break;
+      case 'apiDeleteBiaya':
+        result = await handleDeleteBiaya(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiGetMakloonInvoices':
+        result = await handleGetMakloonInvoices(token, cookieUser);
+        break;
+      case 'apiSaveMakloonInvoice':
+        result = await handleSaveMakloonInvoice(param, token, cookieUser);
+        break;
+      case 'apiPayMakloonInvoice':
+        result = await handlePayMakloonInvoice(param, token, cookieUser);
+        break;
+      case 'apiDeleteMakloonInvoice':
+        result = await handleDeleteMakloonInvoice(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiGetDashboardAnalytics':
+        result = await handleGetDashboardAnalytics(param, token, cookieUser);
+        break;
+
+      // Inventory, Cutting & Purchasing
+      case 'apiGetInventory':
+        result = await handleGetInventory(param, token, cookieUser);
+        break;
+      case 'apiGetCuttingDashboard':
+        result = await handleGetCuttingDashboard(param, token, cookieUser);
+        break;
+      case 'apiGetInventoryDashboard':
+        result = await handleGetInventoryDashboard(param, token, cookieUser);
+        break;
+      case 'apiAdjustInventoryStock':
+        result = await handleAdjustInventoryStock(param, token, cookieUser);
+        break;
+      case 'apiCuttingKain':
+        result = await handleCuttingKain(param, token, cookieUser);
+        break;
+      case 'apiSaveInventoryItem':
+        result = await handleSaveInventoryItem(param, token, cookieUser);
+        break;
+      case 'apiDeleteInventoryItem':
+        result = await handleDeleteInventoryItem(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiGetPurchasing':
+        result = await handleGetPurchasing(param, token, cookieUser);
+        break;
+      case 'apiSavePurchasingPO':
+        result = await handleSavePurchasingPO(param, token, cookieUser);
+        break;
+      case 'apiTerimaPO':
+        result = await handleTerimaPO(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiUpdatePurchasingPO':
+        result = await handleUpdatePurchasingPO(param, token, cookieUser);
+        break;
+      case 'apiDeletePurchasingPO':
+        result = await handleDeletePurchasingPO(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiGetPurchasingDashboard':
+        result = await handleGetPurchasingDashboard(param, token, cookieUser);
+        break;
+      case 'apiLunasiPO':
+        result = await handleLunasiPO(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiSaveSupplier':
+        result = await handleSaveSupplier(param, token, cookieUser);
+        break;
+
+      // HRD, Absensi, Lembur, Kasbon, Slip Gaji & Cicilan
+      case 'apiAbsenMasuk':
+        result = await handleAbsenMasuk(token, cookieUser);
+        break;
+      case 'apiAbsenPulang':
+        result = await handleAbsenPulang(token, cookieUser);
+        break;
+      case 'apiGetAbsensiHistory':
+        result = await handleGetAbsensiHistory(token, cookieUser);
+        break;
+      case 'apiRecordLembur':
+        result = await handleRecordLembur(param, token, cookieUser);
+        break;
+      case 'apiAjukanKasbon':
+        result = await handleAjukanKasbon(param, token, cookieUser);
+        break;
+      case 'apiProsesKasbon':
+        result = await handleProsesKasbon(String(args[0] || ''), !!args[1], typeof args[2] === 'string' ? args[2] : token, cookieUser);
+        break;
+      case 'apiLunasiKasbon':
+        result = await handleLunasiKasbon(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiGetHRDashboard':
+        result = await handleGetHRDashboard(param, token, cookieUser);
+        break;
+      case 'apiSaveAdminAbsensiBatch':
+        result = await handleSaveAdminAbsensiBatch(param, token, cookieUser);
+        break;
+      case 'apiDeleteAbsensi':
+        result = await handleDeleteAbsensi(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiSaveKaryawan':
+        result = await handleSaveKaryawan(param, token, cookieUser);
+        break;
+      case 'apiDeleteKaryawan':
+        result = await handleDeleteKaryawan(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiGetSlipGajiPrefill':
+        result = await handleGetSlipGajiPrefill(args, cookieUser);
+        break;
+      case 'apiSaveSlipGaji':
+        result = await handleSaveSlipGaji(param, token, cookieUser);
+        break;
+      case 'apiMarkSlipGajiLunas':
+        result = await handleMarkSlipGajiLunas(String(args[0] || ''), !!args[1], typeof args[2] === 'string' ? args[2] : token, cookieUser);
+        break;
+      case 'apiDeleteSlipGaji':
+        result = await handleDeleteSlipGaji(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiSaveCicilan':
+        result = await handleSaveCicilan(param, token, cookieUser);
+        break;
+      case 'apiBayarCicilan':
+        result = await handleBayarCicilan(String(args[0] || ''), Number(args[1]) || 0, typeof args[2] === 'string' ? args[2] : token, cookieUser);
+        break;
+      case 'apiDeleteCicilan':
+        result = await handleDeleteCicilan(String(param || args[0] || ''), token, cookieUser);
+        break;
+
+      default:
+        return NextResponse.json({ __rpcError: true, error: `Fungsi API tidak dikenal: ${fn}` }, { status: 404 });
+    }
+
+    return NextResponse.json({ result });
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return NextResponse.json({ __rpcError: true, error: msg }, { status: 400 });
+  }
+}

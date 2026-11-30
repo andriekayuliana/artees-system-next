@@ -340,18 +340,21 @@ model FinanceBiaya {
 }
 
 model Karyawan {
-  id          String  @id
-  userIdRef   String? @default("-")
-  nama        String
-  noHp        String? @default("-")
-  jabatan     String? @default("-")
-  departemen  String? @default("-")
-  tglMasuk    String?
-  jenis       String? @default("Tetap")
-  periodeGaji String? @default("Bulanan")
-  gajiPokok   Float   @default(0)
-  tarifLembur Float   @default(0)
-  status      String  @default("Aktif")
+  id           String  @id
+  userIdRef    String? @default("-")
+  nama         String
+  noHp         String? @default("-")
+  jabatan      String? @default("-")
+  departemen   String? @default("-")
+  jenisKelamin String? @default("Laki-laki")
+  tglMasuk     String?
+  jenis        String? @default("Tetap")
+  periodeGaji  String? @default("Bulanan")
+  gajiPokok    Float   @default(0)
+  uangMakan    Float   @default(0)
+  tarifLembur  Float   @default(0)
+  status       String  @default("Aktif")
+  isDeleted    Boolean @default(false)
 }
 
 model Absensi {
@@ -425,10 +428,12 @@ model RejectReport {
 }
 
 model MasterModel {
-  id        String @id
-  namaModel String
-  kategori  String? @default("Jersey")
-  isActive  Boolean @default(true)
+  id         String  @id
+  namaModel  String
+  kategori   String? @default("Jersey")
+  tarifJahit Float   @default(0)
+  catatan    String? @default("-")
+  isActive   Boolean @default(true)
 }
 
 model PricelistRule {
@@ -457,4 +462,72 @@ model ActivityLog {
 model AppSetting {
   key   String @id
   value String
+}
+
+model ReturStock {
+  id             String  @id
+  tanggalRetur   String
+  orderId        String
+  noOrder        String
+  pelanggan      String
+  namaModel      String
+  bahan          String? @default("-")
+  ukuran         String? @default("-")
+  qtyAwal        Int     @default(1)
+  qtySisa        Int     @default(1)
+  hargaEst       Float   @default(0)
+  alasanRetur    String? @default("-")
+  status         String  @default("Siap Jual")
+  hargaJualUlang Float   @default(0)
+  tglTerjual     String? @default("-")
+  catatan        String? @default("-")
+  isDeleted      Boolean @default(false)
+  fotoDepan      String? @default("")
+}
+
+model SlipGaji {
+  id              String  @id
+  noSlip          String
+  karyawanId      String
+  namaKaryawan    String
+  bagian          String? @default("-")
+  jenisKelamin    String? @default("L")
+  statusKaryawan  String? @default("Tetap")
+  siklusGaji      String? @default("Mingguan")
+  tglMulai        String
+  tglSelesai      String
+  hariKerja       Float   @default(0)
+  gajiPokok       Float   @default(0)
+  jamLembur       Float   @default(0)
+  nominalLembur   Float   @default(0)
+  bonus           Float   @default(0)
+  hariIzin        Float   @default(0)
+  potIzin         Float   @default(0)
+  potKasbon       Float   @default(0)
+  potCicilan      Float   @default(0)
+  potLain         Float   @default(0)
+  totalDiterima   Float   @default(0)
+  uangMakan       Float   @default(0)
+  totalPendapatan Float   @default(0)
+  statusBayar     String  @default("Draft")
+  catatan         String? @default("-")
+  createdBy       String? @default("-")
+  isDeleted       Boolean @default(false)
+}
+
+model CicilanKaryawan {
+  id               String  @id
+  tanggal          String
+  karyawanId       String
+  namaKaryawan     String
+  namaBarang       String
+  hargaTotal       Float   @default(0)
+  dpAwal           Float   @default(0)
+  tenor            Int     @default(1)
+  cicilanPerGajian Float   @default(0)
+  terbayarKali     Int     @default(0)
+  sisaHutang       Float   @default(0)
+  status           String  @default("Berjalan")
+  catatan          String? @default("-")
+  isDeleted        Boolean @default(false)
 }

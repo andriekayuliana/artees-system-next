@@ -1,16 +1,7 @@
-import { redirect } from 'next/navigation';
-import { getCurrentUser } from '@/lib/auth';
+import GasExactShell from '@/components/GasExactShell';
 
-export default async function HomePage() {
-  const user = await getCurrentUser();
-  if (!user) redirect('/login');
+export const dynamic = 'force-dynamic';
 
-  const r = user.role.toUpperCase();
-  if (r === 'SUBLIM' || r === 'QC' || r === 'PACKING') {
-    redirect('/worksheet');
-  }
-  if (r === 'CUTTING') {
-    redirect('/cutting');
-  }
-  redirect('/dashboard');
+export default function HomePage() {
+  return <GasExactShell />;
 }
