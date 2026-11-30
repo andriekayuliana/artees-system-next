@@ -91,4 +91,72 @@
       }
     };
   }
+
+  window.runGasToNeonSync = function (e) {
+    if (e && e.preventDefault) e.preventDefault();
+    var uname = (document.getElementById('migGasUser') && document.getElementById('migGasUser').value || '').trim();
+    var pwd = (document.getElementById('migGasPass') && document.getElementById('migGasPass').value || '');
+    var btn = document.getElementById('btnRunGasSync');
+    var box = document.getElementById('migResultBox');
+    if (!uname || !pwd) {
+      if (typeof window.showToast === 'function') window.showToast('Username & Password Owner GAS wajib diisi!', 'error');
+      return;
+    }
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span> Menarik data dari Google Sheets...';
+    }
+    if (box) box.innerHTML = '';
+
+    var tok = (window.appState && window.appState.token) || localStorage.getItem('artees_token') || '';
+    fetch('/api/migrate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(tok ? { Authorization: 'Bearer ' + tok } : {})
+      },
+      credentials: 'include',
+      body: JSON.stringify({ username: uname, password: pwd })
+    })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, data: j }; }); })
+      .then(function (res) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '⬇️ Tarik &amp; Sinkronkan Data Sekarang';
+        }
+        if (!res.ok || !res.data || !res.data.success) {
+          var errMsg = (res.data && res.data.error) || 'Gagal sinkronisasi data.';
+          if (box) {
+            box.innerHTML = '<div style="margin-top:12px;padding:12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#dc2626;font-size:12px;font-weight:600;">⚠️ ' + errMsg + '</div>';
+          }
+          if (typeof window.showToast === 'function') window.showToast(errMsg, 'error');
+          return;
+        }
+        var stats = res.data.stats || {};
+        var badges = Object.keys(stats).map(function (k) {
+          return '<div style="background:#fff;border:1px solid #bbf7d0;border-radius:8px;padding:8px 10px;">' +
+            '<div style="font-size:10px;color:#64748b;text-transform:uppercase;font-weight:700;">' + k + '</div>' +
+            '<div style="font-size:15px;font-weight:800;color:#0f172a;">' + Number(stats[k] || 0).toLocaleString('id-ID') + '</div>' +
+          '</div>';
+        }).join('');
+        if (box) {
+          box.innerHTML = '<div style="margin-top:14px;padding:14px;border-radius:12px;background:#f0fdf4;border:1px solid #bbf7d0;">' +
+            '<div style="font-size:13px;font-weight:800;color:#166534;margin-bottom:10px;">✅ Migrasi &amp; Sinkronisasi ke Neon PostgreSQL Berhasil!</div>' +
+            '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;">' + badges + '</div>' +
+          '</div>';
+        }
+        if (typeof window.showToast === 'function') window.showToast('Data Google Sheets berhasil disinkronkan ke Neon!', 'success');
+        if (typeof window.loadAppBrandingLogo === 'function') window.loadAppBrandingLogo();
+      })
+      .catch(function (err) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '⬇️ Tarik &amp; Sinkronkan Data Sekarang';
+        }
+        var m = err && err.message ? err.message : 'Gagal terhubung ke server migrasi.';
+        if (box) {
+          box.innerHTML = '<div style="margin-top:12px;padding:12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#dc2626;font-size:12px;font-weight:600;">⚠️ ' + m + '</div>';
+        }
+      });
+  };
 })();

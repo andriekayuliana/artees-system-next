@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
+import { verifyGasToken } from '@/lib/gas-rpc/context';
 import { prisma } from '@/lib/prisma';
+
+export const maxDuration = 60;
 
 const DEFAULT_GAS_EXEC_URL =
   'https://script.google.com/macros/s/AKfycbyY6zGxLWJHTsZjAijvvzXWZiiCSQXZd-5_EuD5XKlj0OqTIAIwMqZyPMzl1DPFW6ALIA/exec';
@@ -20,7 +23,9 @@ const str = (v: unknown, def = ''): string => {
 
 export async function POST(req: Request) {
   try {
-    const me = await getCurrentUser();
+    const authHeader = req.headers.get('authorization') || '';
+    const bearerTok = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const me = (await getCurrentUser()) || (bearerTok ? await verifyGasToken(bearerTok) : null);
     if (!me || me.role.toUpperCase() !== ROLES.OWNER) {
       return NextResponse.json({ error: 'Hanya Owner yang dapat menjalankan migrasi.' }, { status: 403 });
     }
@@ -447,33 +452,268 @@ export async function POST(req: Request) {
     stats.rejectReports = rejData.length;
 
     const prcData = (sh.pricelist || [])
-      .filter((r: string[]) => str(r[0]) && str(r[2]))
+      .filter((r: string[]) => str(r[0]) && str(r[1]))
       .map((r: string[]) => ({
         id: str(r[0]),
-        tipeOrder: str(r[1], 'Online'),
-        namaModel: str(r[2]),
-        bahan: str(r[3], '-'),
-        ukuran: str(r[4], 'Semua'),
-        harga: toNum(r[5], 0),
-        catatan: str(r[6], '-'),
+        tipeOrder: 'Online',
+        namaModel: str(r[1]),
+        bahan: str(r[2], 'Semua Bahan'),
+        ukuran: str(r[3], 'Semua Standar (XS-L)'),
+        harga: toNum(r[4], 0),
+        catatan: str(r[5], 'Aktif'),
       }));
     if (prcData.length) {
-      await prisma.pricelistRule.createMany({ data: prcData, skipDuplicates: true });
+      for (const pr of prcData) {
+        await prisma.pricelistRule.upsert({
+          where: { id: pr.id },
+          create: pr,
+          update: {
+            namaModel: pr.namaModel,
+            bahan: pr.bahan,
+            ukuran: pr.ukuran,
+            harga: pr.harga,
+            catatan: pr.catatan,
+          },
+        });
+      }
     }
     stats.pricelist = prcData.length;
 
     const mdlData = (sh.masterModels || [])
       .filter((r: string[]) => str(r[0]) && str(r[1]))
+      .map((r: string[]) => {
+        const st = str(r[4], 'Aktif');
+        return {
+          id: str(r[0]),
+          namaModel: str(r[1]),
+          tarifJahit: toNum(r[2], 0),
+          catatan: str(r[3], '-'),
+          kategori: 'Jersey',
+          isActive: st !== 'Nonaktif' && st !== 'Dihapus',
+        };
+      });
+    if (mdlData.length) {
+      for (const md of mdlData) {
+        await prisma.masterModel.upsert({
+          where: { id: md.id },
+          create: md,
+          update: {
+            namaModel: md.namaModel,
+            tarifJahit: md.tarifJahit,
+            catatan: md.catatan,
+            isActive: md.isActive,
+          },
+        });
+      }
+    }
+    stats.masterModels = mdlData.length;
+
+    // 10. Inventory Mutasi, Suppliers, Purchasing PO & Items, HPP
+    const mutData = (sh.inventoryMutasi || [])
+      .filter((r: string[]) => str(r[0]) && str(r[2]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        tanggal: str(r[1]),
+        barangId: str(r[2]),
+        jenis: str(r[3], 'Keluar'),
+        jumlah: toNum(r[4], 0),
+        satuan: str(r[5], 'Kg'),
+        refTransaksi: str(r[6], '-'),
+        operator: str(r[7], '-'),
+        catatan: str(r[8], '-'),
+      }));
+    if (mutData.length) {
+      await prisma.inventoryMutasi.createMany({ data: mutData, skipDuplicates: true });
+    }
+    stats.inventoryMutasi = mutData.length;
+
+    const supData = (sh.suppliers || [])
+      .filter((r: string[]) => str(r[0]) && str(r[1]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        namaToko: str(r[1]),
+        kontak: str(r[2], '-'),
+        noWa: str(r[3], '-'),
+        alamat: str(r[4], '-'),
+        jenisBarang: str(r[5], '-'),
+        catatan: str(r[6], '-'),
+        status: str(r[7], 'Aktif'),
+      }));
+    if (supData.length) {
+      await prisma.supplier.createMany({ data: supData, skipDuplicates: true });
+    }
+    stats.suppliers = supData.length;
+
+    const poData = (sh.purchasingPo || [])
+      .filter((r: string[]) => str(r[0]) && str(r[1]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        noPo: str(r[1]),
+        tanggal: str(r[2]),
+        supplierId: str(r[3], 'Supplier'),
+        totalNilai: toNum(r[4], 0),
+        metodeBayar: str(r[5], 'Transfer'),
+        jatuhTempo: str(r[6], '-'),
+        statusBayar: str(r[7], 'Belum Lunas'),
+        statusTerima: str(r[8], 'Menunggu'),
+        tglTerima: str(r[9], '-'),
+        penerima: str(r[10], '-'),
+        catatan: str(r[11], '-'),
+      }));
+    if (poData.length) {
+      await prisma.purchasingPO.createMany({ data: poData, skipDuplicates: true });
+    }
+    stats.purchasingPo = poData.length;
+
+    const poItemsData = (sh.purchasingItems || [])
+      .filter((r: string[]) => str(r[0]) && str(r[1]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        poId: str(r[1]),
+        barangId: str(r[2]),
+        jumlah: toNum(r[3], 0),
+        satuan: str(r[4], 'Pcs'),
+        hargaSatuan: toNum(r[5], 0),
+        subtotal: toNum(r[6], 0),
+      }));
+    if (poItemsData.length) {
+      await prisma.purchasingItem.createMany({ data: poItemsData, skipDuplicates: true });
+    }
+    stats.purchasingItems = poItemsData.length;
+
+    const hppData = (sh.hpp || [])
+      .filter((r: string[]) => str(r[0]) && str(r[1]))
       .map((r: string[]) => ({
         id: str(r[0]),
         namaModel: str(r[1]),
-        kategori: str(r[3], 'Jersey'),
-        isActive: str(r[4], 'Aktif') !== 'Nonaktif',
+        nilaiHpp: toNum(r[2], 0),
+        tglBerlaku: str(r[3]),
+        diaturOleh: str(r[4], 'Owner'),
+        catatan: str(r[5], '-'),
       }));
-    if (mdlData.length) {
-      await prisma.masterModel.createMany({ data: mdlData, skipDuplicates: true });
+    if (hppData.length) {
+      await prisma.financeHPP.createMany({ data: hppData, skipDuplicates: true });
     }
-    stats.masterModels = mdlData.length;
+    stats.hpp = hppData.length;
+
+    // 11. HRD: Karyawan, Absensi, Lembur, Kasbon, Payroll
+    const kryData = (sh.karyawan || [])
+      .filter((r: string[]) => str(r[0]) && str(r[2] || r[1]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        userIdRef: str(r[1], '-'),
+        nama: str(r[2] || r[1]),
+        noHp: str(r[3], '-'),
+        jabatan: str(r[4], '-'),
+        departemen: str(r[5], '-'),
+        tglMasuk: str(r[6]),
+        jenis: str(r[7], 'Tetap'),
+        periodeGaji: str(r[8], 'Bulanan'),
+        gajiPokok: toNum(r[9], 0),
+        tarifLembur: toNum(r[10], 0),
+        status: str(r[11], 'Aktif'),
+        isDeleted: false,
+      }));
+    if (kryData.length) {
+      await prisma.karyawan.createMany({ data: kryData, skipDuplicates: true });
+    }
+    stats.karyawan = kryData.length;
+
+    const absData = (sh.absensi || [])
+      .filter((r: string[]) => str(r[0]) && str(r[1]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        karyawanId: str(r[1]),
+        tanggal: str(r[2]),
+        jamMasuk: str(r[3], '-'),
+        jamPulang: str(r[4], '-'),
+        status: str(r[5], 'Hadir'),
+        menitTelat: toInt(r[6], 0),
+        keterangan: str(r[7], '-'),
+        dikoreksiOleh: str(r[8], '-'),
+        alasanKoreksi: str(r[9], '-'),
+      }));
+    if (absData.length) {
+      await prisma.absensi.createMany({ data: absData, skipDuplicates: true });
+    }
+    stats.absensi = absData.length;
+
+    const lemData = (sh.lembur || [])
+      .filter((r: string[]) => str(r[0]) && str(r[1]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        karyawanId: str(r[1]),
+        tanggal: str(r[2]),
+        jmlJam: toNum(r[3], 0),
+        tarifSnap: toNum(r[4], 0),
+        totalNominal: toNum(r[5], 0),
+        instruksi: str(r[6], '-'),
+        statusBayar: str(r[7], 'Belum Dibayar'),
+      }));
+    if (lemData.length) {
+      await prisma.lembur.createMany({ data: lemData, skipDuplicates: true });
+    }
+    stats.lembur = lemData.length;
+
+    const kasData = (sh.kasbon || [])
+      .filter((r: string[]) => str(r[0]) && str(r[1]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        karyawanId: str(r[1]),
+        tanggal: str(r[2]),
+        nominal: toNum(r[3], 0),
+        alasan: str(r[4], '-'),
+        persetujuan: str(r[5], 'Menunggu'),
+        statusLunas: str(r[6], 'Belum Lunas'),
+        sisa: toNum(r[7], 0),
+      }));
+    if (kasData.length) {
+      await prisma.kasbon.createMany({ data: kasData, skipDuplicates: true });
+    }
+    stats.kasbon = kasData.length;
+
+    const logData = (sh.activityLogs || [])
+      .filter((r: string[]) => str(r[0]) && str(r[4]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        waktu: str(r[1]),
+        userId: str(r[2], '-'),
+        username: str(r[3], '-'),
+        aktivitas: str(r[4]),
+        modul: str(r[5], '-'),
+        refId: str(r[6], '-'),
+        nilaiSebelum: str(r[7], '-'),
+        nilaiSesudah: str(r[8], '-'),
+        alasan: str(r[9], '-'),
+      }));
+    if (logData.length) {
+      await prisma.activityLog.createMany({ data: logData, skipDuplicates: true });
+    }
+    stats.activityLogs = logData.length;
+
+    // 12. Branding Logo & Worksheet Flags into AppSetting
+    if (flags.appLogoUrl) {
+      await prisma.appSetting.upsert({
+        where: { key: 'APP_LOGO_URL' },
+        create: { key: 'APP_LOGO_URL', value: str(flags.appLogoUrl) },
+        update: { value: str(flags.appLogoUrl) },
+      });
+    }
+    await prisma.appSetting.upsert({
+      where: { key: 'WORKSHEET_DESAIN_FLAGS_JSON' },
+      create: { key: 'WORKSHEET_DESAIN_FLAGS_JSON', value: JSON.stringify(desainMap) },
+      update: { value: JSON.stringify(desainMap) },
+    });
+    await prisma.appSetting.upsert({
+      where: { key: 'WORKSHEET_CUTTING_FLAGS_JSON' },
+      create: { key: 'WORKSHEET_CUTTING_FLAGS_JSON', value: JSON.stringify(cuttingMap) },
+      update: { value: JSON.stringify(cuttingMap) },
+    });
+    await prisma.appSetting.upsert({
+      where: { key: 'WORKSHEET_MAKLOON_PARTS_JSON' },
+      create: { key: 'WORKSHEET_MAKLOON_PARTS_JSON', value: JSON.stringify(makloonPartsMap) },
+      update: { value: JSON.stringify(makloonPartsMap) },
+    });
 
     return NextResponse.json({ success: true, exportedAt: snapshot.exportedAt, stats });
   } catch (err) {

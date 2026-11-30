@@ -7314,12 +7314,38 @@ function loadSettingsView(container) {
       '</div>' +
     '</div>' +
 
+    (isOwner ? (
+      '<div class="content-card" style="margin-bottom:20px;border:1px solid #c7d2fe;">' +
+        '<div class="card-header" style="background:linear-gradient(135deg,#eef2ff,#f5f3ff);">' +
+          '<div>' +
+            '<h3 style="margin:0;color:#4338ca;">🔄 Migrasi &amp; Sinkronisasi Data Google Sheets → Neon PostgreSQL</h3>' +
+            '<small style="color:var(--text-muted);">Tarik seluruh data lama (Order, Pelanggan, Inventory, Purchasing, Keuangan, HRD, Pricelist, Logo) dari GAS secara Read-Only tanpa mengganggu aplikasi GAS.</small>' +
+          '</div>' +
+          '<a href="/migration" class="btn btn-secondary btn-sm" style="text-decoration:none;">Buka Halaman Migrasi ↗</a>' +
+        '</div>' +
+        '<form onsubmit="runGasToNeonSync(event)" style="padding:20px;">' +
+          '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:14px;">' +
+            '<div>' +
+              '<label style="display:block;font-size:12px;font-weight:700;color:#334155;margin-bottom:5px;">Username Owner (GAS)</label>' +
+              '<input type="text" id="migGasUser" class="input-control" style="width:100%;" value="owner" required>' +
+            '</div>' +
+            '<div>' +
+              '<label style="display:block;font-size:12px;font-weight:700;color:#334155;margin-bottom:5px;">Password Owner (GAS)</label>' +
+              '<input type="password" id="migGasPass" class="input-control" style="width:100%;" placeholder="Masukkan password owner di GAS..." required>' +
+            '</div>' +
+          '</div>' +
+          '<button type="submit" id="btnRunGasSync" class="btn btn-primary">⬇️ Tarik &amp; Sinkronkan Data Sekarang</button>' +
+          '<div id="migResultBox"></div>' +
+        '</form>' +
+      '</div>'
+    ) : '') +
+
     '<div class="content-card">' +
       '<div class="card-header">' +
         '<h3>Pengaturan Database &amp; Sistem</h3>' +
       '</div>' +
       '<div style="padding: 24px;">' +
-        '<p style="margin-bottom: 16px;">Jalankan Safe Migration untuk memastikan 23 tab lembar kerja Google Sheets telah terpasang dengan header kolom baku tanpa merusak data riil.</p>' +
+        '<p style="margin-bottom: 16px;">Jalankan Safe Migration untuk memastikan struktur database dan akun bawaan siap digunakan tanpa merusak data riil.</p>' +
         '<button class="btn btn-primary" id="btnRunSetup" onclick="runDatabaseSetup()">' +
           '<svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 14h-2v-2h2v2zm0-4h-2V7h2v5z"/></svg> Sinkronisasi Database (Safe Migrate)' +
         '</button>' +
