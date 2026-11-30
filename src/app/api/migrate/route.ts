@@ -809,6 +809,13 @@ export async function POST(req: Request) {
         update: { value: str(flags.appLogoUrl) },
       });
     }
+    if (flags.brandLogoDataUri && str(flags.brandLogoDataUri).startsWith('data:image/')) {
+      await prisma.appSetting.upsert({
+        where: { key: 'BRAND_LOGO_DATA_URI' },
+        create: { key: 'BRAND_LOGO_DATA_URI', value: str(flags.brandLogoDataUri) },
+        update: { value: str(flags.brandLogoDataUri) },
+      });
+    }
     await prisma.appSetting.upsert({
       where: { key: 'WORKSHEET_DESAIN_FLAGS_JSON' },
       create: { key: 'WORKSHEET_DESAIN_FLAGS_JSON', value: JSON.stringify(desainMap) },

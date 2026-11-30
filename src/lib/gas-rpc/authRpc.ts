@@ -199,8 +199,11 @@ export async function handleDeleteUser(userId: string, token?: string | null, co
 }
 
 export async function handleGetAppBranding() {
-  const row = await prisma.appSetting.findUnique({ where: { key: 'APP_LOGO_URL' } });
-  return { logoUrl: row?.value || '/gas/brand-logo.png' };
+  const [appLogoRow, brandLogoRow] = await Promise.all([
+    prisma.appSetting.findUnique({ where: { key: 'APP_LOGO_URL' } }),
+    prisma.appSetting.findUnique({ where: { key: 'BRAND_LOGO_DATA_URI' } }),
+  ]);
+  return { logoUrl: appLogoRow?.value || brandLogoRow?.value || '/gas/logo.svg' };
 }
 
 export async function handleSaveAppLogo(payload: any, token?: string | null, cookieUser?: GasUser | null) {
@@ -210,8 +213,9 @@ export async function handleSaveAppLogo(payload: any, token?: string | null, coo
   }
   if (payload && payload.reset) {
     await prisma.appSetting.deleteMany({ where: { key: 'APP_LOGO_URL' } });
+    const brandLogoRow = await prisma.appSetting.findUnique({ where: { key: 'BRAND_LOGO_DATA_URI' } });
     await logGasActivity(user.userId, user.username, 'Reset Logo Aplikasi', 'Settings', 'APP_LOGO', '-', 'Default', 'Reset logo aplikasi');
-    return { success: true, logoUrl: '/gas/brand-logo.png', message: 'Logo aplikasi dikembalikan ke default!' };
+    return { success: true, logoUrl: brandLogoRow?.value || '/gas/logo.svg', message: 'Logo aplikasi dikembalikan ke default!' };
   }
   const base64Data = String(payload?.base64Data || '');
   if (!base64Data) throw new Error('Data gambar logo tidak ditemukan.');

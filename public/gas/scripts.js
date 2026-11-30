@@ -35,6 +35,7 @@ function handleSessionExpired() {
 function __arteesBoot_() {
   updateClock();
   setInterval(updateClock, 1000);
+  if (typeof loadAppBrandingLogo === 'function') loadAppBrandingLogo();
 
   if (appState.token && appState.user) {
     // 0 ms Optimistic Session Restore: langsung masuk appShell tanpa kedip halaman Login
@@ -241,6 +242,10 @@ function initAppSession(user) {
 }
 
 function applyTopAppLogo(logoUrl) {
+  var resolvedLogo = logoUrl || '/gas/logo.svg';
+  window.ARTEES_SJ_LOGO_URI = resolvedLogo;
+  var loginImg = document.getElementById('loginBrandLogoImg');
+  if (loginImg) loginImg.src = resolvedLogo;
   var badge = document.getElementById('sidebarLogoBadge');
   var img = document.getElementById('sidebarLogoImg');
   var letter = document.getElementById('sidebarLogoLetter');
@@ -252,10 +257,10 @@ function applyTopAppLogo(logoUrl) {
       letter.style.display = 'none';
       if (badge) badge.style.background = '#ffffff';
     } else {
-      img.src = '';
-      img.style.display = 'none';
-      letter.style.display = 'inline';
-      if (badge) badge.style.background = '';
+      img.src = '/gas/logo.svg';
+      img.style.display = 'block';
+      letter.style.display = 'none';
+      if (badge) badge.style.background = '#ffffff';
     }
   }
   if (prev) {
@@ -10875,7 +10880,7 @@ function downloadSuratJalanImagesPDF(btn, noSJ) {
   });
 }
 
-var ARTEES_SJ_LOGO_URI = '/gas/brand-logo.png';
+var ARTEES_SJ_LOGO_URI = '/gas/logo.svg';
 
 function printSuratJalan(noSJ) {
   var sj = (window.cachedSJData && window.cachedSJData.suratJalanList || []).find(function(x) { return x.noSuratJalan === noSJ; });
