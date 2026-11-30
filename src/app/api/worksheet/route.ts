@@ -1,0 +1,152 @@
+import { NextResponse } from 'next/server';
+import { getCurrentUser, ROLES } from '@/lib/auth';
+import { prisma } from '@/lib/prisma';
+
+export async function GET() {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const orders = await prisma.order.findMany({
+    where: { isDeleted: false, statusOrder: { not: 'Dibatalkan' } },
+    include: {
+      items: true,
+      namesets: true,
+      sublim: true,
+      qc: true,
+      konveksiKirim: true,
+      konveksiKembali: true,
+      packing: true,
+    },
+    orderBy: [{ tanggalOrder: 'desc' }, { nomorOrder: 'desc' }],
+    take: 300,
+  });
+
+  return NextResponse.json({ orders, role: user.role });
+}
+
+export async function PATCH(req: Request) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const body = await req.json();
+  const action = String(body.action || '');
+  const role = user.role.toUpperCase();
+  const isAdminOrOwner = role === ROLES.OWNER || role === ROLES.ADMIN;
+
+  const canSublim = isAdminOrOwner || role === ROLES.SUBLIM;
+  const canQc = isAdminOrOwner || role === ROLES.QC;
+  const canPacking = isAdminOrOwner || role === ROLES.PACKING;
+  const canCutting = isAdminOrOwner || role === ROLES.CUTTING;
+
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const today = now.slice(0, 10);
+
+  if (action === 'playerStep') {
+    const namesetId = String(body.namesetId || '');
+    const stepKey = String(body.stepKey || '');
+    if ((stepKey === 'sublim' && !canSublim) || (stepKey === 'qc' && !canQc) || (stepKey === 'packing' && !canPacking)) {
+      return NextResponse.json({ error: 'Akses ditolak untuk tahap ini.' }, { status: 403 });
+    }
+    const ns = await prisma.orderNameset.findUnique({ where: { id: namesetId } });
+    if (!ns) return NextResponse.json({ error: 'Baris operator tidak ditemukan.' }, { status: 404 });
+
+    const tag = stepKey === 'sublim' ? '[S:OK]' : stepKey === 'qc' ? '[Q:OK]' : '[P:OK]';
+    const cur = String(ns.keterangan || '');
+    const hasTag = cur.includes(tag);
+    const nextKet = hasTag ? cur.replaceAll(tag, '').trim() : `${cur} ${tag}`.trim();
+
+    await prisma.orderNameset.update({ where: { id: namesetId }, data: { keterangan: nextKet || '-' } });
+    return NextResponse.json({ success: true, active: !hasTag });
+  }
+
+  const orderId = String(body.orderId || '');
+  const ord = await prisma.order.findFirst({
+    where: { OR: [{ id: orderId }, { nomorOrder: orderId }] },
+    include: { konveksiKirim: true, sublim: true, qc: true },
+  });
+  if (!ord) return NextResponse.json({ error: 'Order tidak ditemukan.' }, { status: 404 });
+
+  const isLockedBySJ = ord.konveksiKirim.length > 0;
+  if ((action === 'desain' || action === 'sublim' || action === 'qc') && isLockedBySJ) {
+    return NextResponse.json(
+      { error: 'Terkunci: Order ini sudah masuk Surat Jalan Konveksi sehingga tidak bisa diubah lagi.' },
+      { status: 409 }
+    );
+  }
+
+  if (action === 'desain') {
+    if (!canSublim) return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
+    const nextVal = !ord.desainSent;
+    await prisma.order.update({ where: { id: ord.id }, data: { desainSent: nextVal } });
+    return NextResponse.json({ success: true, desainSent: nextVal });
+  }
+
+  if (action === 'cutting') {
+    if (!canCutting) return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
+    const nextVal = !ord.cuttingDone;
+    await prisma.order.update({ where: { id: ord.id }, data: { cuttingDone: nextVal } });
+    return NextResponse.json({ success: true, cuttingDone: nextVal });
+  }
+
+  if (action === 'sublim') {
+    if (!canSublim) return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
+    const nextStatus = ord.sublim?.status === 'Selesai' ? 'Belum Mulai' : 'Selesai';
+    await prisma.productionSublim.upsert({
+      where: { orderId: ord.id },
+      create: {
+        id: `SUB-${Date.now()}`,
+        orderId: ord.id,
+        status: nextStatus,
+        operator: user.namaLengkap,
+        mulai: now,
+        selesai: nextStatus === 'Selesai' ? now : '-',
+        updatedAt: now,
+      },
+      update: {
+        status: nextStatus,
+        operator: user.namaLengkap,
+        selesai: nextStatus === 'Selesai' ? now : '-',
+        updatedAt: now,
+      },
+    });
+    return NextResponse.json({ success: true, status: nextStatus });
+  }
+
+  if (action === 'qc') {
+    if (!canQc) return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
+    const pcs = Math.max(1, ord.totalPcs || 1);
+    const currentlyOk = (ord.qc?.jmlSiapJahit || 0) >= pcs;
+    const nextSiap = currentlyOk ? 0 : pcs;
+    await prisma.productionQC.upsert({
+      where: { orderId: ord.id },
+      create: {
+        id: `QC-${Date.now()}`,
+        orderId: ord.id,
+        jmlPeriksa: nextSiap,
+        jmlReject: 0,
+        jmlSiapJahit: nextSiap,
+        petugas: user.namaLengkap,
+        tanggal: today,
+        catatan: 'Quick Toggle QC',
+      },
+      update: {
+        jmlPeriksa: nextSiap,
+        jmlReject: 0,
+        jmlSiapJahit: nextSiap,
+        petugas: user.namaLengkap,
+        tanggal: today,
+        catatan: nextSiap > 0 ? 'Quick Toggle QC' : 'QC Dibatalkan',
+      },
+    });
+    return NextResponse.json({ success: true, siapJahit: nextSiap });
+  }
+
+  if (action === 'kirim') {
+    if (!canPacking) return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
+    const nextStatus = ord.statusOrder === 'Dikirim' || ord.statusOrder === 'Selesai' ? 'Siap Produksi' : 'Dikirim';
+    await prisma.order.update({ where: { id: ord.id }, data: { statusOrder: nextStatus } });
+    return NextResponse.json({ success: true, statusOrder: nextStatus });
+  }
+
+  return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
+}

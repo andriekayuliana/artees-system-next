@@ -1,0 +1,460 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id
+  username     String   @unique
+  passwordHash String
+  loginPwdRef  String?
+  namaLengkap  String
+  nomorHp      String?  @default("-")
+  departemen   String
+  role         String
+  status       String   @default("Aktif")
+  createdAt    String?
+  lastLogin    String?
+  updatedAt    DateTime @updatedAt
+}
+
+model Customer {
+  id            String   @id
+  namaPelanggan String
+  nomorWa       String?  @default("-")
+  platformUtama String?  @default("Shopee")
+  akunToko      String?  @default("-")
+  alamat        String?  @default("-")
+  catatan       String?  @default("-")
+  totalOrder    Int      @default(0)
+  createdAt     String?
+  createdBy     String?
+  updatedAt     DateTime @updatedAt
+}
+
+model Order {
+  id                     String   @id
+  nomorOrder             String   @unique
+  tipeOrder              String   @default("Online")
+  tanggalOrder           String
+  namaPelanggan          String
+  nomorWa                String?  @default("-")
+  platform               String?  @default("Shopee")
+  akunToko               String?  @default("-")
+  nomorMarketplace       String?  @default("-")
+  sumberPesanan          String?  @default("-")
+  jenisPesanan           String?  @default("Full Order")
+  totalPcs               Int      @default(1)
+  hargaKotor             Float    @default(0)
+  diskon                 Float    @default(0)
+  biayaTambahan          Float    @default(0)
+  biayaAdminMarketplace  Float    @default(0)
+  totalTagihan           Float    @default(0)
+  totalBayar             Float    @default(0)
+  sisaTagihan            Float    @default(0)
+  statusBayar            String   @default("Belum Bayar")
+  statusOrder            String   @default("Siap Produksi")
+  deadline               String?  @default("-")
+  catatan                String?  @default("-")
+  desainSent             Boolean  @default(false)
+  cuttingDone            Boolean  @default(false)
+  makloonPartsJson       String?
+  createdAt              String?
+  createdBy              String?
+  isDeleted              Boolean  @default(false)
+  updatedAt              DateTime @updatedAt
+
+  items           OrderItem[]
+  namesets        OrderNameset[]
+  payments        OrderPayment[]
+  sublim          ProductionSublim?
+  qc              ProductionQC?
+  konveksiKirim   KonveksiKirim[]
+  konveksiKembali KonveksiKembali[]
+  packing         PackingPengiriman?
+
+  @@index([tipeOrder, isDeleted])
+  @@index([tanggalOrder])
+}
+
+model OrderItem {
+  id            String   @id
+  orderId       String
+  namaModel     String
+  jenisProduk   String?  @default("Setelan")
+  bawahanType   String?  @default("Celana Pendek")
+  materialKain  String?  @default("-")
+  modelLengan   String?  @default("Pendek")
+  modelKerah    String?  @default("V-Neck Kerah Belah")
+  modelBawah    String?  @default("Standar")
+  warna         String?  @default("Custom")
+  ukuran        String?  @default("L (Dewasa)")
+  totalPcs      Int      @default(1)
+  hargaSatuan   Float    @default(0)
+  subtotal      Float    @default(0)
+  fotoDepan     String?  @default("")
+  fotoBelakang  String?  @default("")
+  fotoKerah     String?  @default("")
+  fotoBawah     String?  @default("")
+  stageProgress String?  @default("")
+  catatanItem   String?  @default("")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+model OrderNameset {
+  id            String  @id
+  orderId       String
+  itemId        String? @default("-")
+  namaPemain    String? @default("-")
+  nomorPunggung String? @default("-")
+  ukuran        String? @default("L (Dewasa)")
+  keterangan    String? @default("-")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+model OrderPayment {
+  id        String @id
+  noPayment String
+  orderId   String
+  tanggal   String
+  tahap     String
+  metode    String
+  nominal   Float  @default(0)
+  buktiUrl  String? @default("-")
+  catatan   String? @default("-")
+  createdBy String?
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+model ProductionSublim {
+  id        String  @id
+  orderId   String  @unique
+  itemId    String? @default("-")
+  status    String  @default("Belum Mulai")
+  operator  String? @default("-")
+  mulai     String? @default("-")
+  selesai   String? @default("-")
+  kendala   String? @default("-")
+  updatedAt String?
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model ProductionQC {
+  id           String  @id
+  orderId      String  @unique
+  itemId       String? @default("-")
+  jmlPeriksa   Int     @default(0)
+  jmlReject    Int     @default(0)
+  alasanReject String? @default("-")
+  jmlSiapJahit Int     @default(0)
+  petugas      String? @default("-")
+  tanggal      String?
+  catatan      String? @default("-")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model KonveksiKirim {
+  id            String  @id
+  noSuratJalan  String
+  orderId       String
+  namaKonveksi  String
+  tanggal       String
+  jam           String? @default("-")
+  model         String? @default("-")
+  jmlQc         Int     @default(0)
+  jmlKirim      Int     @default(0)
+  tarifPcs      Float   @default(0)
+  totalEstimasi Float   @default(0)
+  petugas       String? @default("-")
+  catatan       String? @default("-")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([noSuratJalan])
+  @@index([orderId])
+}
+
+model KonveksiKembali {
+  id         String  @id
+  kirimId    String
+  orderId    String
+  tanggal    String
+  jam        String? @default("-")
+  jmlKembali Int     @default(0)
+  biayaAktual Float  @default(0)
+  sisaBelum  Int     @default(0)
+  penerima   String? @default("-")
+  catatan    String? @default("-")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+model PackingPengiriman {
+  id           String  @id
+  orderId      String  @unique
+  tglPacking   String?
+  petugas      String?
+  namaPenerima String?
+  alamat       String?
+  kurir        String?
+  noResi       String?
+  tglKirimCust String?
+  status       String  @default("Dikirim")
+  catatan      String? @default("-")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model MakloonInvoice {
+  id           String  @id
+  noInvoice    String  @unique
+  tanggal      String
+  klien        String
+  namaPo       String? @default("-")
+  noWa         String? @default("-")
+  layanan      String  @default("Print + Press")
+  itemsJson    String
+  totalMeter   Float   @default(0)
+  totalTagihan Float   @default(0)
+  totalBayar   Float   @default(0)
+  sisaTagihan  Float   @default(0)
+  statusBayar  String  @default("Belum Lunas")
+  metodeBayar  String? @default("Transfer")
+  catatan      String? @default("-")
+  createdBy    String?
+  isDeleted    Boolean @default(false)
+}
+
+model MakloonSuratJalan {
+  id           String  @id
+  noSuratJalan String  @unique
+  tanggal      String
+  klien        String
+  namaPo       String? @default("-")
+  layanan      String  @default("Print + Press")
+  itemsJson    String
+  totalQty     Int     @default(0)
+  keterangan   String? @default("-")
+  createdBy    String?
+  isDeleted    Boolean @default(false)
+}
+
+model InventoryItem {
+  id              String  @id
+  kode            String
+  nama            String
+  kategori        String
+  satuan          String
+  stok            Float   @default(0)
+  hargaBeli       Float   @default(0)
+  nilaiPersediaan Float   @default(0)
+  status          String  @default("Aman")
+}
+
+model InventoryMutasi {
+  id           String  @id @default(cuid())
+  tanggal      String
+  barangId     String
+  jenis        String
+  jumlah       Float   @default(0)
+  satuan       String
+  refTransaksi String? @default("-")
+  operator     String? @default("-")
+  catatan      String? @default("-")
+}
+
+model Supplier {
+  id          String  @id
+  namaToko    String
+  kontak      String? @default("-")
+  noWa        String? @default("-")
+  alamat      String? @default("-")
+  jenisBarang String? @default("-")
+  catatan     String? @default("-")
+  status      String  @default("Aktif")
+}
+
+model PurchasingPO {
+  id           String  @id
+  noPo         String  @unique
+  tanggal      String
+  supplierId   String
+  totalNilai   Float   @default(0)
+  metodeBayar  String? @default("Transfer")
+  jatuhTempo   String? @default("-")
+  statusBayar  String  @default("Belum Bayar")
+  statusTerima String  @default("Menunggu")
+  tglTerima    String? @default("-")
+  penerima     String? @default("-")
+  catatan      String? @default("-")
+}
+
+model PurchasingItem {
+  id          String @id
+  poId        String
+  barangId    String
+  jumlah      Float  @default(0)
+  satuan      String
+  hargaSatuan Float  @default(0)
+  subtotal    Float  @default(0)
+}
+
+model FinanceHPP {
+  id         String  @id
+  namaModel  String
+  nilaiHpp   Float   @default(0)
+  tglBerlaku String?
+  diaturOleh String?
+  catatan    String? @default("-")
+}
+
+model FinanceBiaya {
+  id          String  @id
+  noTransaksi String
+  tanggal     String
+  jenisArus   String
+  kategori    String
+  nominal     Float   @default(0)
+  refId       String? @default("-")
+  keterangan  String? @default("-")
+  createdBy   String?
+
+  @@index([tanggal])
+}
+
+model Karyawan {
+  id          String  @id
+  userIdRef   String? @default("-")
+  nama        String
+  noHp        String? @default("-")
+  jabatan     String? @default("-")
+  departemen  String? @default("-")
+  tglMasuk    String?
+  jenis       String? @default("Tetap")
+  periodeGaji String? @default("Bulanan")
+  gajiPokok   Float   @default(0)
+  tarifLembur Float   @default(0)
+  status      String  @default("Aktif")
+}
+
+model Absensi {
+  id            String  @id
+  karyawanId    String
+  tanggal       String
+  jamMasuk      String? @default("-")
+  jamPulang     String? @default("-")
+  status        String  @default("Hadir")
+  menitTelat    Int     @default(0)
+  keterangan    String? @default("-")
+  dikoreksiOleh String? @default("-")
+  alasanKoreksi String? @default("-")
+}
+
+model Lembur {
+  id           String  @id
+  karyawanId   String
+  tanggal      String
+  jmlJam       Float   @default(0)
+  tarifSnap    Float   @default(0)
+  totalNominal Float   @default(0)
+  instruksi    String? @default("-")
+  statusBayar  String  @default("Belum Dibayar")
+}
+
+model Kasbon {
+  id          String  @id
+  karyawanId  String
+  tanggal     String
+  nominal     Float   @default(0)
+  alasan      String? @default("-")
+  persetujuan String? @default("Pending")
+  statusLunas String  @default("Belum Lunas")
+  sisa        Float   @default(0)
+}
+
+model PayrollGaji {
+  id         String  @id
+  noPayroll  String
+  karyawanId String
+  tglAwal    String
+  tglAkhir   String
+  tglBayar   String?
+  gajiPokok  Float   @default(0)
+  tunjangan  Float   @default(0)
+  bonus      Float   @default(0)
+  lembur     Float   @default(0)
+  potTelat   Float   @default(0)
+  potKasbon  Float   @default(0)
+  gajiBersih Float   @default(0)
+  status     String  @default("Belum Lunas")
+  metode     String? @default("Transfer")
+  createdBy  String?
+}
+
+model RejectReport {
+  id             String  @id
+  tanggal        String
+  bagian         String
+  namaOperator   String
+  noOrder        String? @default("-")
+  bahan          String? @default("-")
+  jumlahLembar   Int     @default(0)
+  hargaPerLembar Float   @default(0)
+  totalKerugian  Float   @default(0)
+  penyebab       String? @default("-")
+  statusTindakan String? @default("Dicatat")
+  dicatatOleh    String?
+  isDeleted      Boolean @default(false)
+}
+
+model MasterModel {
+  id        String @id
+  namaModel String
+  kategori  String? @default("Jersey")
+  isActive  Boolean @default(true)
+}
+
+model PricelistRule {
+  id        String  @id
+  tipeOrder String  @default("Online")
+  namaModel String
+  bahan     String
+  ukuran    String? @default("Semua")
+  harga     Float   @default(0)
+  catatan   String? @default("-")
+}
+
+model ActivityLog {
+  id           String @id
+  waktu        String
+  userId       String?
+  username     String?
+  aktivitas    String
+  modul        String
+  refId        String?
+  nilaiSebelum String?
+  nilaiSesudah String?
+  alasan       String?
+}
+
+model AppSetting {
+  key   String @id
+  value String
+}
