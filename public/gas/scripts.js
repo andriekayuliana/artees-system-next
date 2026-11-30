@@ -64,7 +64,7 @@ function __arteesBoot_() {
     showLoginView();
   }
 }
-if (document.readyState === 'loading') { window.addEventListener('DOMContentLoaded', __arteesBoot_); } else { __arteesBoot_(); }
+// __arteesBoot_ invoked at bottom after all top-level state initializes
 
 function updateClock() {
   var now = new Date();
@@ -13719,3 +13719,11 @@ function sendTeamChatMessage(e) {
     showToast('Gagal kirim chat: ' + (err.message || err), 'error');
   });
 }
+
+(function() {
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', __arteesBoot_);
+  } else {
+    __arteesBoot_();
+  }
+})();
