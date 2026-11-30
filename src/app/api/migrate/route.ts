@@ -596,8 +596,8 @@ export async function POST(req: Request) {
     }
     stats.hpp = hppData.length;
 
-    // 11. HRD: Karyawan, Absensi, Lembur, Kasbon, Payroll
-    const kryData = (sh.karyawan || [])
+    // 11. HRD: Karyawan (DataKaryawan & KaryawanMaster), Absensi, Lembur, Kasbon, SlipGaji, Cicilan, ReturStock
+    const kryMasterData = (sh.karyawan || [])
       .filter((r: string[]) => str(r[0]) && str(r[2] || r[1]))
       .map((r: string[]) => ({
         id: str(r[0]),
@@ -614,10 +614,120 @@ export async function POST(req: Request) {
         status: str(r[11], 'Aktif'),
         isDeleted: false,
       }));
-    if (kryData.length) {
-      await prisma.karyawan.createMany({ data: kryData, skipDuplicates: true });
+    if (kryMasterData.length) {
+      await prisma.karyawan.createMany({ data: kryMasterData, skipDuplicates: true });
     }
-    stats.karyawan = kryData.length;
+
+    const krySheetData = (sh.karyawanData || [])
+      .filter((r: string[]) => str(r[0]) && str(r[1]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        nama: str(r[1]),
+        departemen: str(r[2], '-'),
+        jabatan: str(r[2], '-'),
+        jenisKelamin: str(r[3], 'Laki-laki'),
+        jenis: str(r[4], 'Tetap'),
+        noHp: str(r[5], '-'),
+        periodeGaji: str(r[6], 'Bulanan'),
+        gajiPokok: toNum(r[7], 0),
+        uangMakan: toNum(r[8], 0),
+        status: str(r[9], 'Aktif'),
+        isDeleted: str(r[10]).toUpperCase() === 'TRUE',
+      }));
+    for (const k of krySheetData) {
+      await prisma.karyawan.upsert({
+        where: { id: k.id },
+        create: k,
+        update: k,
+      });
+    }
+    stats.karyawan = krySheetData.length || kryMasterData.length;
+
+    const slipData = (sh.slipGaji || [])
+      .filter((r: string[]) => str(r[0]) && str(r[1]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        noSlip: str(r[1]),
+        karyawanId: str(r[2]),
+        namaKaryawan: str(r[3]),
+        bagian: str(r[4], '-'),
+        jenisKelamin: str(r[5], 'L'),
+        statusKaryawan: str(r[6], 'Tetap'),
+        siklusGaji: str(r[7], 'Mingguan'),
+        tglMulai: str(r[8]),
+        tglSelesai: str(r[9]),
+        hariKerja: toNum(r[10], 0),
+        gajiPokok: toNum(r[11], 0),
+        jamLembur: toNum(r[12], 0),
+        nominalLembur: toNum(r[13], 0),
+        bonus: toNum(r[14], 0),
+        hariIzin: toNum(r[15], 0),
+        potIzin: toNum(r[16], 0),
+        potKasbon: toNum(r[17], 0),
+        potCicilan: toNum(r[18], 0),
+        potLain: toNum(r[19], 0),
+        totalDiterima: toNum(r[20], 0),
+        uangMakan: toNum(r[21], 0),
+        totalPendapatan: toNum(r[22], 0),
+        statusBayar: str(r[23], 'Draft'),
+        catatan: str(r[24], '-'),
+        createdBy: str(r[25], '-'),
+        isDeleted: str(r[26]).toUpperCase() === 'TRUE',
+      }));
+    if (slipData.length) {
+      await prisma.slipGaji.createMany({ data: slipData, skipDuplicates: true });
+    }
+    stats.slipGaji = slipData.length;
+
+    const cicData = (sh.cicilan || [])
+      .filter((r: string[]) => str(r[0]) && str(r[2]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        tanggal: str(r[1]),
+        karyawanId: str(r[2]),
+        namaKaryawan: str(r[3]),
+        namaBarang: str(r[4]),
+        hargaTotal: toNum(r[5], 0),
+        dpAwal: toNum(r[6], 0),
+        tenor: toInt(r[7], 1),
+        cicilanPerGajian: toNum(r[8], 0),
+        terbayarKali: toInt(r[9], 0),
+        sisaHutang: toNum(r[10], 0),
+        status: str(r[11], 'Berjalan'),
+        catatan: str(r[12], '-'),
+        isDeleted: str(r[13]).toUpperCase() === 'TRUE',
+      }));
+    if (cicData.length) {
+      await prisma.cicilanKaryawan.createMany({ data: cicData, skipDuplicates: true });
+    }
+    stats.cicilan = cicData.length;
+
+    const retData = (sh.returStock || [])
+      .filter((r: string[]) => str(r[0]) && str(r[2]))
+      .map((r: string[]) => ({
+        id: str(r[0]),
+        tanggalRetur: str(r[1]),
+        orderId: resolveOrderId(r[2]) || str(r[2]),
+        noOrder: str(r[3]),
+        pelanggan: str(r[4]),
+        namaModel: str(r[5]),
+        bahan: str(r[6], '-'),
+        ukuran: str(r[7], '-'),
+        qtyAwal: toInt(r[8], 1),
+        qtySisa: toInt(r[9], 1),
+        hargaEst: toNum(r[10], 0),
+        alasanRetur: str(r[11], '-'),
+        status: str(r[12], 'Siap Jual'),
+        hargaJualUlang: toNum(r[13], 0),
+        tglTerjual: str(r[14], '-'),
+        catatan: str(r[15], '-'),
+        isDeleted: str(r[16]).toUpperCase() === 'TRUE',
+        fotoDepan: str(r[17], ''),
+      }));
+    if (retData.length) {
+      await prisma.returStock.createMany({ data: retData, skipDuplicates: true });
+    }
+    stats.returStock = retData.length;
 
     const absData = (sh.absensi || [])
       .filter((r: string[]) => str(r[0]) && str(r[1]))
