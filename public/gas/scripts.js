@@ -13,6 +13,61 @@ var appState = {
   pendingActions: false
 };
 
+function extractDriveFileId(url) {
+  if (!url) return '';
+  var s = String(url).trim();
+  if (!s || s.indexOf('data:') === 0 || s.indexOf('blob:') === 0) return '';
+  var m = s.match(/[?&]id=([a-zA-Z0-9_-]{10,120})/i);
+  if (m && m[1]) return m[1];
+  m = s.match(/\/(?:file\/)?d\/([a-zA-Z0-9_-]{10,120})(?:[\/=?&#]|$)/i);
+  if (m && m[1]) return m[1];
+  return '';
+}
+
+function resolveArteesImgUrl(url, sz) {
+  if (!url) return '';
+  var s = String(url).trim();
+  if (!s || s.indexOf('data:') === 0 || s.indexOf('blob:') === 0) return s;
+  var sizeStr = sz || 'w480';
+  var isGasFrame = (typeof google !== 'undefined' && google.script && google.script.run);
+  if (!isGasFrame && window.location && window.location.protocol !== 'file:') {
+    var id = extractDriveFileId(s);
+    if (id) {
+      return '/api/drive-image?id=' + encodeURIComponent(id) + '&sz=' + encodeURIComponent(sizeStr);
+    }
+  }
+  return s;
+}
+
+function handleArteesImgError(imgEl) {
+  if (!imgEl) return;
+  var raw = imgEl.getAttribute('data-raw-src') || imgEl.src || '';
+  var sz = imgEl.getAttribute('data-img-sz') || 'w480';
+  var id = extractDriveFileId(raw);
+  var step = imgEl.getAttribute('data-fb-step') || '0';
+  if (id && step === '0') {
+    imgEl.setAttribute('data-fb-step', '1');
+    imgEl.referrerPolicy = 'no-referrer';
+    imgEl.src = 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(id) + '=' + sz;
+    return;
+  }
+  if (id && step === '1') {
+    imgEl.setAttribute('data-fb-step', '2');
+    imgEl.referrerPolicy = 'no-referrer';
+    imgEl.src = 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=' + sz;
+    return;
+  }
+  imgEl.style.display = 'none';
+}
+
+function buildArteesImgTag(rawUrl, altText, sz, extraAttrs) {
+  var safeRaw = String(rawUrl || '').replace(/"/g, '&quot;');
+  var safeAlt = String(altText || 'Foto').replace(/"/g, '&quot;');
+  var sizeStr = sz || 'w480';
+  var resolved = resolveArteesImgUrl(rawUrl, sizeStr).replace(/"/g, '&quot;');
+  return '<img src="' + resolved + '" data-raw-src="' + safeRaw + '" data-img-sz="' + sizeStr + '" alt="' + safeAlt + '" loading="lazy" decoding="async" onerror="handleArteesImgError(this)"' + (extraAttrs ? ' ' + extraAttrs : '') + '>';
+}
+
 // ============================================================================
 // INITIALIZATION & SESSION LIFECYCLE
 // ============================================================================
@@ -3326,14 +3381,14 @@ function renderFloorCardsGrid(orders) {
 
       var renderMiniImg = function(url, lbl) {
         return url
-          ? '<img src="' + url + '" alt="' + lbl + '" onclick="openLightbox(\'' + url + '\', \'' + lbl + ': ' + ord.nomorOrder + '\')">'
+          ? buildArteesImgTag(url, lbl, 'w480', 'onclick="openLightbox(\'' + url + '\', \'' + lbl + ': ' + ord.nomorOrder + '\')"')
           : '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#f1f5f9;color:#94a3b8;font-size:9px;text-align:center;">Belum<br>Foto</div>';
       };
 
       html += 
         '<div class="floor-card" style="border:2px solid #c7d2fe;background:#fbfbfe;">' +
           '<div class="floor-card-img-box">' +
-            (p1 ? '<img src="' + p1 + '" alt="Desain Utama" onclick="openLightbox(\'' + p1 + '\', \'Desain Utama: ' + ord.nomorOrder + '\')">' : '<div style="color:#94a3b8;font-size:12px;">Belum ada foto</div>') +
+            (p1 ? buildArteesImgTag(p1, 'Desain Utama', 'w480', 'onclick="openLightbox(\'' + p1 + '\', \'Desain Utama: ' + ord.nomorOrder + '\')"') : '<div style="color:#94a3b8;font-size:12px;">Belum ada foto</div>') +
             '<span class="channel-tag" style="background:#ea580c;">' + platformTag + ' TIM</span>' +
             '<button class="btn-card-zoom" onclick="openOrderDetailModal(\'' + ord.orderId + '\', \'' + ord.nomorOrder + '\')">👁 Detail</button>' +
           '</div>' +
@@ -3366,7 +3421,7 @@ function renderFloorCardsGrid(orders) {
     html += 
       '<div class="floor-card">' +
         '<div class="floor-card-img-box">' +
-          (photoUrl ? '<img src="' + photoUrl + '" alt="Mockup">' : '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11px;">Belum Ada Foto</div>') +
+          (photoUrl ? buildArteesImgTag(photoUrl, 'Mockup', 'w480') : '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11px;">Belum Ada Foto</div>') +
           '<span class="channel-tag ' + platformClass + '">' + platformTag + '</span>' +
           (photoUrl ? '<button class="btn-card-zoom" onclick="openLightbox(\'' + photoUrl + '\', \'Jersey ' + ord.nomorOrder + '\')">🔍 Zoom</button>' : '<button class="btn-card-zoom" onclick="openOrderDetailModal(\'' + ord.orderId + '\', \'' + ord.nomorOrder + '\')">👁 Detail</button>') +
         '</div>' +
@@ -3936,26 +3991,26 @@ function renderOfflineWorksheetContent(res) {
         '<div class="acc-gallery-grid">' +
           '<div class="acc-photo-card">' +
             '<div class="acc-photo-wrap">' +
-              (defaultTampakDepan ? '<img src="' + defaultTampakDepan + '" onclick="openLightbox(\'' + defaultTampakDepan + '\', \'Tampak Depan\')">' : '<div>Belum ada foto</div>') +
+              (defaultTampakDepan ? buildArteesImgTag(defaultTampakDepan, 'Tampak Depan', 'w600', 'onclick="openLightbox(\'' + defaultTampakDepan + '\', \'Tampak Depan\')"') : '<div>Belum ada foto</div>') +
             '</div>' +
             '<div class="acc-photo-title">TAMPAK DEPAN</div>' +
           '</div>' +
           '<div class="acc-photo-card">' +
             '<div class="acc-photo-wrap">' +
-              (defaultTampakBelakang ? '<img src="' + defaultTampakBelakang + '" onclick="openLightbox(\'' + defaultTampakBelakang + '\', \'Tampak Belakang\')">' : '<div>Belum ada foto</div>') +
+              (defaultTampakBelakang ? buildArteesImgTag(defaultTampakBelakang, 'Tampak Belakang', 'w600', 'onclick="openLightbox(\'' + defaultTampakBelakang + '\', \'Tampak Belakang\')"') : '<div>Belum ada foto</div>') +
             '</div>' +
             '<div class="acc-photo-title">TAMPAK BELAKANG</div>' +
           '</div>' +
           '<div class="acc-photo-side-stack">' +
             '<div class="acc-photo-card">' +
               '<div class="acc-photo-wrap">' +
-                (defaultKerah ? '<img src="' + defaultKerah + '" onclick="openLightbox(\'' + defaultKerah + '\', \'Detail Kerah\')">' : '<div>Belum ada foto</div>') +
+                (defaultKerah ? buildArteesImgTag(defaultKerah, 'Detail Kerah', 'w600', 'onclick="openLightbox(\'' + defaultKerah + '\', \'Detail Kerah\')"') : '<div>Belum ada foto</div>') +
               '</div>' +
               '<div class="acc-photo-title">DETAIL KERAH</div>' +
             '</div>' +
             '<div class="acc-photo-card">' +
               '<div class="acc-photo-wrap">' +
-                (defaultLengan ? '<img src="' + defaultLengan + '" onclick="openLightbox(\'' + defaultLengan + '\', \'Detail Celana/Bawah\')">' : '<div>Belum ada foto</div>') +
+                (defaultLengan ? buildArteesImgTag(defaultLengan, 'Detail Celana/Bawah', 'w600', 'onclick="openLightbox(\'' + defaultLengan + '\', \'Detail Celana/Bawah\')"') : '<div>Belum ada foto</div>') +
               '</div>' +
               '<div class="acc-photo-title">DETAIL BAWAH / CELANA</div>' +
             '</div>' +
@@ -8812,7 +8867,7 @@ function renderOrderDetailContent(res) {
                     '<div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;">' +
                       (itm.fotoDepan ?
                         '<div style="position:relative;width:68px;height:68px;border-radius:8px;overflow:hidden;background:#f1f5f9;border:1px solid #cbd5e1;cursor:pointer;flex-shrink:0;" onclick="openLightbox(\'' + itm.fotoDepan + '\', \'' + (itm.namaModel || 'Desain') + '\')">' +
-                          '<img src="' + itm.fotoDepan + '" style="width:100%;height:100%;object-fit:contain;background:#f8fafc;">' +
+                          buildArteesImgTag(itm.fotoDepan, itm.namaModel || 'Desain', 'w300', 'style="width:100%;height:100%;object-fit:contain;background:#f8fafc;"') +
                           '<span style="position:absolute;bottom:2px;right:2px;background:rgba(0,0,0,0.65);color:#fff;font-size:9px;padding:1px 4px;border-radius:3px;">🔍</span>' +
                         '</div>' :
                         '<div style="width:68px;height:68px;border-radius:8px;background:#f1f5f9;border:1px dashed #cbd5e1;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:10px;text-align:center;flex-shrink:0;">No<br>Foto</div>'
@@ -8910,7 +8965,7 @@ function renderOrderDetailContent(res) {
 function renderPhotoSlot(orderId, slotKey, title, imgUrl) {
   var hasImg = (imgUrl && imgUrl.trim() !== '' && imgUrl !== '-');
   var thumbHtml = hasImg 
-    ? '<img src="' + imgUrl + '" alt="' + title + '" onclick="openLightbox(\'' + imgUrl + '\', \'' + title + '\')">'
+    ? buildArteesImgTag(imgUrl, title, 'w480', 'onclick="openLightbox(\'' + imgUrl + '\', \'' + title + '\')"')
     : '<div class="photo-empty-placeholder">' +
         '<svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>' +
         '<span>Belum ada foto</span>' +
@@ -8960,6 +9015,9 @@ function handlePhotoFileSelected(e, orderId, slotKey, title) {
 
 function openLightbox(imgUrl, title) {
   closeLightbox();
+  var resolvedUrl = resolveArteesImgUrl(imgUrl, 'w1200');
+  var safeRaw = String(imgUrl || '').replace(/"/g, '&quot;');
+  var safeAlt = String(title || 'Foto').replace(/"/g, '&quot;');
   var lb = document.createElement('div');
   lb.className = 'lightbox-backdrop';
   lb.id = 'activeLightbox';
@@ -8969,7 +9027,7 @@ function openLightbox(imgUrl, title) {
   lb.innerHTML =
     '<div class="lightbox-content">' +
       '<button class="lightbox-close" onclick="closeLightbox()">✕</button>' +
-      '<img src="' + imgUrl + '" alt="' + (title || 'Foto') + '">' +
+      '<img src="' + resolvedUrl.replace(/"/g, '&quot;') + '" data-raw-src="' + safeRaw + '" data-img-sz="w1200" alt="' + safeAlt + '" onerror="handleArteesImgError(this)">' +
       '<div class="lightbox-title">' + (title || 'Preview Gambar Google Drive') + '</div>' +
     '</div>';
   document.body.appendChild(lb);
