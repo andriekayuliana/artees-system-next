@@ -1227,8 +1227,8 @@
 
   .floor-card-img-box {
     width: 100%;
-    height: 0;
-    padding-bottom: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
     background: #f8fafc;
     border: 1px solid #f1f5f9;
     border-radius: 8px;
@@ -1244,15 +1244,17 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    z-index: 1;
   }
 
   .floor-card-img-box img {
     position: absolute;
-    top: 0;
-    left: 0;
+    inset: 0;
     width: 100%;
     height: 100%;
+    display: block;
     object-fit: contain;
+    z-index: 1;
     transition: transform 0.2s ease;
   }
 
@@ -1361,6 +1363,7 @@
     position: absolute;
     bottom: 8px;
     left: 8px;
+    z-index: 2;
     font-size: 9px;
     font-weight: 800;
     padding: 2px 8px;
@@ -1391,6 +1394,7 @@
     position: absolute;
     top: 8px;
     right: 8px;
+    z-index: 2;
     background: rgba(15, 23, 42, 0.7);
     backdrop-filter: blur(4px);
     color: #fff;
@@ -1654,8 +1658,8 @@
 
   .acc-photo-wrap {
     width: 100%;
-    height: 0;
-    padding-bottom: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
     position: relative;
     background: #ffffff;
     border-radius: 6px;
@@ -1676,10 +1680,10 @@
   .acc-photo-wrap img,
   .acc-photo-card img {
     position: absolute;
-    top: 0;
-    left: 0;
+    inset: 0;
     width: 100%;
     height: 100%;
+    display: block;
     object-fit: contain;
     cursor: pointer;
   }
@@ -1847,8 +1851,8 @@
     }
 
     .floor-card-img-box {
-      height: 0;
-      padding-bottom: 100%;
+      height: auto;
+      aspect-ratio: 1 / 1;
       margin-bottom: 8px;
     }
 
@@ -1888,8 +1892,8 @@
     }
 
     .floor-card-img-box {
-      height: 0;
-      padding-bottom: 100%;
+      height: auto;
+      aspect-ratio: 1 / 1;
       margin-bottom: 6px;
     }
 
@@ -1967,8 +1971,8 @@
     }
 
     .floor-card-img-box {
-      height: 0;
-      padding-bottom: 100%;
+      height: auto;
+      aspect-ratio: 1 / 1;
     }
 
     .status-toggle-btn {
@@ -2365,5 +2369,12 @@
     .ws-sop-ticker-item {
       font-size: 12px;
       letter-spacing: 0.6px;
+    }
+  }
+  @media (max-width: 1024px) {
+    .floor-card {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      background: rgba(255, 255, 255, 0.96) !important;
     }
   }
