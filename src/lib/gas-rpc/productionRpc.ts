@@ -14,6 +14,7 @@ import {
   getSyncDomains,
   bumpSyncDomains,
 } from './context';
+import { publishRealtimeEvent, nextRealtimeSeq } from '@/lib/realtime/ablyServer';
 
 function assertStageRolePermission(user: GasUser, allowedRole: string, stageLabel: string) {
   const r = (user.role || '').toUpperCase();
@@ -179,6 +180,14 @@ export async function handleToggleDesainSent(payload: any, token?: string | null
     await prisma.order.updateMany({ where: { id: orderId }, data: { desainSent: nextVal } });
   }
   await bumpStageRev();
+  await publishRealtimeEvent({
+    channel: 'artees:ws:online',
+    type: 'ONLINE_DESAIN_PATCH',
+    orderId,
+    actorUserId: user.userId,
+    actorName: user.namaLengkap,
+    payload: { orderId, itemId, desainSent: nextVal },
+  });
   return {
     status: 'success',
     orderId,
@@ -204,6 +213,14 @@ export async function handleToggleCuttingFlag(payload: any, token?: string | nul
   await setSettingJson('WORKSHEET_CUTTING_FLAGS_JSON', map);
   await prisma.order.updateMany({ where: { id: orderId }, data: { cuttingDone: nextVal } });
   await bumpStageRev();
+  await publishRealtimeEvent({
+    channel: 'artees:ws:online',
+    type: 'ONLINE_CUTTING_PATCH',
+    orderId,
+    actorUserId: user.userId,
+    actorName: user.namaLengkap,
+    payload: { orderId, cuttingDone: nextVal },
+  });
   return {
     status: 'success',
     orderId,
@@ -234,6 +251,14 @@ export async function handleToggleMakloonPartFlag(payload: any, token?: string |
   await setSettingJson('WORKSHEET_MAKLOON_PARTS_JSON', map);
   await prisma.order.updateMany({ where: { id: orderId }, data: { makloonPartsJson: JSON.stringify(map[orderId]) } });
   await bumpStageRev();
+  await publishRealtimeEvent({
+    channel: 'artees:ws:online',
+    type: 'ONLINE_MAKLOON_PART_PATCH',
+    orderId,
+    actorUserId: user.userId,
+    actorName: user.namaLengkap,
+    payload: { orderId, stage, part, done: nextVal },
+  });
   return {
     status: 'success',
     orderId,
@@ -242,6 +267,216 @@ export async function handleToggleMakloonPartFlag(payload: any, token?: string |
     done: nextVal,
     message: (stage === 'print' ? 'PRINT ' : 'QC ') + part + (nextVal ? ' ditandai selesai.' : ' dibatalkan.'),
   };
+}
+
+function formatWorksheetOrderRecord(
+  ord: any,
+  opts: {
+    canSeeFinance: boolean;
+    desainMap: Record<string, boolean>;
+    cuttingMap: Record<string, boolean>;
+    makloonPartsMap: Record<string, any>;
+  }
+) {
+  const { canSeeFinance, desainMap, cuttingMap, makloonPartsMap } = opts;
+  const ordPcs = ord.totalPcs || 0;
+  const ordId = ord.id;
+  const subInfo = ord.sublim
+    ? {
+        status: ord.sublim.status,
+        operator: ord.sublim.operator || '-',
+        mulai: ord.sublim.mulai || '-',
+        selesai: ord.sublim.selesai || '-',
+        kendala: ord.sublim.kendala || '-',
+      }
+    : { status: 'Belum Mulai', operator: '-', kendala: '-' };
+  const qcInfo = ord.qc
+    ? {
+        periksa: ord.qc.jmlPeriksa || 0,
+        reject: ord.qc.jmlReject || 0,
+        alasan: ord.qc.alasanReject || '-',
+        siapJahit: ord.qc.jmlSiapJahit || 0,
+        petugas: ord.qc.petugas || '-',
+      }
+    : { periksa: 0, reject: 0, alasan: '-', siapJahit: 0, petugas: '-' };
+
+  const konvKirimArr = Array.isArray(ord.konveksiKirim) ? ord.konveksiKirim : [];
+  const konvKembaliArr = Array.isArray(ord.konveksiKembali) ? ord.konveksiKembali : [];
+  const totalKirim = konvKirimArr.reduce((s: number, k: any) => s + (k.jmlKirim || 0), 0);
+  const totalKembali = konvKembaliArr.reduce((s: number, k: any) => s + (k.jmlKembali || 0), 0);
+  const konveksiNama = konvKirimArr[0]?.namaKonveksi || '-';
+  const batches = konvKirimArr.map((k: any) => ({
+    noKirim: k.noSuratJalan,
+    tanggal: k.tanggal,
+    jumlah: k.jmlKirim,
+    tarif: canSeeFinance ? k.tarifPcs : 0,
+  }));
+
+  const rawItems = Array.isArray(ord.items) ? ord.items : [];
+  const allItems = rawItems.length
+    ? rawItems.map((it: any) => {
+        const parsedUnits = buildItemUnitStates(ord.id, !!ord.desainSent, it, desainMap);
+        let ukuranStr = 'Standar';
+        if (it.ukuran) {
+          try {
+            const p = it.ukuran.startsWith('{') ? JSON.parse(it.ukuran) : null;
+            ukuranStr = p?.ukuran || it.ukuran;
+          } catch {
+            ukuranStr = it.ukuran;
+          }
+        }
+        return {
+          itemId: it.id,
+          namaModel: it.namaModel || '',
+          ukuran: ukuranStr,
+          material: it.materialKain || '',
+          materialKain: it.materialKain || '',
+          modelLengan: it.modelLengan || 'Pendek',
+          fotoDepan: it.fotoDepan || '',
+          fotoBelakang: it.fotoBelakang || '',
+          fotoKerah: it.fotoKerah || '',
+          fotoBawah: it.fotoBawah || '',
+          totalPcs: it.totalPcs || 1,
+          hargaSatuan: canSeeFinance ? it.hargaSatuan || 0 : 0,
+          stageProgress: parsedUnits.base,
+          unitStates: parsedUnits.unitStates,
+          unitCounts: parsedUnits.counts,
+          catatanItem: it.catatanItem || '',
+        };
+      })
+    : [
+        {
+          itemId: '-',
+          namaModel: 'Jersey Custom Sublim',
+          ukuran: 'Standar',
+          material: 'Dryfit Milano 160gsm',
+          materialKain: 'Dryfit Milano 160gsm',
+          modelLengan: 'Pendek',
+          fotoDepan: '',
+          fotoBelakang: '',
+          fotoKerah: '',
+          fotoBawah: '',
+          totalPcs: 1,
+          hargaSatuan: 0,
+          stageProgress: { sublim: false, qc: false, packing: false },
+          unitStates: [],
+          unitCounts: { sublim: 0, qc: 0, packing: 0, any: false },
+          catatanItem: '',
+        },
+      ];
+
+  const itemDet = allItems[0];
+  let itemSublimCount = 0;
+  let itemQcCount = 0;
+  let itemPackingCount = 0;
+  let hasItemProgress = false;
+  for (const a of allItems) {
+    itemSublimCount += a.unitCounts ? a.unitCounts.sublim : (a.stageProgress?.sublim ? 1 : 0);
+    itemQcCount += a.unitCounts ? a.unitCounts.qc : (a.stageProgress?.qc ? 1 : 0);
+    itemPackingCount += a.unitCounts ? a.unitCounts.packing : (a.stageProgress?.packing ? 1 : 0);
+    if (a.unitCounts ? a.unitCounts.any : (a.stageProgress?.sublim || a.stageProgress?.qc || a.stageProgress?.packing)) {
+      hasItemProgress = true;
+    }
+  }
+
+  const statusOrd = ord.statusOrder;
+  const isSelesai =
+    statusOrd === 'Selesai' ||
+    statusOrd === 'Dikirim' ||
+    (hasItemProgress && itemPackingCount >= ordPcs && ordPcs > 0);
+  const isQcOk =
+    (qcInfo.siapJahit >= ordPcs && ordPcs > 0) ||
+    (totalKembali >= ordPcs && ordPcs > 0) ||
+    (hasItemProgress && itemQcCount >= ordPcs && ordPcs > 0);
+  const isSublimOk = subInfo.status === 'Selesai' || (hasItemProgress && itemSublimCount >= ordPcs && ordPcs > 0);
+
+  let mp = makloonPartsMap[ordId];
+  if (!mp && ord.makloonPartsJson) {
+    try {
+      mp = JSON.parse(ord.makloonPartsJson);
+    } catch {}
+  }
+
+  const namesetRows = Array.isArray(ord.namesets) ? ord.namesets : [];
+
+  return {
+    classification: isSelesai ? 'selesai' : isQcOk ? 'siapKirim' : isSublimOk ? 'belumQc' : 'belumSublim',
+    ordPcs,
+    record: {
+      orderId: ordId,
+      nomorOrder: ord.nomorOrder,
+      tipeOrder: ord.tipeOrder,
+      tanggal: ord.tanggalOrder || '',
+      platform: ord.platform || 'Shopee',
+      akunToko: ord.akunToko || '-',
+      nomorMarketplace: ord.nomorMarketplace || '-',
+      namaPelanggan: ord.namaPelanggan,
+      nomorWa: canSeeFinance ? ord.nomorWa || '-' : '-',
+      totalPcs: ordPcs,
+      totalTagihan: canSeeFinance ? ord.totalTagihan || 0 : null,
+      sisaTagihan: canSeeFinance ? ord.sisaTagihan || 0 : null,
+      deadline: ord.deadline || '-',
+      statusOrder: statusOrd,
+      catatan: ord.catatan || '-',
+      itemDetail: itemDet,
+      allItems,
+      firstNameset: namesetRows[0]
+        ? {
+            namesetId: namesetRows[0].id,
+            namaPemain: namesetRows[0].namaPemain || '',
+            nomorPunggung: namesetRows[0].nomorPunggung || '',
+            ukuran: namesetRows[0].ukuran || 'L',
+            keterangan: namesetRows[0].keterangan || '',
+          }
+        : null,
+      namesetCount: namesetRows.length,
+      isGroupOrder: ordPcs > 1 || allItems.length > 1,
+      sublim: subInfo,
+      qc: qcInfo,
+      itemProgressSummary: {
+        hasProgress: hasItemProgress,
+        sublimCount: itemSublimCount,
+        qcCount: itemQcCount,
+        packingCount: itemPackingCount,
+      },
+      desainSent: !!(ord.desainSent || desainMap[ordId]),
+      cuttingDone: !!(ord.cuttingDone || cuttingMap[ordId]),
+      makloonParts: mp || { print: {}, qc: {} },
+      konveksi: {
+        totalKirim,
+        totalKembali,
+        sisaJahit: Math.max(0, totalKirim - totalKembali),
+        konveksiNama,
+        batches,
+      },
+    },
+  };
+}
+
+export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
+  const [ord, desainMap, cuttingMap, makloonPartsMap] = await Promise.all([
+    prisma.order.findFirst({
+      where: { OR: [{ id: orderId }, { nomorOrder: orderId }] },
+      include: {
+        items: true,
+        namesets: true,
+        sublim: true,
+        qc: true,
+        konveksiKirim: true,
+        konveksiKembali: true,
+      },
+    }),
+    getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
+    getSettingJson<Record<string, boolean>>('WORKSHEET_CUTTING_FLAGS_JSON', {}),
+    getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}),
+  ]);
+  if (!ord || ord.isDeleted || ord.statusOrder === 'Dibatalkan') return null;
+  return formatWorksheetOrderRecord(ord, {
+    canSeeFinance: false, // Never broadcast financial or phone data over realtime channels
+    desainMap,
+    cuttingMap,
+    makloonPartsMap,
+  }).record;
 }
 
 export async function handleGetProductionWorksheet(token?: string | null, cookieUser?: GasUser | null) {
@@ -278,189 +513,33 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
   let countSelesaiPcs = 0;
 
   const itemsList = orders.map((ord) => {
-    const ordPcs = ord.totalPcs || 0;
-    const ordId = ord.id;
-    const subInfo = ord.sublim
-      ? {
-          status: ord.sublim.status,
-          operator: ord.sublim.operator || '-',
-          mulai: ord.sublim.mulai || '-',
-          selesai: ord.sublim.selesai || '-',
-          kendala: ord.sublim.kendala || '-',
-        }
-      : { status: 'Belum Mulai', operator: '-', kendala: '-' };
-    const qcInfo = ord.qc
-      ? {
-          periksa: ord.qc.jmlPeriksa || 0,
-          reject: ord.qc.jmlReject || 0,
-          alasan: ord.qc.alasanReject || '-',
-          siapJahit: ord.qc.jmlSiapJahit || 0,
-          petugas: ord.qc.petugas || '-',
-        }
-      : { periksa: 0, reject: 0, alasan: '-', siapJahit: 0, petugas: '-' };
-
-    const totalKirim = ord.konveksiKirim.reduce((s, k) => s + (k.jmlKirim || 0), 0);
-    const totalKembali = ord.konveksiKembali.reduce((s, k) => s + (k.jmlKembali || 0), 0);
-    const konveksiNama = ord.konveksiKirim[0]?.namaKonveksi || '-';
-    const batches = ord.konveksiKirim.map((k) => ({
-      noKirim: k.noSuratJalan,
-      tanggal: k.tanggal,
-      jumlah: k.jmlKirim,
-      tarif: k.tarifPcs,
-    }));
-
-    const allItems = ord.items.length
-      ? ord.items.map((it) => {
-          const parsedUnits = buildItemUnitStates(ord.id, !!ord.desainSent, it, desainMap);
-          let ukuranStr = 'Standar';
-          if (it.ukuran) {
-            try {
-              const p = it.ukuran.startsWith('{') ? JSON.parse(it.ukuran) : null;
-              ukuranStr = p?.ukuran || it.ukuran;
-            } catch {
-              ukuranStr = it.ukuran;
-            }
-          }
-          return {
-            itemId: it.id,
-            namaModel: it.namaModel || '',
-            ukuran: ukuranStr,
-            material: it.materialKain || '',
-            materialKain: it.materialKain || '',
-            modelLengan: it.modelLengan || 'Pendek',
-            fotoDepan: it.fotoDepan || '',
-            fotoBelakang: it.fotoBelakang || '',
-            fotoKerah: it.fotoKerah || '',
-            fotoBawah: it.fotoBawah || '',
-            totalPcs: it.totalPcs || 1,
-            hargaSatuan: it.hargaSatuan || 0,
-            stageProgress: parsedUnits.base,
-            unitStates: parsedUnits.unitStates,
-            unitCounts: parsedUnits.counts,
-            catatanItem: it.catatanItem || '',
-          };
-        })
-      : [
-          {
-            itemId: '-',
-            namaModel: 'Jersey Custom Sublim',
-            ukuran: 'Standar',
-            material: 'Dryfit Milano 160gsm',
-            materialKain: 'Dryfit Milano 160gsm',
-            modelLengan: 'Pendek',
-            fotoDepan: '',
-            fotoBelakang: '',
-            fotoKerah: '',
-            fotoBawah: '',
-            totalPcs: 1,
-            hargaSatuan: 0,
-            stageProgress: { sublim: false, qc: false, packing: false },
-            unitStates: [],
-            unitCounts: { sublim: 0, qc: 0, packing: 0, any: false },
-            catatanItem: '',
-          },
-        ];
-
-    const itemDet = allItems[0];
-    let itemSublimCount = 0;
-    let itemQcCount = 0;
-    let itemPackingCount = 0;
-    let hasItemProgress = false;
-    for (const a of allItems) {
-      itemSublimCount += a.unitCounts ? a.unitCounts.sublim : (a.stageProgress?.sublim ? 1 : 0);
-      itemQcCount += a.unitCounts ? a.unitCounts.qc : (a.stageProgress?.qc ? 1 : 0);
-      itemPackingCount += a.unitCounts ? a.unitCounts.packing : (a.stageProgress?.packing ? 1 : 0);
-      if (a.unitCounts ? a.unitCounts.any : (a.stageProgress?.sublim || a.stageProgress?.qc || a.stageProgress?.packing)) {
-        hasItemProgress = true;
-      }
-    }
-
+    const formatted = formatWorksheetOrderRecord(ord, {
+      canSeeFinance,
+      desainMap,
+      cuttingMap,
+      makloonPartsMap,
+    });
+    const ordPcs = formatted.ordPcs;
     countTotalOrders++;
     countTotalPcs += ordPcs;
-
-    const statusOrd = ord.statusOrder;
-    const isSelesai =
-      statusOrd === 'Selesai' ||
-      statusOrd === 'Dikirim' ||
-      (hasItemProgress && itemPackingCount >= ordPcs && ordPcs > 0);
-    const isQcOk =
-      (qcInfo.siapJahit >= ordPcs && ordPcs > 0) ||
-      (totalKembali >= ordPcs && ordPcs > 0) ||
-      (hasItemProgress && itemQcCount >= ordPcs && ordPcs > 0);
-    const isSublimOk = subInfo.status === 'Selesai' || (hasItemProgress && itemSublimCount >= ordPcs && ordPcs > 0);
-
-    if (isSelesai) {
+    if (formatted.classification === 'selesai') {
       countSelesaiOrders++;
       countSelesaiPcs += ordPcs;
-    } else if (isQcOk) {
+    } else if (formatted.classification === 'siapKirim') {
       countSiapKirimOrders++;
       countSiapKirimPcs += ordPcs;
-    } else if (isSublimOk) {
+    } else if (formatted.classification === 'belumQc') {
       countBelumQcOrders++;
       countBelumQcPcs += ordPcs;
     } else {
       countBelumSublimOrders++;
       countBelumSublimPcs += ordPcs;
     }
-
-    let mp = makloonPartsMap[ordId];
-    if (!mp && ord.makloonPartsJson) {
-      try {
-        mp = JSON.parse(ord.makloonPartsJson);
-      } catch {}
-    }
-
-    return {
-      orderId: ordId,
-      nomorOrder: ord.nomorOrder,
-      tipeOrder: ord.tipeOrder,
-      tanggal: ord.tanggalOrder || '',
-      platform: ord.platform || 'Shopee',
-      akunToko: ord.akunToko || '-',
-      nomorMarketplace: ord.nomorMarketplace || '-',
-      namaPelanggan: ord.namaPelanggan,
-      nomorWa: ord.nomorWa || '-',
-      totalPcs: ordPcs,
-      totalTagihan: canSeeFinance ? ord.totalTagihan || 0 : null,
-      sisaTagihan: canSeeFinance ? ord.sisaTagihan || 0 : null,
-      deadline: ord.deadline || '-',
-      statusOrder: statusOrd,
-      catatan: ord.catatan || '-',
-      itemDetail: itemDet,
-      allItems,
-      firstNameset: ord.namesets[0]
-        ? {
-            namesetId: ord.namesets[0].id,
-            namaPemain: ord.namesets[0].namaPemain || '',
-            nomorPunggung: ord.namesets[0].nomorPunggung || '',
-            ukuran: ord.namesets[0].ukuran || 'L',
-            keterangan: ord.namesets[0].keterangan || '',
-          }
-        : null,
-      namesetCount: ord.namesets.length,
-      isGroupOrder: ordPcs > 1 || allItems.length > 1,
-      sublim: subInfo,
-      qc: qcInfo,
-      itemProgressSummary: {
-        hasProgress: hasItemProgress,
-        sublimCount: itemSublimCount,
-        qcCount: itemQcCount,
-        packingCount: itemPackingCount,
-      },
-      desainSent: !!(ord.desainSent || desainMap[ordId]),
-      cuttingDone: !!(ord.cuttingDone || cuttingMap[ordId]),
-      makloonParts: mp || { print: {}, qc: {} },
-      konveksi: {
-        totalKirim,
-        totalKembali,
-        sisaJahit: Math.max(0, totalKirim - totalKembali),
-        konveksiNama,
-        batches,
-      },
-    };
+    return formatted.record;
   });
 
   return {
+    syncSeq: nextRealtimeSeq(),
     kpi: {
       totalOrders: countTotalOrders,
       totalPcs: countTotalPcs,
@@ -530,6 +609,23 @@ export async function handleToggleSublim(payload: any, token?: string | null, co
     await logGasActivity(user.userId, user.username, 'Mulai Sublim', 'Produksi', ord.id, 'Belum Mulai', newStatus, 'Pekerjaan Sublim dimulai');
   }
   await bumpStageRev();
+  await publishRealtimeEvent({
+    channel: 'artees:ws:online',
+    type: 'ONLINE_SUBLIM_PATCH',
+    orderId: ord.id,
+    actorUserId: user.userId,
+    actorName: operator,
+    payload: {
+      orderId: ord.id,
+      sublim: {
+        status: newStatus,
+        operator,
+        mulai: existing ? existing.mulai || now : now,
+        selesai: newStatus === 'Selesai' ? now : '-',
+        kendala,
+      },
+    },
+  });
   return { success: true, message: 'Status Sublim diperbarui menjadi: ' + newStatus, status: newStatus };
 }
 
@@ -583,6 +679,17 @@ export async function handleSaveQC(payload: any, token?: string | null, cookieUs
     await logGasActivity(user.userId, user.username, 'Simpan QC', 'QC', ord.id, '-', `Reject: ${reject}, Siap: ${siapJahit}`, 'Inspeksi QC Hasil Press');
   }
   await bumpStageRev();
+  await publishRealtimeEvent({
+    channel: 'artees:ws:online',
+    type: 'ONLINE_QC_PATCH',
+    orderId: ord.id,
+    actorUserId: user.userId,
+    actorName: petugas,
+    payload: {
+      orderId: ord.id,
+      qc: { periksa, reject, alasan, siapJahit, petugas },
+    },
+  });
   return {
     success: true,
     message: `Hasil QC berhasil dicatat: ${siapJahit} PCS siap dijahit (Reject: ${reject} PCS)`,
@@ -604,6 +711,19 @@ export async function handleCancelQC(payload: any, token?: string | null, cookie
     await logGasActivity(user.userId, user.username, 'Batal QC', 'QC', ord.id, 'Siap Jahit', '0', 'Hasil inspeksi QC dibatalkan');
   }
   await bumpStageRev();
+  if (ord) {
+    await publishRealtimeEvent({
+      channel: 'artees:ws:online',
+      type: 'ONLINE_QC_PATCH',
+      orderId: ord.id,
+      actorUserId: user.userId,
+      actorName: user.namaLengkap,
+      payload: {
+        orderId: ord.id,
+        qc: { periksa: 0, reject: 0, alasan: '-', siapJahit: 0, petugas: '-' },
+      },
+    });
+  }
   return { success: true, message: 'Status QC berhasil dibatalkan (reset kembali ke belum diperiksa).' };
 }
 
@@ -618,6 +738,14 @@ export async function handleCancelShipping(payload: any, token?: string | null, 
   await prisma.order.update({ where: { id: ord.id }, data: { statusOrder: 'Diproses' } });
   await logGasActivity(user.userId, user.username, 'Batal Terkirim', 'Pengiriman', ord.id, prev, 'Diproses', 'Status pengiriman dibatalkan kembali ke Diproses');
   await bumpStageRev();
+  await publishRealtimeEvent({
+    channel: 'artees:ws:online',
+    type: 'ONLINE_SHIPPING_PATCH',
+    orderId: ord.id,
+    actorUserId: user.userId,
+    actorName: user.namaLengkap,
+    payload: { orderId: ord.id, statusOrder: 'Diproses' },
+  });
   return { success: true, message: 'Status pengiriman berhasil dibatalkan. Pesanan dikembalikan ke Diproses.' };
 }
 
@@ -763,6 +891,26 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
   });
 
   await bumpStageRev();
+  await publishRealtimeEvent({
+    channel: 'artees:ws:online',
+    type: 'ONLINE_ITEM_PROGRESS_PATCH',
+    orderId: txResult.ordId,
+    actorUserId: user.userId,
+    actorName: user.namaLengkap,
+    payload: {
+      orderId: txResult.ordId,
+      itemId: txResult.targetItemId,
+      unitIndex: txResult.unitIdx,
+      progress: txResult.toggledUnitProg,
+      summary: {
+        totalPcs: txResult.totalUnits,
+        sublimCount: txResult.countSublim,
+        qcCount: txResult.countQc,
+        packingCount: txResult.countPacking,
+        hasProgress: txResult.countSublim > 0 || txResult.countQc > 0 || txResult.countPacking > 0,
+      },
+    },
+  });
   await logGasActivity(
     user.userId,
     user.username,
@@ -918,6 +1066,14 @@ export async function handlePackingPengiriman(payload: any, token?: string | nul
   ]);
 
   await bumpStageRev();
+  await publishRealtimeEvent({
+    channel: 'artees:ws:online',
+    type: 'ONLINE_SHIPPING_PATCH',
+    orderId: ord.id,
+    actorUserId: user.userId,
+    actorName: user.namaLengkap,
+    payload: { orderId: ord.id, statusOrder: 'Dikirim' },
+  });
   await logGasActivity(user.userId, user.username, 'Kirim Paket Pelanggan', 'Pengiriman', ord.id, 'Siap Kirim', 'Dikirim', `Pesanan lengkap ${totalPcsOrder} PCS dikirim ke kurir ${payload.kurir || ''}`);
   return { success: true, message: 'Pesanan telah 100% lengkap dan berhasil diproses untuk pengiriman pelanggan!' };
 }
@@ -944,7 +1100,7 @@ export async function handleGetProductionWorksheetOffline(poId: any, token?: str
   });
 
   if (offlineOrders.length === 0) {
-    return { poCards: [], selectedPO: null, canSeeFinance };
+    return { syncSeq: nextRealtimeSeq(), poCards: [], selectedPO: null, canSeeFinance };
   }
 
   let targetOrder = selectedId
@@ -1014,6 +1170,7 @@ export async function handleGetProductionWorksheetOffline(poId: any, token?: str
   }
 
   return {
+    syncSeq: nextRealtimeSeq(),
     poCards,
     canSeeFinance,
     selectedPO: {
@@ -1066,7 +1223,8 @@ export async function handleTogglePlayerStep(payload: any, token?: string | null
   const tagMap: Record<string, string> = { sublim: '[S:OK]', qc: '[Q:OK]', packing: '[P:OK]' };
   const tag = tagMap[stepKey];
   const cur = ns.keterangan || '';
-  const newKet = cur.includes(tag) ? cur.replace(tag, '').trim() : (cur + ' ' + tag).trim();
+  const nextDone = !cur.includes(tag);
+  const newKet = nextDone ? (cur + ' ' + tag).trim() : cur.replace(tag, '').trim();
   await prisma.orderNameset.update({ where: { id: ns.id }, data: { keterangan: newKet } });
 
   const allNs = await prisma.orderNameset.findMany({ where: { orderId: ns.orderId } });
@@ -1075,6 +1233,31 @@ export async function handleTogglePlayerStep(payload: any, token?: string | null
   if (allNs.length > 0 && packOk >= allNs.length) {
     await prisma.order.updateMany({ where: { id: ns.orderId }, data: { statusOrder: 'Selesai' } });
     poCompleted = true;
+  }
+
+  await publishRealtimeEvent({
+    channel: 'artees:ws:offline',
+    type: 'OFFLINE_PLAYER_STEP',
+    orderId: ns.orderId,
+    actorUserId: user.userId,
+    actorName: user.namaLengkap,
+    payload: {
+      orderId: ns.orderId,
+      namesetId: ns.id,
+      stepKey,
+      done: nextDone,
+      poCompleted,
+    },
+  });
+  if (poCompleted) {
+    await publishRealtimeEvent({
+      channel: 'artees:ws:online',
+      type: 'ONLINE_SHIPPING_PATCH',
+      orderId: ns.orderId,
+      actorUserId: user.userId,
+      actorName: user.namaLengkap,
+      payload: { orderId: ns.orderId, statusOrder: 'Selesai' },
+    });
   }
 
   return {

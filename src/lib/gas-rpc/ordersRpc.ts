@@ -11,7 +11,8 @@ import {
   getSettingJson,
   setSettingJson,
 } from './context';
-import { buildItemUnitStates } from './productionRpc';
+import { buildItemUnitStates, buildSafeWorksheetOrderSnapshot } from './productionRpc';
+import { publishRealtimeEvent } from '@/lib/realtime/ablyServer';
 
 function extractSuratJalanColors(text: string): string {
   const s = String(text || '').toLowerCase();
@@ -567,6 +568,31 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
   } catch {}
 
   await setSettingJson('WS_REV_ORDER', String(Date.now()));
+  try {
+    const snapshot = await buildSafeWorksheetOrderSnapshot(orderId);
+    if (snapshot) {
+      await publishRealtimeEvent({
+        channel: 'artees:ws:online',
+        type: 'ORDER_UPSERT',
+        orderId,
+        actorUserId: user.userId,
+        actorName: user.namaLengkap,
+        payload: { orderId, isEdit, orderSnapshot: snapshot },
+      });
+      if (String(snapshot.tipeOrder || '').toLowerCase() === 'offline') {
+        await publishRealtimeEvent({
+          channel: 'artees:ws:offline',
+          type: 'OFFLINE_ORDER_UPSERT',
+          orderId,
+          actorUserId: user.userId,
+          actorName: user.namaLengkap,
+          payload: { orderId, isEdit, nomorOrder },
+        });
+      }
+    }
+  } catch (rtErr) {
+    console.error('[RealtimeOrderSaveError]', rtErr);
+  }
   await logGasActivity(
     user.userId,
     user.username,
@@ -780,6 +806,24 @@ export async function handleSoftDeleteOrder(orderId: string, alasan: string, tok
     data: { isDeleted: true, statusOrder: 'Dibatalkan' },
   });
   await setSettingJson('WS_REV_ORDER', String(Date.now()));
+  await publishRealtimeEvent({
+    channel: 'artees:ws:online',
+    type: 'ORDER_DELETE',
+    orderId: ord.id,
+    actorUserId: user.userId,
+    actorName: user.namaLengkap,
+    payload: { orderId: ord.id },
+  });
+  if (String(ord.tipeOrder || '').toLowerCase() === 'offline') {
+    await publishRealtimeEvent({
+      channel: 'artees:ws:offline',
+      type: 'OFFLINE_ORDER_DELETE',
+      orderId: ord.id,
+      actorUserId: user.userId,
+      actorName: user.namaLengkap,
+      payload: { orderId: ord.id },
+    });
+  }
   await logGasActivity(user.userId, user.username, 'Batalkan Order', 'Order', ord.id, 'Aktif', 'Dibatalkan', alasan || 'Pembatalan pesanan');
   return { success: true, message: 'Pesanan berhasil dibatalkan (Soft Delete).' };
 }
@@ -807,6 +851,21 @@ export async function handleUploadOrderPhoto(args: unknown[], cookieUser?: GasUs
     }
   }
   await logGasActivity(user.userId, user.username, 'Upload Foto ' + slotKey, 'Order', orderId, '-', 'Saved', 'Upload referensi foto');
+  try {
+    const snapshot = await buildSafeWorksheetOrderSnapshot(orderId);
+    if (snapshot) {
+      await publishRealtimeEvent({
+        channel: 'artees:ws:online',
+        type: 'ORDER_UPSERT',
+        orderId,
+        actorUserId: user.userId,
+        actorName: user.namaLengkap,
+        payload: { orderId, isEdit: true, orderSnapshot: snapshot },
+      });
+    }
+  } catch (rtErr) {
+    console.error('[RealtimeOrderPhotoError]', rtErr);
+  }
   return { success: true, message: 'Foto referensi berhasil diunggah!', fileId: 'NEON-IMG', url: dataUri, slotKey, orderId };
 }
 

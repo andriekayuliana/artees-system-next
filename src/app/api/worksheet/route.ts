@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { publishRealtimeEvent } from '@/lib/realtime/ablyServer';
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -56,6 +57,20 @@ export async function PATCH(req: Request) {
     const nextKet = hasTag ? cur.replaceAll(tag, '').trim() : `${cur} ${tag}`.trim();
 
     await prisma.orderNameset.update({ where: { id: namesetId }, data: { keterangan: nextKet || '-' } });
+    await publishRealtimeEvent({
+      channel: 'artees:ws:offline',
+      type: 'OFFLINE_PLAYER_STEP',
+      orderId: ns.orderId,
+      actorUserId: user.userId,
+      actorName: user.namaLengkap,
+      payload: {
+        orderId: ns.orderId,
+        namesetId,
+        stepKey,
+        done: !hasTag,
+        poCompleted: false,
+      },
+    });
     return NextResponse.json({ success: true, active: !hasTag });
   }
 

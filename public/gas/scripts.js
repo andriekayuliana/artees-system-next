@@ -415,6 +415,7 @@ function handleLogout() {
 
 function showLoginView() {
   if (typeof destroyTeamChatWidget === 'function') destroyTeamChatWidget();
+  if (typeof destroyAblyRealtimeClient === 'function') destroyAblyRealtimeClient();
   document.getElementById('loginOverlay').style.display = 'flex';
   document.getElementById('appShell').style.display = 'none';
 }
@@ -3497,6 +3498,9 @@ function loadProductionWorksheetView(container) {
     if (!res) return;
     window.rawFloorOrders = res.orders || [];
     window.rawFloorKPI = res.kpi || res.summary;
+    if (res.syncSeq && typeof recordInitialRealtimeSeq === 'function') {
+      recordInitialRealtimeSeq('artees:ws:online', res.syncSeq);
+    }
     applyFloorFilters();
   });
 }
@@ -4264,7 +4268,10 @@ function loadProductionWorksheetOfflineView(container, poId) {
 
   callBackend('apiGetProductionWorksheetOffline', poId).then(function(res) {
     window._offlineWorksheetData = res;
-  var body = document.getElementById('offlineWorksheetBody');
+    if (res && res.syncSeq && typeof recordInitialRealtimeSeq === 'function') {
+      recordInitialRealtimeSeq('artees:ws:offline', res.syncSeq);
+    }
+    var body = document.getElementById('offlineWorksheetBody');
     if (!body) return;
     if (!res || !res.selectedPO) {
       body.innerHTML =
@@ -10525,14 +10532,422 @@ function silentSyncActiveTabInBackground(tab) {
   }
 }
 
+// ============================================================================
+// COLLABORATIVE REALTIME ENGINE (ABLY WEBSOCKET + DELTA PATCH + RECOVERY)
+// ============================================================================
+window._arteesRealtime = window._arteesRealtime || {
+  client: null,
+  userId: '',
+  role: '',
+  wsState: 'initialized',
+  subscribedChannels: [],
+  seenIds: {},
+  seenIdOrder: [],
+  lastSeqByChannel: {},
+  highestSeq: 0,
+  catchupInFlight: false,
+  onlineRefreshTimer: null
+};
+
+function recordInitialRealtimeSeq(channel, seqVal) {
+  var seqNum = Number(seqVal) || 0;
+  if (seqNum <= 0) return;
+  var rt = window._arteesRealtime;
+  if (!rt.lastSeqByChannel[channel] || seqNum > rt.lastSeqByChannel[channel]) {
+    rt.lastSeqByChannel[channel] = seqNum;
+  }
+  if (seqNum > rt.highestSeq) rt.highestSeq = seqNum;
+}
+
+function getAllowedChannelsClient(role) {
+  var r = String(role || '').toUpperCase().trim();
+  if (
+    r === 'OWNER' || r === 'SUPERADMIN' || r === 'ADMIN' ||
+    r === 'ADMIN_OPERASIONAL' || r === 'ADMIN_ORDER' || r === 'OPERASIONAL' ||
+    r === 'KEPALA_PRODUKSI' || r === 'KEPALA PRODUKSI' || r === 'FINANCE'
+  ) {
+    return ['artees:ws:online', 'artees:ws:offline', 'artees:domain:stage', 'artees:domain:ops', 'artees:domain:finance'];
+  }
+  if (r === 'SUBLIM' || r === 'QC' || r === 'PACKING') {
+    return ['artees:ws:online', 'artees:ws:offline', 'artees:domain:stage'];
+  }
+  if (r === 'CUTTING') {
+    return ['artees:ws:online', 'artees:domain:stage', 'artees:domain:ops'];
+  }
+  if (r === 'HRD') {
+    return ['artees:domain:ops'];
+  }
+  return ['artees:ws:online'];
+}
+
+function destroyAblyRealtimeClient() {
+  var rt = window._arteesRealtime;
+  if (rt && rt.client) {
+    try { rt.client.close(); } catch (_e) {}
+    rt.client = null;
+  }
+  if (rt) {
+    rt.wsState = 'closed';
+    rt.subscribedChannels = [];
+    rt.userId = '';
+    rt.role = '';
+  }
+}
+
+function scheduleFloorDeltaRender() {
+  var rt = window._arteesRealtime;
+  if (rt.onlineRefreshTimer) return;
+  rt.onlineRefreshTimer = setTimeout(function() {
+    rt.onlineRefreshTimer = null;
+    if (appState.currentTab !== 'worksheet' || window.productionActiveTab === 'offline') return;
+    if (window._itemToggleInFlightCount > 0) return;
+    var savedScrollY = window.scrollY || 0;
+    if (typeof applyFloorFilters === 'function') applyFloorFilters();
+    window.scrollTo(0, savedScrollY);
+  }, 45);
+}
+
+function applyOnlineWorksheetDelta(evt) {
+  if (!evt || !evt.type) return;
+  if (!Array.isArray(window.rawFloorOrders)) return;
+  var p = evt.payload || {};
+  var targetOrderId = p.orderId || evt.orderId;
+  if (!targetOrderId) return;
+
+  var idx = -1;
+  for (var i = 0; i < window.rawFloorOrders.length; i++) {
+    if (window.rawFloorOrders[i].orderId === targetOrderId) {
+      idx = i;
+      break;
+    }
+  }
+
+  if (evt.type === 'ORDER_DELETE') {
+    if (idx !== -1) {
+      window.rawFloorOrders.splice(idx, 1);
+      scheduleFloorDeltaRender();
+    }
+    return;
+  }
+
+  if (evt.type === 'ORDER_UPSERT' && p.orderSnapshot) {
+    var snap = p.orderSnapshot;
+    if (idx !== -1) {
+      // Preserve financial fields already loaded by authorized Owner/Admin UI if present
+      var prev = window.rawFloorOrders[idx];
+      if (snap.totalTagihan === null && prev.totalTagihan !== null) snap.totalTagihan = prev.totalTagihan;
+      if (snap.sisaTagihan === null && prev.sisaTagihan !== null) snap.sisaTagihan = prev.sisaTagihan;
+      if ((!snap.nomorWa || snap.nomorWa === '-') && prev.nomorWa && prev.nomorWa !== '-') snap.nomorWa = prev.nomorWa;
+      window.rawFloorOrders[idx] = snap;
+    } else {
+      window.rawFloorOrders.unshift(snap);
+    }
+    scheduleFloorDeltaRender();
+    if (window._activeOrderDetailModal && window._activeOrderDetailModal.orderId === targetOrderId) {
+      if (typeof refreshActiveOrderDetailInBackground === 'function') refreshActiveOrderDetailInBackground();
+    }
+    return;
+  }
+
+  if (idx === -1) return;
+  var ord = window.rawFloorOrders[idx];
+
+  if (evt.type === 'ONLINE_DESAIN_PATCH') {
+    if (!p.itemId) {
+      ord.desainSent = !!p.desainSent;
+      (ord.allItems || []).forEach(function(it) {
+        (it.unitStates || []).forEach(function(u) { u.desainSent = !!p.desainSent; });
+      });
+    } else {
+      (ord.allItems || []).forEach(function(it) {
+        if (it.itemId === p.itemId) {
+          (it.unitStates || []).forEach(function(u) { u.desainSent = !!p.desainSent; });
+        }
+        (it.unitStates || []).forEach(function(u) {
+          if (u.unitId === p.itemId) u.desainSent = !!p.desainSent;
+        });
+      });
+      if (ord.itemDetail && ord.itemDetail.itemId === p.itemId) {
+        (ord.itemDetail.unitStates || []).forEach(function(u) { u.desainSent = !!p.desainSent; });
+      }
+    }
+  } else if (evt.type === 'ONLINE_CUTTING_PATCH') {
+    ord.cuttingDone = !!p.cuttingDone;
+  } else if (evt.type === 'ONLINE_MAKLOON_PART_PATCH') {
+    if (!ord.makloonParts) ord.makloonParts = { print: {}, qc: {} };
+    if (!ord.makloonParts[p.stage]) ord.makloonParts[p.stage] = {};
+    if (p.done) ord.makloonParts[p.stage][p.part] = true;
+    else delete ord.makloonParts[p.stage][p.part];
+  } else if (evt.type === 'ONLINE_SUBLIM_PATCH' && p.sublim) {
+    ord.sublim = p.sublim;
+  } else if (evt.type === 'ONLINE_QC_PATCH' && p.qc) {
+    ord.qc = p.qc;
+  } else if (evt.type === 'ONLINE_SHIPPING_PATCH' && p.statusOrder) {
+    ord.statusOrder = p.statusOrder;
+  } else if (evt.type === 'ONLINE_ITEM_PROGRESS_PATCH') {
+    var applyItemProg = function(it) {
+      if (!it || it.itemId !== p.itemId) return;
+      if (Array.isArray(it.unitStates) && it.unitStates[p.unitIndex]) {
+        it.unitStates[p.unitIndex].stageProgress = p.progress;
+      }
+      if (it.unitStates && it.unitStates.length > 0) {
+        var sCnt = 0, qCnt = 0, pCnt = 0;
+        for (var u = 0; u < it.unitStates.length; u++) {
+          var sp = it.unitStates[u].stageProgress || {};
+          if (sp.sublim) sCnt++;
+          if (sp.qc) qCnt++;
+          if (sp.packing) pCnt++;
+        }
+        it.unitCounts = { sublim: sCnt, qc: qCnt, packing: pCnt, any: (sCnt > 0 || qCnt > 0 || pCnt > 0) };
+      } else {
+        it.stageProgress = p.progress;
+      }
+    };
+    (ord.allItems || []).forEach(applyItemProg);
+    applyItemProg(ord.itemDetail);
+    if (p.summary) ord.itemProgressSummary = p.summary;
+  }
+
+  scheduleFloorDeltaRender();
+  if (window._activeOrderDetailModal && window._activeOrderDetailModal.orderId === targetOrderId) {
+    if (typeof refreshActiveOrderDetailInBackground === 'function') refreshActiveOrderDetailInBackground();
+  }
+}
+
+function applyOfflineWorksheetDelta(evt) {
+  if (!evt || !evt.type) return;
+  var p = evt.payload || {};
+  if (evt.type === 'OFFLINE_ORDER_UPSERT' || evt.type === 'OFFLINE_ORDER_DELETE') {
+    if (appState.currentTab === 'worksheet' && window.productionActiveTab === 'offline') {
+      if (!isUserActivelyTypingInView()) {
+        var curPoId = (window._offlineWorksheetData && window._offlineWorksheetData.selectedPO) ? window._offlineWorksheetData.selectedPO.orderId : '';
+        callBackend('apiGetProductionWorksheetOffline', curPoId).then(function(res) {
+          if (!res || appState.currentTab !== 'worksheet' || window.productionActiveTab !== 'offline') return;
+          if (typeof renderOfflineWorksheetContent === 'function') renderOfflineWorksheetContent(res);
+        });
+      }
+    }
+    return;
+  }
+
+  if (evt.type !== 'OFFLINE_PLAYER_STEP') return;
+  var d = window._offlineWorksheetData;
+  if (!d || !d.selectedPO) return;
+
+  if (p.poCompleted && d.selectedPO.orderId === p.orderId) {
+    if (appState.currentTab === 'worksheet' && window.productionActiveTab === 'offline') {
+      loadProductionWorksheetOfflineView(document.getElementById('viewContainer'), '');
+    }
+    return;
+  }
+  if (d.selectedPO.orderId !== p.orderId) return;
+
+  var stepKey = p.stepKey;
+  var propKey = stepKey === 'sublim' ? 'stepSublim' : (stepKey === 'qc' ? 'stepQC' : 'stepPacking');
+  var cls = stepKey === 'sublim' ? 'done-sublim' : (stepKey === 'qc' ? 'done-qc' : 'done-pack');
+  var okText = stepKey === 'sublim' ? '✔ SUBLIM OK' : (stepKey === 'qc' ? '✔ QC OK' : '✔ PACKING OK');
+  var offText = stepKey === 'sublim' ? '○ Sublim' : (stepKey === 'qc' ? '○ Cek QC' : '○ Packing');
+
+  var players = d.selectedPO.players || [];
+  var changed = false;
+  for (var i = 0; i < players.length; i++) {
+    if (players[i].namesetId === p.namesetId) {
+      if (players[i][propKey] !== !!p.done) {
+        players[i][propKey] = !!p.done;
+        changed = true;
+      }
+      break;
+    }
+  }
+  if (!changed) return;
+
+  // Patch ONLY the affected player step button in DOM (zero table rebuild)
+  var body = document.getElementById('offlineWorksheetBody');
+  if (body) {
+    var btns = body.querySelectorAll('button.btn-step-toggle');
+    for (var b = 0; b < btns.length; b++) {
+      var oc = btns[b].getAttribute('onclick') || '';
+      if (oc.indexOf("'" + p.namesetId + "'") !== -1 && oc.indexOf("'" + stepKey + "'") !== -1) {
+        if (p.done) btns[b].classList.add(cls);
+        else btns[b].classList.remove(cls);
+        btns[b].innerHTML = p.done ? okText : offText;
+        break;
+      }
+    }
+  }
+  if (typeof updateOfflineMetricsStrip_ === 'function') {
+    updateOfflineMetricsStrip_();
+  }
+}
+
+function handleRealtimeEventMessage(evt) {
+  if (!evt || !evt.eventId) return;
+  var rt = window._arteesRealtime;
+  if (rt.seenIds[evt.eventId]) return;
+
+  // Deduplication cache (bounded at 400 IDs)
+  rt.seenIds[evt.eventId] = true;
+  rt.seenIdOrder.push(evt.eventId);
+  if (rt.seenIdOrder.length > 400) {
+    var oldestId = rt.seenIdOrder.shift();
+    if (oldestId) delete rt.seenIds[oldestId];
+  }
+
+  var ch = evt.channel || 'artees:ws:online';
+  var seq = Number(evt.seq) || 0;
+  var prevSeq = Number(rt.lastSeqByChannel[ch]) || 0;
+  if (seq > 0) {
+    if (prevSeq > 0 && seq <= prevSeq) return;
+    rt.lastSeqByChannel[ch] = seq;
+    if (seq > rt.highestSeq) rt.highestSeq = seq;
+  }
+
+  // Skip self-triggered redundant UI churn only on same user's immediate tab if needed,
+  // but applying idempotent patches ensures consistency across multiple tabs of same user too!
+  if (ch === 'artees:ws:online') {
+    applyOnlineWorksheetDelta(evt);
+    return;
+  }
+  if (ch === 'artees:ws:offline') {
+    applyOfflineWorksheetDelta(evt);
+    return;
+  }
+
+  // Domain sync notifications for non-worksheet tabs (Surat Jalan, Finance, Customers, Inventory, Master, Dashboard)
+  var p = evt.payload || {};
+  var domains = Array.isArray(p.domains) ? p.domains : [];
+  if (domains.indexOf('master') !== -1) {
+    window.cachedPricelistRules = null;
+    window.cachedMasterModels = null;
+    window._pricelistLoadedAt = 0;
+  }
+  var curTab = appState.currentTab;
+  if (!curTab || curTab === 'settings') return;
+  if (curTab === 'worksheet') {
+    // Only refresh online worksheet from domain event if SJ changed konveksi status
+    if (p.fn && (p.fn === 'apiCreateSuratJalanBatch' || p.fn === 'apiUpdateSuratJalanBatch' || p.fn === 'apiDeleteSuratJalanBatch' || p.fn === 'apiTerimaSuratJalan' || p.fn === 'apiDeleteKonveksiReturnBatch')) {
+      silentSyncWorksheetInBackground();
+    }
+    return;
+  }
+  var watchKeys = TAB_SYNC_DOMAINS[curTab] || ['global'];
+  var matched = domains.some(function(dk) { return watchKeys.indexOf(dk) !== -1; });
+  if (matched) {
+    silentSyncActiveTabInBackground(curTab);
+  }
+}
+
+function runRealtimeCatchupRecovery() {
+  var rt = window._arteesRealtime;
+  if (!appState || !appState.token || rt.catchupInFlight) return;
+  rt.catchupInFlight = true;
+  var chans = (rt.subscribedChannels || []).join(',');
+  fetch('/api/realtime/catchup?sinceSeq=' + encodeURIComponent(String(rt.highestSeq || 0)) + '&channels=' + encodeURIComponent(chans), {
+    method: 'GET',
+    headers: { Authorization: 'Bearer ' + appState.token },
+    credentials: 'include'
+  })
+    .then(function(r) { return r.ok ? r.json() : null; })
+    .then(function(data) {
+      rt.catchupInFlight = false;
+      if (!data) return;
+      if (Array.isArray(data.events)) {
+        for (var i = 0; i < data.events.length; i++) {
+          handleRealtimeEventMessage(data.events[i]);
+        }
+      }
+      if (data.needsFullSync && appState.currentTab) {
+        silentSyncActiveTabInBackground(appState.currentTab);
+      }
+    })
+    .catch(function() {
+      rt.catchupInFlight = false;
+    });
+}
+
+function initAblyRealtimeClient() {
+  var rt = window._arteesRealtime;
+  if (!appState || !appState.token || !appState.user) return;
+  if (typeof window.Ably === 'undefined' || !window.Ably.Realtime) return;
+
+  var uid = String(appState.user.userId || '');
+  var role = String(appState.user.role || '');
+  if (rt.client && rt.userId === uid && rt.role === role) return;
+  destroyAblyRealtimeClient();
+
+  rt.userId = uid;
+  rt.role = role;
+  var channels = getAllowedChannelsClient(role);
+  rt.subscribedChannels = channels;
+
+  try {
+    var client = new window.Ably.Realtime({
+      clientId: uid,
+      authUrl: '/api/realtime/token',
+      authMethod: 'POST',
+      authHeaders: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + appState.token
+      },
+      autoConnect: true,
+      disconnectedRetryTimeout: 5000,
+      suspendedRetryTimeout: 15000
+    });
+
+    client.connection.on(function(stateChange) {
+      rt.wsState = stateChange.current || 'unknown';
+      if (stateChange.current === 'connected') {
+        if (stateChange.previous && stateChange.previous !== 'initialized' && stateChange.previous !== 'connecting' && !stateChange.resumed) {
+          runRealtimeCatchupRecovery();
+        }
+      }
+    });
+
+    channels.forEach(function(chName) {
+      var ch = client.channels.get(chName);
+      ch.subscribe(function(msg) {
+        if (msg && msg.data) {
+          handleRealtimeEventMessage(msg.data);
+        }
+      });
+    });
+
+    rt.client = client;
+  } catch (err) {
+    console.error('[AblyClientInitError]', err);
+    rt.wsState = 'failed';
+  }
+}
+
 function initRealtimeSyncWatcher() {
+  initAblyRealtimeClient();
+
+  if (!window._arteesVisHooked) {
+    window._arteesVisHooked = true;
+    document.addEventListener('visibilitychange', function() {
+      if (!document.hidden && appState && appState.token) {
+        var rt = window._arteesRealtime;
+        if (!rt.client && typeof window.Ably !== 'undefined') {
+          initAblyRealtimeClient();
+        } else if (rt.client && rt.wsState !== 'connected') {
+          try { rt.client.connect(); } catch (_e) {}
+          runRealtimeCatchupRecovery();
+        }
+      }
+    });
+  }
+
   if (window._realtimeSyncInterval) return;
   window._lastSyncStageRev = null;
   window._lastSyncOrderRev = null;
   window._lastSyncDomains = null;
   window._realtimeSyncInFlight = false;
 
+  // Fallback polling (28 detik) — HANYA berjalan jika WebSocket Ably terputus / gagal.
+  // Saat Ably 'connected', 0 query database dilakukan!
   window._realtimeSyncInterval = setInterval(function() {
+    var rt = window._arteesRealtime;
+    if (rt && rt.wsState === 'connected') return;
     if (document.hidden) return;
     if (!appState || !appState.token) return;
     var shell = document.getElementById('appShell');
@@ -10587,7 +11002,7 @@ function initRealtimeSyncWatcher() {
         window._realtimeSyncInFlight = false;
       })
       .apiGetWorksheetSyncStatus(appState.token);
-  }, 4000);
+  }, 28000);
 }
 
 // QC Modal

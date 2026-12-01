@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser, SESSION_COOKIE_NAME, signSessionToken } from '@/lib/auth';
 import { extractTokenAndParam, GasUser, bumpSyncDomains, SyncDomainKey } from '@/lib/gas-rpc/context';
+import { publishRealtimeEvent, ArteesRealtimeChannel } from '@/lib/realtime/ablyServer';
 import {
   handleAuthLogin,
   handleVerifySession,
@@ -593,6 +594,27 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
     const syncDomains = MUTATION_DOMAIN_MAP[fn];
     if (syncDomains) {
       await bumpSyncDomains(syncDomains);
+
+      // Publish scoped domain event via Ably so other tabs update without polling DB
+      const chTargets = new Set<ArteesRealtimeChannel>();
+      if (syncDomains.includes('finance')) chTargets.add('artees:domain:finance');
+      if (syncDomains.includes('stage') || syncDomains.includes('order')) chTargets.add('artees:domain:stage');
+      if (syncDomains.includes('inventory') || syncDomains.includes('customers') || syncDomains.includes('master') || syncDomains.includes('hrd')) {
+        chTargets.add('artees:domain:ops');
+      }
+      if (chTargets.size > 0) {
+        await Promise.all(
+          Array.from(chTargets).map((channel) =>
+            publishRealtimeEvent({
+              channel,
+              type: 'DOMAIN_CHANGED',
+              actorUserId: cookieUser?.userId || '',
+              actorName: cookieUser?.namaLengkap || '',
+              payload: { fn, domains: syncDomains },
+            })
+          )
+        );
+      }
     }
 
     return NextResponse.json({ result });

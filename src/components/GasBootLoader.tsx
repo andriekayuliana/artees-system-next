@@ -1,11 +1,16 @@
 'use client';
 
 import { useEffect } from 'react';
+import { createClient, type ClientOptions, type PubSubClient } from '@ably/pubsub-device';
 
 declare global {
   interface Window {
     __INITIAL_GAS_TAB__?: string;
     __GAS_BOOT_STARTED__?: boolean;
+    Ably?: {
+      createClient: (options: ClientOptions | string) => PubSubClient;
+      Realtime: new (options: ClientOptions | string) => PubSubClient;
+    };
   }
 }
 
@@ -37,6 +42,12 @@ export default function GasBootLoader({ initialTab }: { initialTab?: string }) {
       return;
     }
     window.__GAS_BOOT_STARTED__ = true;
+    window.Ably = {
+      createClient,
+      Realtime: function AblyDeviceRealtime(options: ClientOptions | string) {
+        return createClient(options);
+      } as unknown as new (options: ClientOptions | string) => PubSubClient,
+    };
 
     loadScriptSequential([
       'https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js',

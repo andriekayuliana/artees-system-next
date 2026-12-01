@@ -36,6 +36,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# local database backups (NEVER commit)
+/backups/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
