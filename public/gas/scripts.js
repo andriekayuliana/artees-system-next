@@ -11197,14 +11197,23 @@ function openCreateSuratJalanModal(modeType) {
     }
   }
 
+  var selectAllBarHtml = '';
   var rowsHtml = '';
   if (matchingIndices.length === 0) {
     rowsHtml = '<p style="padding:20px;text-align:center;color:var(--text-muted);">Belum ada antrean <strong>Order ' + activeMode + '</strong> yang sudah diproses sampai <strong>QC OK</strong>.</p>';
   } else {
+    selectAllBarHtml =
+      '<div style="position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">' +
+        '<label for="sjChkAll" style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:700;color:var(--text-main);margin:0;">' +
+          '<input type="checkbox" id="sjChkAll" onchange="toggleAllSuratJalanOrders(this.checked)" style="width:18px;height:18px;cursor:pointer;">' +
+          '<span>Pilih Semua Order (' + matchingIndices.length + ' antrean)</span>' +
+        '</label>' +
+        '<span id="sjSelectedSummary" style="font-size:11px;font-weight:700;color:var(--primary);">Terpilih: 0 / ' + matchingIndices.length + ' order (0 PCS)</span>' +
+      '</div>';
     rowsHtml = matchingIndices.map(function(idx) {
       var ord = ready[idx];
       return '<div style="display:grid;grid-template-columns:28px 1.1fr 1.1fr 1fr 72px;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #f1f5f9;">' +
-        '<input type="checkbox" class="sj-ord-chk" data-idx="' + idx + '" id="sjChk_' + idx + '" style="width:18px;height:18px;cursor:pointer;">' +
+        '<input type="checkbox" class="sj-ord-chk" data-idx="' + idx + '" id="sjChk_' + idx + '" onchange="syncSuratJalanSelectAllState()" style="width:18px;height:18px;cursor:pointer;">' +
         '<label for="sjChk_' + idx + '" style="cursor:pointer;font-size:12px;">' +
           '<strong>' + ord.nomorOrder + '</strong> <span style="background:#dcfce7;color:#15803d;font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;">✓ QC OK</span> ' +
           (activeMode === 'Offline' ? '<span style="color:#dc2626;font-size:10px;font-weight:700;">DL: ' + (ord.deadline || '-') + '</span>' : '') + '<br>' +
@@ -11221,7 +11230,7 @@ function openCreateSuratJalanModal(modeType) {
           '</select>' +
         '</div>' +
         '<div>' +
-          '<input type="number" id="sjPcs_' + idx + '" class="input-control" style="width:100%;font-size:12px;padding:4px 6px;" min="1" max="' + ord.sisaSiapKirim + '" value="' + ord.sisaSiapKirim + '">' +
+          '<input type="number" id="sjPcs_' + idx + '" class="input-control" oninput="syncSuratJalanSelectAllState()" style="width:100%;font-size:12px;padding:4px 6px;" min="1" max="' + ord.sisaSiapKirim + '" value="' + ord.sisaSiapKirim + '">' +
         '</div>' +
       '</div>';
     }).join('');
@@ -11257,6 +11266,7 @@ function openCreateSuratJalanModal(modeType) {
             '<button type="button" class="btn btn-secondary btn-sm" style="font-size:10px;padding:3px 8px;" onclick="quickAddMasterModel()">+ Tambah Model Dropdown</button>' +
           '</div>' +
           '<div style="border:1px solid var(--border-color);border-radius:10px;max-height:280px;overflow-y:auto;margin-bottom:12px;background:#fff;">' +
+            selectAllBarHtml +
             rowsHtml +
           '</div>' +
           '<div style="margin-bottom:12px;">' +
@@ -11271,6 +11281,40 @@ function openCreateSuratJalanModal(modeType) {
       '</div>' +
     '</div>';
   openModal(content);
+  syncSuratJalanSelectAllState();
+}
+
+function toggleAllSuratJalanOrders(checked) {
+  var boxes = document.querySelectorAll('.sj-ord-chk');
+  for (var i = 0; i < boxes.length; i++) {
+    boxes[i].checked = !!checked;
+  }
+  syncSuratJalanSelectAllState();
+}
+
+function syncSuratJalanSelectAllState() {
+  var boxes = document.querySelectorAll('.sj-ord-chk');
+  var total = boxes.length;
+  var checkedCount = 0;
+  var totalPcs = 0;
+  for (var i = 0; i < boxes.length; i++) {
+    if (boxes[i].checked) {
+      checkedCount++;
+      var idx = boxes[i].getAttribute('data-idx');
+      var pcsEl = document.getElementById('sjPcs_' + idx);
+      var pcsVal = pcsEl ? (parseInt(pcsEl.value, 10) || 0) : 0;
+      if (pcsVal > 0) totalPcs += pcsVal;
+    }
+  }
+  var chkAll = document.getElementById('sjChkAll');
+  if (chkAll) {
+    chkAll.checked = (total > 0 && checkedCount === total);
+    chkAll.indeterminate = (checkedCount > 0 && checkedCount < total);
+  }
+  var summaryEl = document.getElementById('sjSelectedSummary');
+  if (summaryEl) {
+    summaryEl.innerText = 'Terpilih: ' + checkedCount + ' / ' + total + ' order (' + totalPcs + ' PCS)';
+  }
 }
 
 function handleSaveSuratJalanBatch(e) {
