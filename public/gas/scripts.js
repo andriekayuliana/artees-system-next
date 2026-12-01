@@ -9377,13 +9377,20 @@ function toggleItemProgressStage(orderId, noOrder, itemId, stage, itemIdx, rowKe
         }
         if (res && res.summary) {
           ordObj.itemProgressSummary = {
-            hasProgress: (res.summary.sublimPcs > 0 || res.summary.qcPcs > 0 || res.summary.packingPcs > 0),
+            hasProgress: true,
             sublimCount: res.summary.sublimPcs,
             qcCount: res.summary.qcPcs,
             packingCount: res.summary.packingPcs
           };
+          var totOrderPcs = res.summary.totalPcs || ordObj.totalPcs || 1;
+          if (!ordObj.sublim) ordObj.sublim = {};
+          ordObj.sublim.status = (res.summary.sublimPcs >= totOrderPcs && totOrderPcs > 0)
+            ? 'Selesai'
+            : (res.summary.sublimPcs > 0 ? 'Proses' : 'Belum Mulai');
+          if (!ordObj.qc) ordObj.qc = {};
+          ordObj.qc.siapJahit = res.summary.qcPcs || 0;
           if (stage === 'packing') {
-            if (res.summary.packingPcs >= (ordObj.totalPcs || 1) && (ordObj.totalPcs || 1) > 0) ordObj.statusOrder = 'Dikirim';
+            if (res.summary.packingPcs >= totOrderPcs && totOrderPcs > 0) ordObj.statusOrder = 'Dikirim';
             else if (ordObj.statusOrder === 'Dikirim') ordObj.statusOrder = 'Diproses';
           }
         }
@@ -9661,7 +9668,16 @@ function handleFloorToggleQC(btn, orderId, totalPcs, nomorOrder) {
 
 function refreshFloorKanban() {
   hideNewOrderRefreshBanner();
-  callBackend('apiGetProductionWorksheet', {}).then(function(res) {
+  var pendingQueues = [];
+  if (window._itemToggleQueues) {
+    Object.keys(window._itemToggleQueues).forEach(function(k) {
+      if (window._itemToggleQueues[k]) pendingQueues.push(window._itemToggleQueues[k]);
+    });
+  }
+  var waitChain = pendingQueues.length > 0 ? Promise.all(pendingQueues) : Promise.resolve();
+  waitChain.then(function() {
+    return callBackend('apiGetProductionWorksheet', {});
+  }).then(function(res) {
     if (!res) return;
     window.rawFloorOrders = res.orders || [];
     recalculateFloorKPIDynamically();

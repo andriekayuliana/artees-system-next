@@ -65,8 +65,10 @@ export function parseItemStageUnits(rawStageProgress?: string | null, qtyRaw?: n
   const qty = Math.max(1, Number(qtyRaw) || 1);
   let base: ItemStageFlags = { sublim: false, qc: false, packing: false };
   let rawUnits: any[] | null = null;
+  let hasProgressData = false;
   try {
     if (rawStageProgress && rawStageProgress.startsWith('{')) {
+      hasProgressData = true;
       const parsed = JSON.parse(rawStageProgress);
       base = {
         sublim: !!parsed.sublim,
@@ -103,7 +105,7 @@ export function parseItemStageUnits(rawStageProgress?: string | null, qtyRaw?: n
       sublim: sublimCount,
       qc: qcCount,
       packing: packingCount,
-      any: sublimCount > 0 || qcCount > 0 || packingCount > 0,
+      any: hasProgressData || sublimCount > 0 || qcCount > 0 || packingCount > 0,
     },
   };
 }
