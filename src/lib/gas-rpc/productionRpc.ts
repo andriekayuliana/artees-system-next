@@ -46,7 +46,7 @@ function formatSuratJalanSize(rawSize?: string | null): string {
         .filter((k) => Number(obj[k]) > 0)
         .map((k) => `${k}(${obj[k]})`);
       return parts.length ? parts.join(', ') : '-';
-    } catch {}
+    } catch { }
   }
   return s.replace(/\s*\(Dewasa\)/gi, '').trim() || '-';
 }
@@ -90,7 +90,7 @@ export function parseItemStageUnits(rawStageProgress?: string | null, qtyRaw?: n
       };
       if (Array.isArray(parsed.units)) rawUnits = parsed.units;
     }
-  } catch {}
+  } catch { }
 
   const units: ItemStageFlags[] = [];
   let sublimCount = 0;
@@ -283,21 +283,21 @@ function formatWorksheetOrderRecord(
   const ordId = ord.id;
   const subInfo = ord.sublim
     ? {
-        status: ord.sublim.status,
-        operator: ord.sublim.operator || '-',
-        mulai: ord.sublim.mulai || '-',
-        selesai: ord.sublim.selesai || '-',
-        kendala: ord.sublim.kendala || '-',
-      }
+      status: ord.sublim.status,
+      operator: ord.sublim.operator || '-',
+      mulai: ord.sublim.mulai || '-',
+      selesai: ord.sublim.selesai || '-',
+      kendala: ord.sublim.kendala || '-',
+    }
     : { status: 'Belum Mulai', operator: '-', kendala: '-' };
   const qcInfo = ord.qc
     ? {
-        periksa: ord.qc.jmlPeriksa || 0,
-        reject: ord.qc.jmlReject || 0,
-        alasan: ord.qc.alasanReject || '-',
-        siapJahit: ord.qc.jmlSiapJahit || 0,
-        petugas: ord.qc.petugas || '-',
-      }
+      periksa: ord.qc.jmlPeriksa || 0,
+      reject: ord.qc.jmlReject || 0,
+      alasan: ord.qc.alasanReject || '-',
+      siapJahit: ord.qc.jmlSiapJahit || 0,
+      petugas: ord.qc.petugas || '-',
+    }
     : { periksa: 0, reject: 0, alasan: '-', siapJahit: 0, petugas: '-' };
 
   const konvKirimArr = Array.isArray(ord.konveksiKirim) ? ord.konveksiKirim : [];
@@ -315,55 +315,55 @@ function formatWorksheetOrderRecord(
   const rawItems = Array.isArray(ord.items) ? ord.items : [];
   const allItems = rawItems.length
     ? rawItems.map((it: any) => {
-        const parsedUnits = buildItemUnitStates(ord.id, !!ord.desainSent, it, desainMap);
-        let ukuranStr = 'Standar';
-        if (it.ukuran) {
-          try {
-            const p = it.ukuran.startsWith('{') ? JSON.parse(it.ukuran) : null;
-            ukuranStr = p?.ukuran || it.ukuran;
-          } catch {
-            ukuranStr = it.ukuran;
-          }
+      const parsedUnits = buildItemUnitStates(ord.id, !!ord.desainSent, it, desainMap);
+      let ukuranStr = 'Standar';
+      if (it.ukuran) {
+        try {
+          const p = it.ukuran.startsWith('{') ? JSON.parse(it.ukuran) : null;
+          ukuranStr = p?.ukuran || it.ukuran;
+        } catch {
+          ukuranStr = it.ukuran;
         }
-        return {
-          itemId: it.id,
-          namaModel: it.namaModel || '',
-          ukuran: ukuranStr,
-          material: it.materialKain || '',
-          materialKain: it.materialKain || '',
-          modelLengan: it.modelLengan || 'Pendek',
-          fotoDepan: it.fotoDepan || '',
-          fotoBelakang: it.fotoBelakang || '',
-          fotoKerah: it.fotoKerah || '',
-          fotoBawah: it.fotoBawah || '',
-          totalPcs: it.totalPcs || 1,
-          hargaSatuan: canSeeFinance ? it.hargaSatuan || 0 : 0,
-          stageProgress: parsedUnits.base,
-          unitStates: parsedUnits.unitStates,
-          unitCounts: parsedUnits.counts,
-          catatanItem: it.catatanItem || '',
-        };
-      })
+      }
+      return {
+        itemId: it.id,
+        namaModel: it.namaModel || '',
+        ukuran: ukuranStr,
+        material: it.materialKain || '',
+        materialKain: it.materialKain || '',
+        modelLengan: it.modelLengan || 'Pendek',
+        fotoDepan: it.fotoDepan || '',
+        fotoBelakang: it.fotoBelakang || '',
+        fotoKerah: it.fotoKerah || '',
+        fotoBawah: it.fotoBawah || '',
+        totalPcs: it.totalPcs || 1,
+        hargaSatuan: canSeeFinance ? it.hargaSatuan || 0 : 0,
+        stageProgress: parsedUnits.base,
+        unitStates: parsedUnits.unitStates,
+        unitCounts: parsedUnits.counts,
+        catatanItem: it.catatanItem || '',
+      };
+    })
     : [
-        {
-          itemId: '-',
-          namaModel: 'Jersey Custom Sublim',
-          ukuran: 'Standar',
-          material: 'Dryfit Milano 160gsm',
-          materialKain: 'Dryfit Milano 160gsm',
-          modelLengan: 'Pendek',
-          fotoDepan: '',
-          fotoBelakang: '',
-          fotoKerah: '',
-          fotoBawah: '',
-          totalPcs: 1,
-          hargaSatuan: 0,
-          stageProgress: { sublim: false, qc: false, packing: false },
-          unitStates: [],
-          unitCounts: { sublim: 0, qc: 0, packing: 0, any: false },
-          catatanItem: '',
-        },
-      ];
+      {
+        itemId: '-',
+        namaModel: 'Jersey Custom Sublim',
+        ukuran: 'Standar',
+        material: 'Dryfit Milano 160gsm',
+        materialKain: 'Dryfit Milano 160gsm',
+        modelLengan: 'Pendek',
+        fotoDepan: '',
+        fotoBelakang: '',
+        fotoKerah: '',
+        fotoBawah: '',
+        totalPcs: 1,
+        hargaSatuan: 0,
+        stageProgress: { sublim: false, qc: false, packing: false },
+        unitStates: [],
+        unitCounts: { sublim: 0, qc: 0, packing: 0, any: false },
+        catatanItem: '',
+      },
+    ];
 
   const itemDet = allItems[0];
   let itemSublimCount = 0;
@@ -394,7 +394,7 @@ function formatWorksheetOrderRecord(
   if (!mp && ord.makloonPartsJson) {
     try {
       mp = JSON.parse(ord.makloonPartsJson);
-    } catch {}
+    } catch { }
   }
 
   const namesetRows = Array.isArray(ord.namesets) ? ord.namesets : [];
@@ -422,12 +422,12 @@ function formatWorksheetOrderRecord(
       allItems,
       firstNameset: namesetRows[0]
         ? {
-            namesetId: namesetRows[0].id,
-            namaPemain: namesetRows[0].namaPemain || '',
-            nomorPunggung: namesetRows[0].nomorPunggung || '',
-            ukuran: namesetRows[0].ukuran || 'L',
-            keterangan: namesetRows[0].keterangan || '',
-          }
+          namesetId: namesetRows[0].id,
+          namaPemain: namesetRows[0].namaPemain || '',
+          nomorPunggung: namesetRows[0].nomorPunggung || '',
+          ukuran: namesetRows[0].ukuran || 'L',
+          keterangan: namesetRows[0].keterangan || '',
+        }
         : null,
       namesetCount: namesetRows.length,
       isGroupOrder: ordPcs > 1 || allItems.length > 1,
@@ -1556,6 +1556,31 @@ export async function handleDeletePricelistRule(priceId: string, token?: string 
   return { success: true, message: 'Aturan Pricelist berhasil dihapus.' };
 }
 
+const SJ_TAMBAHAN_SORE_TAG = '[TAMBAHAN_SORE]';
+
+function parseSuratJalanCatatanMeta(rawCat?: string | null) {
+  const raw = String(rawCat || '');
+  const isLunas = raw.includes('[LUNAS:');
+  const mInv = raw.match(/\[LUNAS:([^\]]+)\]/);
+  const invoiceNo = mInv ? mInv[1] : '';
+  const isTambahanSore = raw.includes(SJ_TAMBAHAN_SORE_TAG);
+  const cleanCatatan =
+    raw
+      .replace(/\[LUNAS:[^\]]+\]/g, '')
+      .replace(/\[TAMBAHAN_SORE\]/g, '')
+      .trim() || '-';
+  return { isLunas, invoiceNo, isTambahanSore, cleanCatatan };
+}
+
+function buildSuratJalanCatatanStr(rawNote: unknown, isTambahanSore: boolean): string {
+  const clean = String(rawNote ?? '-')
+    .replace(/\[TAMBAHAN_SORE\]/g, '')
+    .trim();
+  if (!isTambahanSore) return clean || '-';
+  if (!clean || clean === '-') return SJ_TAMBAHAN_SORE_TAG;
+  return `${clean} ${SJ_TAMBAHAN_SORE_TAG}`;
+}
+
 export async function handleGetSuratJalanData(token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   const canSeePrice = isOwnerOrAdminRole(user.role);
@@ -1607,10 +1632,8 @@ export async function handleGetSuratJalanData(token?: string | null, cookieUser?
   for (const kr of kirimRows) {
     const jmlKirim = kr.jmlKirim || 0;
     const jmlKembali = kembaliByKirimId[kr.id] || 0;
-    const catStr = kr.catatan || '';
-    const isLunas = catStr.includes('[LUNAS:');
-    const mInv = catStr.match(/\[LUNAS:([^\]]+)\]/);
-    const invoiceNo = mInv ? mInv[1] : '';
+    const catMeta = parseSuratJalanCatatanMeta(kr.catatan);
+    const { isLunas, invoiceNo, isTambahanSore, cleanCatatan } = catMeta;
 
     terkirimByOrderId[kr.orderId] = (terkirimByOrderId[kr.orderId] || 0) + jmlKirim;
     if (!sjMap[kr.noSuratJalan]) {
@@ -1620,7 +1643,8 @@ export async function handleGetSuratJalanData(token?: string | null, cookieUser?
         tanggal: kr.tanggal,
         jam: kr.jam || '-',
         petugas: kr.petugas || '-',
-        catatan: catStr.replace(/\[LUNAS:[^\]]+\]/g, '').trim() || '-',
+        catatan: cleanCatatan,
+        isTambahanSore,
         totalKirim: 0,
         totalKembali: 0,
         isLunas,
@@ -1629,6 +1653,7 @@ export async function handleGetSuratJalanData(token?: string | null, cookieUser?
       };
       sjOrderKeys.push(kr.noSuratJalan);
     }
+    if (isTambahanSore) sjMap[kr.noSuratJalan].isTambahanSore = true;
 
     const tarifRow = canSeePrice ? kr.tarifPcs || tarifByModel[(kr.model || '').toLowerCase().trim()] || 0 : null;
     sjMap[kr.noSuratJalan].totalKirim += jmlKirim;
@@ -1690,7 +1715,7 @@ export async function handleGetSuratJalanData(token?: string | null, cookieUser?
         const sp = it.stageProgress?.startsWith('{') ? JSON.parse(it.stageProgress) : {};
         if (sp.sublim) itemSub++;
         if (sp.qc) itemQc++;
-      } catch {}
+      } catch { }
     }
     const nsSub = ord.namesets.filter((n) => (n.keterangan || '').includes('[S:OK]')).length;
     const nsQc = ord.namesets.filter((n) => (n.keterangan || '').includes('[Q:OK]')).length;
@@ -1816,6 +1841,8 @@ export async function handleCreateSuratJalanBatch(payload: any, token?: string |
   for (const m of models) tarifMap[m.namaModel.toLowerCase().trim()] = m.tarifJahit || 0;
 
   const sjLenganMap = await getSettingJson<Record<string, string>>('SJ_LINE_LENGAN_JSON', {});
+  const isTambahanSore = Boolean(payload?.isTambahanSore);
+  const catatanFinal = buildSuratJalanCatatanStr(payload?.catatan, isTambahanSore);
   let totalPcsAll = 0;
   const toCreate: any[] = [];
 
@@ -1840,7 +1867,7 @@ export async function handleCreateSuratJalanBatch(payload: any, token?: string |
       tarifPcs: tarif,
       totalEstimasi: pcs * tarif,
       petugas: user.namaLengkap,
-      catatan: payload.catatan || '-',
+      catatan: catatanFinal,
     });
   });
 
@@ -2019,12 +2046,20 @@ export async function handleUpdateSuratJalanBatch(payload: any, token?: string |
     const newModel = upd?.namaModel || r.model || 'Jersey V-Neck Pendek';
     const newPcs = upd ? parseInt(upd.jmlKirim, 10) || 1 : r.jmlKirim;
     const newTarif = tarifMap[newModel.toLowerCase().trim()] ?? r.tarifPcs;
+    const prevMeta = parseSuratJalanCatatanMeta(r.catatan);
+    const nextIsSore =
+      typeof payload?.isTambahanSore === 'boolean' ? payload.isTambahanSore : prevMeta.isTambahanSore;
+    const shouldUpdateCatatan = payload?.catatan !== undefined || typeof payload?.isTambahanSore === 'boolean';
+    const nextCatatan = buildSuratJalanCatatanStr(
+      payload?.catatan !== undefined ? payload.catatan : prevMeta.cleanCatatan,
+      nextIsSore,
+    );
     await prisma.konveksiKirim.update({
       where: { id: r.id },
       data: {
         ...(payload.namaKonveksi ? { namaKonveksi: payload.namaKonveksi } : {}),
         ...(payload.tanggal ? { tanggal: payload.tanggal } : {}),
-        ...(payload.catatan !== undefined ? { catatan: payload.catatan || '-' } : {}),
+        ...(shouldUpdateCatatan ? { catatan: nextCatatan } : {}),
         ...(upd ? { model: newModel, jmlQc: newPcs, jmlKirim: newPcs, tarifPcs: newTarif, totalEstimasi: newPcs * newTarif } : {}),
       },
     });
@@ -2079,15 +2114,16 @@ export async function handleGenerateSuratJalanImagesPDF(noSuratJalan: string, to
           const mime = res.headers.get('content-type') || 'image/jpeg';
           dataUris.push(`data:${mime};base64,${buf.toString('base64')}`);
         }
-      } catch {}
+      } catch { }
     }
   }
   if (dataUris.length === 0) throw new Error(`Belum ada foto desain tampak depan pada Surat Jalan ${sjNo}.`);
 
+  const isTambahanSore = kirimRows.some((k) => (k.catatan || '').includes(SJ_TAMBAHAN_SORE_TAG));
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   doc.setFontSize(13);
-  doc.text(sjNo, 105, 14, { align: 'center' });
+  doc.text(isTambahanSore ? `${sjNo} • TAMBAHAN SORE` : sjNo, 105, 14, { align: 'center' });
   let col = 0;
   let rowY = 20;
   for (const uri of dataUris) {
@@ -2095,7 +2131,7 @@ export async function handleGenerateSuratJalanImagesPDF(noSuratJalan: string, to
     try {
       const fmt = uri.includes('image/png') ? 'PNG' : 'JPEG';
       doc.addImage(uri, fmt, x, rowY, 58, 58);
-    } catch {}
+    } catch { }
     col++;
     if (col >= 3) {
       col = 0;

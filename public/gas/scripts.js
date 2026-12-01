@@ -11995,7 +11995,7 @@ function loadSuratJalanView(container) {
   });
 }
 
-window.sjFilter = window.sjFilter || { date: 'all', customDate: '', search: '', status: 'all', konveksi: 'all', page: 1, pageSize: 25 };
+window.sjFilter = window.sjFilter || { date: 'all', customDate: '', search: '', status: 'all', konveksi: 'all', sesi: 'all', page: 1, pageSize: 25 };
 
 function renderSuratJalanListTab() {
   var box = document.getElementById('suratJalanContentBox');
@@ -12006,9 +12006,10 @@ function renderSuratJalanListTab() {
   var readyOrders = window.cachedSJData.readyOrders || [];
   var readyCount = readyOrders.length;
   var readyPcs = readyOrders.reduce(function(acc, r) { return acc + (Number(r.sisaSiapKirim) || 0); }, 0);
-  var df = window.sjFilter || { date: 'all', customDate: '', search: '', status: 'all', konveksi: 'all' };
+  var df = window.sjFilter || { date: 'all', customDate: '', search: '', status: 'all', konveksi: 'all', sesi: 'all' };
   if (!df.status) df.status = 'all';
   if (!df.konveksi) df.konveksi = 'all';
+  if (!df.sesi) df.sesi = 'all';
 
   var totalSisaDiKonveksi = 0;
   var activeKloterCount = 0;
@@ -12065,6 +12066,11 @@ function renderSuratJalanListTab() {
             return '<option value="' + kn.toLowerCase() + '"' + (df.konveksi === kn.toLowerCase() ? ' selected' : '') + '>' + kn + '</option>';
           }).join('') +
         '</select>' +
+        '<select id="sjSesiFilter" class="select-control" style="font-size:11px;padding:4px 8px;height:28px;min-width:145px;" onchange="setSJSesiFilter(this.value)">' +
+          '<option value="all"' + (df.sesi === 'all' ? ' selected' : '') + '>Semua Sesi Kirim</option>' +
+          '<option value="REGULER"' + (df.sesi === 'REGULER' ? ' selected' : '') + '>Reguler (Normal)</option>' +
+          '<option value="SORE"' + (df.sesi === 'SORE' ? ' selected' : '') + '>🌇 Tambahan Sore</option>' +
+        '</select>' +
       '</div>' +
       '<input type="text" id="sjSearchInput" class="input-control" style="max-width:260px;font-size:12px;padding:6px 10px;" value="' + (df.search || '') + '" placeholder="🔍 Cari No. SJ / Konveksi / Order..." oninput="handleSJSearch(this.value)">' +
     '</div>' +
@@ -12118,12 +12124,18 @@ function renderSuratJalanListTab() {
       retInfoHtml = ' • Diterima: <strong style="color:#15803d;">' + sj.lastReturnInfo.petugas + '</strong> (' + sj.lastReturnInfo.tanggal + (sj.lastReturnInfo.jam ? ' ' + sj.lastReturnInfo.jam : '') + ')';
     }
 
+    var sesiKey = sj.isTambahanSore ? 'SORE' : 'REGULER';
+    var soreBadgeHtml = sj.isTambahanSore
+      ? '<span style="background:#fef3c7;color:#b45309;border:1px solid #fcd34d;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:800;">🌇 TAMBAHAN SORE</span>'
+      : '';
+
     html +=
-      '<div class="sj-row-card" data-date="' + sjYMD + '" data-status="' + sj.statusPenerimaan + '" data-konveksi="' + String(sj.namaKonveksi || '').trim().toLowerCase() + '" data-search="' + (sj.noSuratJalan + ' ' + sj.namaKonveksi + ' ' + tipeTag + ' ' + sj.lines.map(function(l) { return l.nomorOrder + ' ' + l.namaPelanggan + ' ' + l.namaModel; }).join(' ')).toLowerCase() + '" style="border:1px solid var(--border-color);border-radius:10px;padding:10px 14px;background:#fff;box-shadow:var(--shadow-sm);">' +
+      '<div class="sj-row-card" data-date="' + sjYMD + '" data-status="' + sj.statusPenerimaan + '" data-konveksi="' + String(sj.namaKonveksi || '').trim().toLowerCase() + '" data-sesi="' + sesiKey + '" data-search="' + (sj.noSuratJalan + ' ' + sj.namaKonveksi + ' ' + tipeTag + (sj.isTambahanSore ? ' tambahan sore' : '') + ' ' + sj.lines.map(function(l) { return l.nomorOrder + ' ' + l.namaPelanggan + ' ' + l.namaModel; }).join(' ')).toLowerCase() + '" style="border:1px solid var(--border-color);border-radius:10px;padding:10px 14px;background:#fff;box-shadow:var(--shadow-sm);">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">' +
           '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:220px;">' +
             '<strong style="font-size:13.5px;color:var(--primary);">' + sj.noSuratJalan + '</strong>' +
             '<span style="' + tipeBadgeStyle + 'padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">' + tipeTag + '</span>' +
+            soreBadgeHtml +
             (sj.hasUrgent && sj.statusPenerimaan !== 'LENGKAP' ? '<span style="background:#fee2e2;color:#dc2626;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">🔥 URGENT</span>' : '') +
             '<span class="status-pill ' + statusCls + '">' + statusLabel + '</span>' +
             ageBadgeHtml +
@@ -12271,6 +12283,12 @@ function setSJKonveksiFilter(konvVal) {
   applySJFilters();
 }
 
+function setSJSesiFilter(sesiVal) {
+  window.sjFilter.sesi = sesiVal || 'all';
+  window.sjFilter.page = 1;
+  applySJFilters();
+}
+
 function handleSJSearch(q) {
   window.sjFilter.search = (q || '').toLowerCase().trim();
   window.sjFilter.page = 1;
@@ -12278,7 +12296,7 @@ function handleSJSearch(q) {
 }
 
 function applySJFilters() {
-  var df = window.sjFilter || { date: 'all', customDate: '', search: '', status: 'all', konveksi: 'all', page: 1, pageSize: 25 };
+  var df = window.sjFilter || { date: 'all', customDate: '', search: '', status: 'all', konveksi: 'all', sesi: 'all', page: 1, pageSize: 25 };
   var cards = document.querySelectorAll('.sj-row-card');
   var todayStr = getYMDOffset(0);
   var yestStr = getYMDOffset(-1);
@@ -12290,6 +12308,7 @@ function applySJFilters() {
     var sStr = c.dataset.search || '';
     var stStr = c.dataset.status || '';
     var knvStr = c.dataset.konveksi || '';
+    var sesiStr = c.dataset.sesi || 'REGULER';
     var matchDate = true;
     if (df.date === 'today') matchDate = (dStr === todayStr);
     else if (df.date === 'yesterday') matchDate = (dStr === yestStr);
@@ -12298,9 +12317,10 @@ function applySJFilters() {
 
     var matchStatus = (!df.status || df.status === 'all' || stStr === df.status);
     var matchKonveksi = (!df.konveksi || df.konveksi === 'all' || knvStr === df.konveksi);
+    var matchSesi = (!df.sesi || df.sesi === 'all' || sesiStr === df.sesi);
     var matchSearch = (!df.search || sStr.indexOf(df.search) !== -1);
     c.style.display = 'none';
-    if (matchDate && matchStatus && matchKonveksi && matchSearch) {
+    if (matchDate && matchStatus && matchKonveksi && matchSesi && matchSearch) {
       matchedCards.push(c);
     }
   });
@@ -12440,7 +12460,7 @@ function openCreateSuratJalanModal(modeType) {
           '<button type="button" class="btn ' + (activeMode === 'Offline' ? 'btn-primary' : 'btn-secondary') + ' btn-sm" style="flex:1;" onclick="openCreateSuratJalanModal(\'Offline\')">🎨 Order Offline (SPK Detail & Gambar)</button>' +
         '</div>' +
         '<form onsubmit="handleSaveSuratJalanBatch(event)">' +
-          '<div style="display:grid;grid-template-columns:1.5fr 1fr;gap:12px;margin-bottom:12px;">' +
+          '<div style="display:grid;grid-template-columns:1.3fr 0.9fr 1fr;gap:10px;margin-bottom:12px;">' +
             '<div>' +
               '<label style="font-size:12px;font-weight:600;">Nama Mitra Konveksi Makloon *</label>' +
               '<input type="text" id="sjNamaKonveksi" class="input-control" style="width:100%;" required placeholder="Contoh: Konveksi Pak Budi / Konveksi Jaya">' +
@@ -12448,6 +12468,13 @@ function openCreateSuratJalanModal(modeType) {
             '<div>' +
               '<label style="font-size:12px;font-weight:600;">Tanggal Kirim *</label>' +
               '<input type="date" id="sjTanggalKirim" class="input-control" style="width:100%;" value="' + today + '" required>' +
+            '</div>' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Sesi Kirim</label>' +
+              '<select id="sjSesiKirim" class="select-control" style="width:100%;">' +
+                '<option value="REGULER">Reguler (Normal)</option>' +
+                '<option value="SORE">🌇 Tambahan Sore</option>' +
+              '</select>' +
             '</div>' +
           '</div>' +
           '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">' +
@@ -12572,9 +12599,11 @@ function handleSaveSuratJalanBatch(e) {
   });
 
   var btn = document.getElementById('btnSubmitSJ');
+  var sesiEl = document.getElementById('sjSesiKirim');
   var payload = {
     namaKonveksi: document.getElementById('sjNamaKonveksi').value.trim(),
     tanggal: document.getElementById('sjTanggalKirim').value,
+    isTambahanSore: !!(sesiEl && sesiEl.value === 'SORE'),
     catatan: document.getElementById('sjCatatan').value.trim() || '-',
     lines: lines
   };
@@ -12886,7 +12915,7 @@ function printSuratJalan(noSJ) {
       '</div>';
     }).join('');
     offlinePhotosHtml = '<div style="page-break-before:always;padding-top:10px;">' +
-      '<div style="font-size:14px;font-weight:800;margin-bottom:8px;border-bottom:2px solid #0f172a;padding-bottom:4px;">LAMPIRAN REFERENSI SPK OFFLINE — ' + sj.noSuratJalan + '</div>' +
+      '<div style="font-size:14px;font-weight:800;margin-bottom:8px;border-bottom:2px solid #0f172a;padding-bottom:4px;">LAMPIRAN REFERENSI SPK OFFLINE — ' + sj.noSuratJalan + (sj.isTambahanSore ? ' (TAMBAHAN SORE)' : '') + '</div>' +
       specBlocks +
     '</div>';
   }
@@ -12932,11 +12961,13 @@ function printSuratJalan(noSJ) {
             '<div class="sj-brand-name">ARTEES</div>' +
           '</div>' +
         '</div>' +
-        '<div class="sj-title-wrap"><div class="sj-title-text">SURAT JALAN</div></div>' +
+        '<div class="sj-title-wrap"><div class="sj-title-text">SURAT JALAN</div>' +
+          (sj.isTambahanSore ? '<div style="margin-top:6px;"><span style="display:inline-block;background:#fef3c7;color:#92400e;border:1.5px solid #d97706;padding:3px 12px;border-radius:999px;font-size:12px;font-weight:900;letter-spacing:0.8px;">🌇 TAMBAHAN SORE</span></div>' : '') +
+        '</div>' +
       '</div>' +
       '<div class="sj-meta">' +
         '<div class="sj-meta-row"><span class="sj-meta-lbl">TANGGAL</span><span>:</span><span class="sj-meta-val">' + (sj.tanggal || '-') + '</span></div>' +
-        '<div class="sj-meta-row"><span class="sj-meta-lbl">KLOTER</span><span>:</span><span class="sj-meta-val">' + (sj.noSuratJalan || '-') + '</span></div>' +
+        '<div class="sj-meta-row"><span class="sj-meta-lbl">KLOTER</span><span>:</span><span class="sj-meta-val">' + (sj.noSuratJalan || '-') + (sj.isTambahanSore ? ' • TAMBAHAN SORE' : '') + '</span></div>' +
       '</div>' +
       '<div class="sj-table-wrap">' +
         '<table class="sj-tbl">' +
@@ -13030,6 +13061,7 @@ function computeRekapInvoiceSabtu(keepPage) {
       rekapLines.push({
         kirimId: ln.kirimId,
         noSuratJalan: sj.noSuratJalan,
+        isTambahanSore: !!sj.isTambahanSore,
         tanggal: sj.tanggal,
         namaKonveksi: sj.namaKonveksi,
         tipeOrder: ln.tipeOrder || 'Online',
@@ -13064,7 +13096,10 @@ function computeRekapInvoiceSabtu(keepPage) {
     var idx = rSlice.startIdx + localIdx;
     var sub = rl.jmlKembali * rl.tarifPcs;
     html += '<tr>' +
-      '<td class="cell-highlight">' + rl.noSuratJalan + (rl.isLunas ? '<br><small style="color:#16a34a;">' + rl.invoiceNo + '</small>' : '') + '</td>' +
+      '<td class="cell-highlight">' + rl.noSuratJalan +
+        (rl.isTambahanSore ? ' <span style="display:inline-block;background:#fef3c7;color:#b45309;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:800;">Tambahan Sore</span>' : '') +
+        (rl.isLunas ? '<br><small style="color:#16a34a;">' + rl.invoiceNo + '</small>' : '') +
+      '</td>' +
       '<td>' + rl.tanggal + '</td>' +
       '<td><strong>' + rl.namaKonveksi + '</strong></td>' +
       '<td><span class="status-pill ' + (rl.tipeOrder === 'Offline' ? 'sublim' : 'neutral') + '">Order ' + rl.tipeOrder + '</span></td>' +
@@ -13134,7 +13169,7 @@ function printInvoiceJahitSabtu() {
     var sub = rl.jmlKembali * rl.tarifPcs;
     grand += sub;
     totPcs += rl.jmlKembali;
-    return '<tr><td>' + (i + 1) + '</td><td>' + rl.noSuratJalan + '</td><td>' + rl.tanggal + '</td><td>Order ' + (rl.tipeOrder || 'Online') + '</td><td>' + rl.namaModel + '</td><td style="text-align:center;">' + rl.jmlKembali + '</td><td style="text-align:right;">Rp ' + rl.tarifPcs.toLocaleString('id-ID') + '</td><td style="text-align:right;"><strong>Rp ' + sub.toLocaleString('id-ID') + '</strong></td></tr>';
+    return '<tr><td>' + (i + 1) + '</td><td>' + rl.noSuratJalan + (rl.isTambahanSore ? ' <small>(Tambahan Sore)</small>' : '') + '</td><td>' + rl.tanggal + '</td><td>Order ' + (rl.tipeOrder || 'Online') + '</td><td>' + rl.namaModel + '</td><td style="text-align:center;">' + rl.jmlKembali + '</td><td style="text-align:right;">Rp ' + rl.tarifPcs.toLocaleString('id-ID') + '</td><td style="text-align:right;"><strong>Rp ' + sub.toLocaleString('id-ID') + '</strong></td></tr>';
   }).join('');
 
   var win = window.open('', '_blank', 'width=850,height=700');
@@ -13265,7 +13300,7 @@ function openEditSuratJalanModal(noSJ) {
       '</div>' +
       '<div class="modal-body">' +
         '<form onsubmit="handleSaveEditSuratJalan(event, \'' + sj.noSuratJalan + '\')">' +
-          '<div style="display:grid;grid-template-columns:1.5fr 1fr;gap:12px;margin-bottom:12px;">' +
+          '<div style="display:grid;grid-template-columns:1.3fr 0.9fr 1fr;gap:10px;margin-bottom:12px;">' +
             '<div>' +
               '<label style="font-size:12px;font-weight:600;">Nama Mitra Konveksi *</label>' +
               '<input type="text" id="editSjKonveksi" class="input-control" style="width:100%;" value="' + (sj.namaKonveksi || '').replace(/"/g, '&quot;') + '" required>' +
@@ -13273,6 +13308,13 @@ function openEditSuratJalanModal(noSJ) {
             '<div>' +
               '<label style="font-size:12px;font-weight:600;">Tanggal Kirim *</label>' +
               '<input type="date" id="editSjTanggal" class="input-control" style="width:100%;" value="' + (sj.tanggal || '') + '" required>' +
+            '</div>' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Sesi Kirim</label>' +
+              '<select id="editSjSesiKirim" class="select-control" style="width:100%;">' +
+                '<option value="REGULER"' + (!sj.isTambahanSore ? ' selected' : '') + '>Reguler (Normal)</option>' +
+                '<option value="SORE"' + (sj.isTambahanSore ? ' selected' : '') + '>🌇 Tambahan Sore</option>' +
+              '</select>' +
             '</div>' +
           '</div>' +
           '<div style="border:1px solid var(--border-color);border-radius:10px;max-height:260px;overflow-y:auto;margin-bottom:12px;background:#fff;">' +
@@ -13306,10 +13348,12 @@ function handleSaveEditSuratJalan(e, noSJ) {
   });
 
   var btn = document.getElementById('btnSaveEditSJ');
+  var editSesiEl = document.getElementById('editSjSesiKirim');
   callBackend('apiUpdateSuratJalanBatch', {
     noSuratJalan: noSJ,
     namaKonveksi: document.getElementById('editSjKonveksi').value.trim(),
     tanggal: document.getElementById('editSjTanggal').value,
+    isTambahanSore: !!(editSesiEl && editSesiEl.value === 'SORE'),
     catatan: document.getElementById('editSjCatatan').value.trim() || '-',
     lines: lines
   }, btn).then(function(res) {
