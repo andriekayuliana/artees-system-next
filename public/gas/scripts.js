@@ -10883,11 +10883,35 @@ function initAblyRealtimeClient() {
   try {
     var client = new window.Ably.Realtime({
       clientId: uid,
-      authUrl: '/api/realtime/token',
-      authMethod: 'POST',
-      authHeaders: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + appState.token
+      authCallback: function(tokenParams, callback) {
+        if (!appState || !appState.token) {
+          callback(new Error('Sesi belum login'), null);
+          return;
+        }
+        fetch('/api/realtime/token', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + appState.token
+          },
+          body: JSON.stringify({ tokenParams: tokenParams })
+        })
+          .then(function(resp) {
+            return resp.json().catch(function() { return {}; }).then(function(data) {
+              if (!resp.ok) {
+                throw new Error((data && data.error) || ('Token request HTTP ' + resp.status));
+              }
+              return data;
+            });
+          })
+          .then(function(tokenRequest) {
+            callback(null, tokenRequest);
+          })
+          .catch(function(err) {
+            console.warn('[AblyAuthCallbackError]', err);
+            callback(err, null);
+          });
       },
       autoConnect: true,
       disconnectedRetryTimeout: 5000,
@@ -10897,9 +10921,12 @@ function initAblyRealtimeClient() {
     client.connection.on(function(stateChange) {
       rt.wsState = stateChange.current || 'unknown';
       if (stateChange.current === 'connected') {
+        console.info('[ARTEES Realtime] Ably WebSocket connected (' + channels.length + ' channels)');
         if (stateChange.previous && stateChange.previous !== 'initialized' && stateChange.previous !== 'connecting' && !stateChange.resumed) {
           runRealtimeCatchupRecovery();
         }
+      } else if (stateChange.current === 'disconnected' || stateChange.current === 'suspended' || stateChange.current === 'failed') {
+        console.warn('[ARTEES Realtime] Ably state:', stateChange.current, stateChange.reason ? (stateChange.reason.message || stateChange.reason) : '');
       }
     });
 
