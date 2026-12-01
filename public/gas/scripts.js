@@ -10780,7 +10780,36 @@ function applyOfflineWorksheetDelta(evt) {
   }
 }
 
-function handleRealtimeEventMessage(evt) {
+function notifyNewOrderIfNeeded_(evt) {
+  if (!evt || evt.type !== 'ORDER_UPSERT') return;
+  var p = evt.payload || {};
+  if (p.isEdit !== false) return;
+
+  var myUid = (typeof appState !== 'undefined' && appState && appState.user && appState.user.userId)
+    ? String(appState.user.userId)
+    : '';
+  if (evt.actorUserId && myUid && String(evt.actorUserId) === myUid) return;
+
+  var orderId = String(p.orderId || evt.orderId || '');
+  if (!orderId) return;
+
+  var rt = window._arteesRealtime;
+  rt.notifiedNewOrders = rt.notifiedNewOrders || {};
+  if (rt.notifiedNewOrders[orderId]) return;
+  rt.notifiedNewOrders[orderId] = Date.now();
+
+  if (typeof playNewOrderNotifySound_ === 'function') {
+    playNewOrderNotifySound_();
+  }
+  var snap = p.orderSnapshot || {};
+  var noOrd = snap.nomorOrder || orderId;
+  var cust = snap.namaPelanggan ? (' • ' + snap.namaPelanggan) : '';
+  if (typeof showToast === 'function') {
+    showToast('🆕 Order Baru Masuk: ' + noOrd + cust, 'success');
+  }
+}
+
+function handleRealtimeEventMessage(evt, isCatchup) {
   if (!evt || !evt.eventId) return;
   var rt = window._arteesRealtime;
   if (rt.seenIds[evt.eventId]) return;
@@ -10800,6 +10829,10 @@ function handleRealtimeEventMessage(evt) {
     if (prevSeq > 0 && seq <= prevSeq) return;
     rt.lastSeqByChannel[ch] = seq;
     if (seq > rt.highestSeq) rt.highestSeq = seq;
+  }
+
+  if (!isCatchup && evt.type === 'ORDER_UPSERT') {
+    notifyNewOrderIfNeeded_(evt);
   }
 
   // Skip self-triggered redundant UI churn only on same user's immediate tab if needed,
@@ -10853,7 +10886,7 @@ function runRealtimeCatchupRecovery() {
       if (!data) return;
       if (Array.isArray(data.events)) {
         for (var i = 0; i < data.events.length; i++) {
-          handleRealtimeEventMessage(data.events[i]);
+          handleRealtimeEventMessage(data.events[i], true);
         }
       }
       if (data.needsFullSync && appState.currentTab) {
@@ -15300,7 +15333,10 @@ window._teamChatState = {
   initializedAt: 0,
   user: null,
   audioCtx: null,
+  chatAudioEl: null,
+  mp3Unlocked: false,
   lastSoundAt: 0,
+  lastOrderSoundAt: 0,
   soundMuted: (function() {
     try { return localStorage.getItem('artees_chat_muted') === '1'; } catch (_e) { return false; }
   })()
@@ -15313,18 +15349,59 @@ function ensureTeamChatAudioCtx_() {
   if (!st.audioCtx) {
     try { st.audioCtx = new Ctx(); } catch (_e) { return null; }
   }
-  if (st.audioCtx && st.audioCtx.state === 'suspended') {
-    try { st.audioCtx.resume(); } catch (_e) {}
-  }
   return st.audioCtx;
+}
+
+function getTeamChatMp3Audio_() {
+  var st = window._teamChatState;
+  if (typeof Audio === 'undefined') return null;
+  if (!st.chatAudioEl) {
+    try {
+      var a = new Audio('/sounds/chat-notif.mp3');
+      a.preload = 'auto';
+      a.volume = 1.0;
+      st.chatAudioEl = a;
+    } catch (_e) {
+      return null;
+    }
+  }
+  return st.chatAudioEl;
 }
 
 function bindTeamChatAudioUnlock_() {
   if (window._teamChatAudioUnlockBound) return;
   window._teamChatAudioUnlockBound = true;
   var unlockFn = function() {
+    var st = window._teamChatState;
     var ctx = ensureTeamChatAudioCtx_();
-    if (ctx && ctx.state === 'running') {
+    if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      try { ctx.resume().catch(function() {}); } catch (_e) {}
+    }
+    var mp3 = getTeamChatMp3Audio_();
+    if (mp3 && !st.mp3Unlocked) {
+      try {
+        mp3.muted = true;
+        var pr = mp3.play();
+        if (pr && typeof pr.then === 'function') {
+          pr.then(function() {
+            mp3.pause();
+            mp3.currentTime = 0;
+            mp3.muted = false;
+            st.mp3Unlocked = true;
+          }).catch(function() {
+            mp3.muted = false;
+          });
+        } else {
+          mp3.pause();
+          mp3.currentTime = 0;
+          mp3.muted = false;
+          st.mp3Unlocked = true;
+        }
+      } catch (_e) {
+        try { mp3.muted = false; } catch (_e2) {}
+      }
+    }
+    if ((!ctx || ctx.state === 'running') && (!mp3 || st.mp3Unlocked)) {
       document.removeEventListener('pointerdown', unlockFn, true);
       document.removeEventListener('keydown', unlockFn, true);
     }
@@ -15333,38 +15410,85 @@ function bindTeamChatAudioUnlock_() {
   document.addEventListener('keydown', unlockFn, true);
 }
 
+function playWebAudioChime_(tones, waveType) {
+  try {
+    var ctx = ensureTeamChatAudioCtx_();
+    if (!ctx) return;
+    var schedule = function() {
+      var outNode = ctx.destination;
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        var comp = ctx.createDynamicsCompressor();
+        comp.threshold.setValueAtTime(-16, ctx.currentTime);
+        comp.ratio.setValueAtTime(6, ctx.currentTime);
+        comp.connect(ctx.destination);
+        outNode = comp;
+      }
+      var start = ctx.currentTime + 0.015;
+      tones.forEach(function(t) {
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = waveType || 'triangle';
+        osc.frequency.setValueAtTime(t.freq, start + t.offset);
+        gain.gain.setValueAtTime(0.0001, start + t.offset);
+        gain.gain.linearRampToValueAtTime(t.peak, start + t.offset + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + t.offset + t.dur);
+        osc.connect(gain);
+        gain.connect(outNode);
+        osc.start(start + t.offset);
+        osc.stop(start + t.offset + t.dur + 0.02);
+      });
+    };
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().then(schedule).catch(function() {});
+    } else {
+      schedule();
+    }
+  } catch (_e) {}
+}
+
+function playTeamChatFallbackChime_() {
+  playWebAudioChime_([
+    { freq: 880, offset: 0, dur: 0.16, peak: 0.65 },
+    { freq: 1318.5, offset: 0.12, dur: 0.28, peak: 0.72 }
+  ], 'triangle');
+}
+
 function playTeamChatNotifySound_() {
   var st = window._teamChatState;
   if (!st || st.soundMuted) return;
   var nowMs = Date.now();
-  if (nowMs - (st.lastSoundAt || 0) < 350) return;
+  if (nowMs - (st.lastSoundAt || 0) < 1500) return;
   st.lastSoundAt = nowMs;
 
-  try {
-    var ctx = ensureTeamChatAudioCtx_();
-    if (!ctx) return;
-    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-      ctx.resume().catch(function() {});
-    }
-    var start = ctx.currentTime + 0.01;
-    var tones = [
-      { freq: 880, offset: 0, dur: 0.14, peak: 0.13 },
-      { freq: 1318.5, offset: 0.11, dur: 0.24, peak: 0.14 }
-    ];
-    tones.forEach(function(t) {
-      var osc = ctx.createOscillator();
-      var gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(t.freq, start + t.offset);
-      gain.gain.setValueAtTime(0.0001, start + t.offset);
-      gain.gain.linearRampToValueAtTime(t.peak, start + t.offset + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + t.offset + t.dur);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start + t.offset);
-      osc.stop(start + t.offset + t.dur + 0.02);
-    });
-  } catch (_e) {}
+  var mp3 = getTeamChatMp3Audio_();
+  if (mp3) {
+    try {
+      mp3.muted = false;
+      mp3.volume = 1.0;
+      mp3.currentTime = 0;
+      var pr = mp3.play();
+      if (pr && typeof pr.catch === 'function') {
+        pr.catch(function() { playTeamChatFallbackChime_(); });
+      }
+      return;
+    } catch (_e) {}
+  }
+  playTeamChatFallbackChime_();
+}
+
+function playNewOrderNotifySound_() {
+  var st = window._teamChatState;
+  if (st && st.soundMuted) return;
+  var nowMs = Date.now();
+  if (st && nowMs - (st.lastOrderSoundAt || 0) < 1200) return;
+  if (st) st.lastOrderSoundAt = nowMs;
+
+  // Distinct bright 3-tone cashier/shop bell (C6 -> E6 -> G6)
+  playWebAudioChime_([
+    { freq: 1046.5, offset: 0, dur: 0.13, peak: 0.68 },
+    { freq: 1318.5, offset: 0.10, dur: 0.14, peak: 0.72 },
+    { freq: 1568.0, offset: 0.21, dur: 0.34, peak: 0.78 }
+  ], 'triangle');
 }
 
 function toggleTeamChatSoundMute() {
@@ -15380,9 +15504,9 @@ function toggleTeamChatSoundMute() {
     st.lastSoundAt = 0;
     ensureTeamChatAudioCtx_();
     playTeamChatNotifySound_();
-    if (typeof showToast === 'function') showToast('🔔 Suara notifikasi chat diaktifkan', 'success');
+    if (typeof showToast === 'function') showToast('🔔 Suara notifikasi aktif (Chat: Terompet • Order Baru: Bel)', 'success');
   } else {
-    if (typeof showToast === 'function') showToast('🔕 Suara notifikasi chat dibisukan', 'neutral');
+    if (typeof showToast === 'function') showToast('🔕 Suara notifikasi dibisukan', 'neutral');
   }
 }
 
@@ -15443,11 +15567,15 @@ function initTeamChatWidget(user) {
       st.unreadByRoom[rm.id] = 0;
       var ref = db.ref('team_chat/' + rm.id).limitToLast(60);
       var initialLoadDone = false;
+      var initialKeys = {};
       ref.once('value', function() { initialLoadDone = true; });
       var handler = ref.on('child_added', function(snap) {
         var val = snap.val();
         if (!val) return;
         val._key = snap.key;
+        if (!initialLoadDone) {
+          initialKeys[val._key] = true;
+        }
         var list = st.messagesByRoom[rm.id] || [];
         if (list.some(function(m) { return m._key === val._key; })) return;
         list.push(val);
@@ -15455,7 +15583,7 @@ function initTeamChatWidget(user) {
         st.messagesByRoom[rm.id] = list;
 
         var isOwn = val.userId && st.user && val.userId === st.user.userId;
-        var isNewLive = initialLoadDone && (val.ts || 0) >= (st.initializedAt - 3000);
+        var isNewLive = initialLoadDone && !initialKeys[val._key];
         if (isNewLive && !isOwn) {
           playTeamChatNotifySound_();
           if (!st.isOpen || st.activeRoom !== rm.id) {
