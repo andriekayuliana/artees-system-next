@@ -12345,6 +12345,42 @@ function openCreateSuratJalanModal(modeType) {
     }
   }
 
+  var escAttr_ = function(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  };
+
+  var customerFilterHtml = '';
+  if (activeMode === 'Online') {
+    var custMap = {};
+    matchingIndices.forEach(function(idx) {
+      var rawName = String((ready[idx] && ready[idx].namaPelanggan) || 'Tanpa Nama').trim() || 'Tanpa Nama';
+      var key = rawName.toLowerCase();
+      if (!custMap[key]) custMap[key] = { key: key, label: rawName, count: 0 };
+      custMap[key].count++;
+    });
+    var custList = Object.keys(custMap).map(function(k) { return custMap[k]; });
+    custList.sort(function(a, b) { return a.label.localeCompare(b.label); });
+
+    var onlyOpts = custList.map(function(c) {
+      return '<option value="ONLY::' + escAttr_(c.key) + '">Hanya: ' + escAttr_(c.label) + ' (' + c.count + ' order)</option>';
+    }).join('');
+    var exclOpts = custList.map(function(c) {
+      return '<option value="EXCLUDE::' + escAttr_(c.key) + '">Kecuali: ' + escAttr_(c.label) + '</option>';
+    }).join('');
+
+    customerFilterHtml =
+      '<select id="sjCustomerFilter" class="select-control" onchange="applySuratJalanCustomerFilter(this.value)" title="Filter berdasarkan nama konsumen" style="font-size:11px;padding:4px 8px;min-width:190px;max-width:250px;">' +
+        '<option value="ALL">Semua Konsumen (' + matchingIndices.length + ')</option>' +
+        (onlyOpts ? '<optgroup label="Tampilkan Hanya 1 Konsumen">' + onlyOpts + '</optgroup>' : '') +
+        (exclOpts ? '<optgroup label="Pisahkan (Kecuali Konsumen)">' + exclOpts + '</optgroup>' : '') +
+      '</select>';
+  }
+
   var selectAllBarHtml = '';
   var rowsHtml = '';
   if (matchingIndices.length === 0) {
@@ -12354,13 +12390,14 @@ function openCreateSuratJalanModal(modeType) {
       '<div style="position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">' +
         '<label for="sjChkAll" style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:700;color:var(--text-main);margin:0;">' +
           '<input type="checkbox" id="sjChkAll" onchange="toggleAllSuratJalanOrders(this.checked)" style="width:18px;height:18px;cursor:pointer;">' +
-          '<span>Pilih Semua Order (' + matchingIndices.length + ' antrean)</span>' +
+          '<span id="sjChkAllLabel">Pilih Semua Order (' + matchingIndices.length + ' antrean)</span>' +
         '</label>' +
         '<span id="sjSelectedSummary" style="font-size:11px;font-weight:700;color:var(--primary);">Terpilih: 0 / ' + matchingIndices.length + ' order (0 PCS)</span>' +
       '</div>';
     rowsHtml = matchingIndices.map(function(idx) {
       var ord = ready[idx];
-      return '<div style="display:grid;grid-template-columns:28px 1.1fr 1.1fr 1fr 72px;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #f1f5f9;">' +
+      var custKey = String(ord.namaPelanggan || 'Tanpa Nama').trim().toLowerCase() || 'tanpa nama';
+      return '<div class="sj-ord-row" data-cust-key="' + escAttr_(custKey) + '" style="display:grid;grid-template-columns:28px 1.1fr 1.1fr 1fr 72px;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #f1f5f9;">' +
         '<input type="checkbox" class="sj-ord-chk" data-idx="' + idx + '" id="sjChk_' + idx + '" onchange="syncSuratJalanSelectAllState()" style="width:18px;height:18px;cursor:pointer;">' +
         '<label for="sjChk_' + idx + '" style="cursor:pointer;font-size:12px;">' +
           '<strong>' + ord.nomorOrder + '</strong> <span style="background:#dcfce7;color:#15803d;font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;">✓ QC OK</span> ' +
@@ -12381,7 +12418,10 @@ function openCreateSuratJalanModal(modeType) {
           '<input type="number" id="sjPcs_' + idx + '" class="input-control" oninput="syncSuratJalanSelectAllState()" style="width:100%;font-size:12px;padding:4px 6px;" min="1" max="' + ord.sisaSiapKirim + '" value="' + ord.sisaSiapKirim + '">' +
         '</div>' +
       '</div>';
-    }).join('');
+    }).join('') +
+    (activeMode === 'Online'
+      ? '<p id="sjCustomerFilterEmpty" style="display:none;padding:20px;text-align:center;color:var(--text-muted);margin:0;">Tidak ada antrean Order Online yang cocok dengan filter konsumen ini.</p>'
+      : '');
   }
 
   var content =
@@ -12409,9 +12449,12 @@ function openCreateSuratJalanModal(modeType) {
               '<input type="date" id="sjTanggalKirim" class="input-control" style="width:100%;" value="' + today + '" required>' +
             '</div>' +
           '</div>' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">' +
             '<label style="font-size:12px;font-weight:700;color:var(--primary);">Pilih Order ' + activeMode + ' & Model Jersey yang Dikirim:</label>' +
-            '<button type="button" class="btn btn-secondary btn-sm" style="font-size:10px;padding:3px 8px;" onclick="quickAddMasterModel()">+ Tambah Model Dropdown</button>' +
+            '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+              customerFilterHtml +
+              '<button type="button" class="btn btn-secondary btn-sm" style="font-size:10px;padding:3px 8px;" onclick="quickAddMasterModel()">+ Tambah Model Dropdown</button>' +
+            '</div>' +
           '</div>' +
           '<div style="border:1px solid var(--border-color);border-radius:10px;max-height:280px;overflow-y:auto;margin-bottom:12px;background:#fff;">' +
             selectAllBarHtml +
@@ -12432,20 +12475,59 @@ function openCreateSuratJalanModal(modeType) {
   syncSuratJalanSelectAllState();
 }
 
+function applySuratJalanCustomerFilter(val) {
+  var rows = document.querySelectorAll('.sj-ord-row');
+  var filterVal = String(val || 'ALL');
+  var isOnly = filterVal.indexOf('ONLY::') === 0;
+  var isExclude = filterVal.indexOf('EXCLUDE::') === 0;
+  var targetKey = isOnly ? filterVal.slice(6) : (isExclude ? filterVal.slice(9) : '');
+
+  var visibleCount = 0;
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    var rowKey = String(row.getAttribute('data-cust-key') || '');
+    var show = true;
+    if (isOnly) show = (rowKey === targetKey);
+    else if (isExclude) show = (rowKey !== targetKey);
+
+    row.style.display = show ? 'grid' : 'none';
+    if (show) {
+      visibleCount++;
+    } else {
+      // Uncheck hidden rows so filtered-out customers (e.g. Riseon) can never be accidentally sent
+      var chk = row.querySelector('.sj-ord-chk');
+      if (chk) chk.checked = false;
+    }
+  }
+
+  var emptyEl = document.getElementById('sjCustomerFilterEmpty');
+  if (emptyEl) emptyEl.style.display = (rows.length > 0 && visibleCount === 0) ? 'block' : 'none';
+
+  var lblEl = document.getElementById('sjChkAllLabel');
+  if (lblEl) lblEl.innerText = 'Pilih Semua Order (' + visibleCount + ' antrean)';
+
+  syncSuratJalanSelectAllState();
+}
+
 function toggleAllSuratJalanOrders(checked) {
   var boxes = document.querySelectorAll('.sj-ord-chk');
   for (var i = 0; i < boxes.length; i++) {
-    boxes[i].checked = !!checked;
+    var row = boxes[i].closest ? boxes[i].closest('.sj-ord-row') : null;
+    var isVisible = !row || row.style.display !== 'none';
+    boxes[i].checked = isVisible ? !!checked : false;
   }
   syncSuratJalanSelectAllState();
 }
 
 function syncSuratJalanSelectAllState() {
   var boxes = document.querySelectorAll('.sj-ord-chk');
-  var total = boxes.length;
+  var total = 0;
   var checkedCount = 0;
   var totalPcs = 0;
   for (var i = 0; i < boxes.length; i++) {
+    var row = boxes[i].closest ? boxes[i].closest('.sj-ord-row') : null;
+    if (row && row.style.display === 'none') continue;
+    total++;
     if (boxes[i].checked) {
       checkedCount++;
       var idx = boxes[i].getAttribute('data-idx');
@@ -12458,6 +12540,7 @@ function syncSuratJalanSelectAllState() {
   if (chkAll) {
     chkAll.checked = (total > 0 && checkedCount === total);
     chkAll.indeterminate = (checkedCount > 0 && checkedCount < total);
+    chkAll.disabled = (total === 0);
   }
   var summaryEl = document.getElementById('sjSelectedSummary');
   if (summaryEl) {
