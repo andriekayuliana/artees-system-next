@@ -2380,7 +2380,7 @@
   }
 
   /* ==========================================================================
-     ARTEES PILL PAGINATION BAR (Referensi Kapsul Deep Slate + Ungu ARTEES)
+     ARTEES PILL PAGINATION BAR (Kapsul Soft Light #f1f5f9 + Ungu ARTEES)
      ========================================================================== */
   .artees-pag-wrap {
     display: flex;
@@ -2391,7 +2391,7 @@
     padding: 12px 16px;
     margin-top: 12px;
     border-top: 1px solid var(--border-color);
-    background: #f8fafc;
+    background: #ffffff;
     border-radius: 0 0 12px 12px;
   }
   .artees-pag-wrap.is-floating {
@@ -2412,18 +2412,18 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 5px;
+    padding: 4px;
     border-radius: 9999px;
-    background: #0f172a;
-    border: 1px solid rgba(148, 163, 184, 0.25);
-    box-shadow: 0 6px 16px -4px rgba(15, 23, 42, 0.22);
+    background: #f1f5f9;
+    border: 1px solid var(--border-color);
+    box-shadow: 0 1px 3px rgba(30, 41, 59, 0.06);
     max-width: 100%;
     flex-wrap: wrap;
   }
   .artees-pag-btn {
     border: none;
     background: transparent;
-    color: #e2e8f0;
+    color: #475569;
     font-size: 12px;
     font-weight: 700;
     height: 32px;
@@ -2439,42 +2439,45 @@
     white-space: nowrap;
   }
   .artees-pag-btn:hover:not(:disabled):not(.active) {
-    background: rgba(124, 58, 237, 0.28);
-    color: #ffffff;
+    background: #ede9fe;
+    color: #6d28d9;
   }
   .artees-pag-btn:disabled {
-    opacity: 0.36;
+    opacity: 0.45;
     cursor: not-allowed;
   }
   .artees-pag-btn.is-prev {
     background: #ffffff;
-    color: #0f172a;
+    color: #1e293b;
+    border: 1px solid #e2e8f0;
     padding: 0 14px;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+    box-shadow: 0 1px 2px rgba(30, 41, 59, 0.06);
   }
   .artees-pag-btn.is-prev:hover:not(:disabled) {
     background: #ede9fe;
-    color: #5b21b6;
+    border-color: #c4b5fd;
+    color: #6d28d9;
   }
   .artees-pag-btn.is-prev:disabled {
-    background: rgba(255, 255, 255, 0.14);
+    background: transparent;
+    border-color: transparent;
     color: #94a3b8;
-    opacity: 0.65;
+    opacity: 0.7;
     box-shadow: none;
   }
   .artees-pag-btn.is-next {
     background: linear-gradient(135deg, #7c3aed, #6366f1);
     color: #ffffff;
     padding: 0 16px;
-    box-shadow: 0 3px 10px rgba(124, 58, 237, 0.42);
+    box-shadow: 0 2px 8px rgba(124, 58, 237, 0.28);
   }
   .artees-pag-btn.is-next:hover:not(:disabled) {
-    filter: brightness(1.08);
+    filter: brightness(1.07);
     transform: translateY(-0.5px);
   }
   .artees-pag-btn.is-next:disabled {
-    background: rgba(124, 58, 237, 0.25);
-    color: #cbd5e1;
+    background: #e2e8f0;
+    color: #94a3b8;
     box-shadow: none;
   }
   .artees-pag-btn.is-num {
@@ -2483,21 +2486,22 @@
   }
   .artees-pag-btn.is-num.active {
     background: #ffffff;
-    color: #0f172a;
+    color: #6d28d9;
+    border: 1px solid #c4b5fd;
     font-weight: 800;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+    box-shadow: 0 1px 4px rgba(124, 58, 237, 0.14);
   }
   .artees-pag-dots {
-    color: #94a3b8;
+    color: #64748b;
     font-size: 12px;
     font-weight: 700;
     padding: 0 6px;
     user-select: none;
   }
   .artees-pag-size-btn {
-    border: none;
+    border: 1px solid transparent;
     background: transparent;
-    color: #cbd5e1;
+    color: #475569;
     font-size: 12px;
     font-weight: 700;
     height: 30px;
@@ -2508,14 +2512,15 @@
     white-space: nowrap;
   }
   .artees-pag-size-btn:hover:not(.active) {
-    color: #ffffff;
-    background: rgba(124, 58, 237, 0.28);
+    color: #6d28d9;
+    background: #ede9fe;
   }
   .artees-pag-size-btn.active {
     background: #ffffff;
-    color: #0f172a;
+    color: #6d28d9;
+    border-color: #c4b5fd;
     font-weight: 800;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+    box-shadow: 0 1px 4px rgba(124, 58, 237, 0.12);
   }
   .artees-pag-info-capsule {
     display: inline-flex;
@@ -2523,16 +2528,16 @@
     gap: 8px;
     padding: 7px 14px;
     border-radius: 9999px;
-    background: #0f172a;
-    color: #e2e8f0;
+    background: #f1f5f9;
+    color: #475569;
     font-size: 12px;
     font-weight: 600;
-    border: 1px solid rgba(148, 163, 184, 0.25);
-    box-shadow: 0 4px 12px -2px rgba(15, 23, 42, 0.18);
+    border: 1px solid var(--border-color);
+    box-shadow: 0 1px 2px rgba(30, 41, 59, 0.05);
     white-space: nowrap;
   }
   .artees-pag-info-capsule strong {
-    color: #ffffff;
+    color: #1e293b;
     font-weight: 800;
   }
   @media (max-width: 720px) {
