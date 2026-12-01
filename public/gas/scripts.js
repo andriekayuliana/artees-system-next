@@ -286,12 +286,21 @@ function initAppSession(user) {
   document.getElementById('navUserAvatar').innerText = (user.namaLengkap || 'U').charAt(0).toUpperCase();
 
   // Filter menu berdasarkan Role & tentukan tab awal kerja
-  var initialTab = filterNavByRole(user.role);
+  var defaultHomeTab = filterNavByRole(user.role) || 'dashboard';
+  window.__arteesHomeTab = defaultHomeTab;
+  var homeLink = document.getElementById('sidebarHomeLink');
+  if (homeLink && typeof TAB_ROUTE_MAP !== 'undefined' && TAB_ROUTE_MAP[defaultHomeTab]) {
+    homeLink.setAttribute('href', TAB_ROUTE_MAP[defaultHomeTab]);
+  }
 
   // Muat tab awal sesuai wewenang petugas (atau URL target jika diizinkan)
+  var initialTab = defaultHomeTab;
   var _reqTab = window.__INITIAL_GAS_TAB__;
-  if (_reqTab) { var _elT = document.querySelector('.sidebar-nav .nav-item[data-tab="' + _reqTab + '"]'); if (_elT && _elT.style.display !== 'none') initialTab = _reqTab; }
-  switchTab(initialTab || 'dashboard');
+  if (_reqTab) {
+    var _elT = document.querySelector('.sidebar-nav .nav-item[data-tab="' + _reqTab + '"]');
+    if (_elT && _elT.style.display !== 'none') initialTab = _reqTab;
+  }
+  switchTab(initialTab || 'dashboard', { replaceHistory: true });
   if (typeof loadAppBrandingLogo === 'function') loadAppBrandingLogo();
   if (typeof initTeamChatWidget === 'function') initTeamChatWidget(user);
 }
@@ -424,9 +433,96 @@ function getStagePermissions() {
 }
 
 // ============================================================================
-// SINGLE PAGE APPLICATION (SPA) TAB ROUTER
+// SINGLE PAGE APPLICATION (SPA) TAB ROUTER & BROWSER URL SYNC
 // ============================================================================
-function switchTab(tabId) {
+var TAB_ROUTE_MAP = {
+  dashboard: '/dashboard',
+  orderOnline: '/orders/online',
+  orderOffline: '/orders/offline',
+  orderMakloon: '/orders/makloon',
+  customers: '/customers',
+  pricelist: '/pricelist',
+  worksheet: '/worksheet',
+  suratJalan: '/surat-jalan',
+  cutting: '/cutting',
+  inventory: '/inventory',
+  purchasing: '/purchasing',
+  finance: '/finance',
+  invoices: '/invoices',
+  hpp: '/hpp',
+  hrd: '/hrd',
+  rejectReport: '/reject',
+  report: '/report',
+  activityLog: '/activity-log',
+  settings: '/settings'
+};
+
+var PATH_TAB_MAP = {};
+Object.keys(TAB_ROUTE_MAP).forEach(function(k) {
+  PATH_TAB_MAP[TAB_ROUTE_MAP[k]] = k;
+});
+
+function isGasIframeEnvironment() {
+  return (typeof google !== 'undefined' && google.script && google.script.run);
+}
+
+function getAllowedTabOrFallback(tabId) {
+  var homeTab = window.__arteesHomeTab || 'dashboard';
+  var el = document.querySelector('.sidebar-nav .nav-item[data-tab="' + tabId + '"]');
+  if (el && el.style.display !== 'none') return tabId;
+  return homeTab;
+}
+
+function navigateTab(e, tabId) {
+  if (e && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button === 1)) {
+    return true;
+  }
+  if (e && typeof e.preventDefault === 'function') e.preventDefault();
+  switchTab(tabId);
+  return false;
+}
+
+function navigateHome(e) {
+  if (e && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button === 1)) {
+    return true;
+  }
+  if (e && typeof e.preventDefault === 'function') e.preventDefault();
+  var homeTab = window.__arteesHomeTab || 'dashboard';
+  var dashEl = document.querySelector('.sidebar-nav .nav-item[data-tab="dashboard"]');
+  if (dashEl && dashEl.style.display !== 'none') homeTab = 'dashboard';
+  switchTab(homeTab);
+  return false;
+}
+
+function syncBrowserUrlForTab(tabId, pageTitle, opts) {
+  if (isGasIframeEnvironment()) return;
+  if (!window.history || !window.history.pushState || !window.location) return;
+  if (opts && opts.skipHistory) return;
+  var targetPath = TAB_ROUTE_MAP[tabId];
+  if (!targetPath) return;
+  var cleanTitle = pageTitle ? (pageTitle + ' | ARTEES SYSTEM') : 'Lembar Kerja Produksi | ARTEES SYSTEM';
+  document.title = cleanTitle;
+  if (window.location.pathname !== targetPath) {
+    if (opts && opts.replaceHistory) {
+      window.history.replaceState({ tabId: tabId }, cleanTitle, targetPath);
+    } else {
+      window.history.pushState({ tabId: tabId }, cleanTitle, targetPath);
+    }
+  }
+}
+
+if (typeof window !== 'undefined' && !window.__arteesPopstateBound) {
+  window.__arteesPopstateBound = true;
+  window.addEventListener('popstate', function(ev) {
+    if (isGasIframeEnvironment() || !appState.token || !appState.user) return;
+    var path = (window.location && window.location.pathname) ? window.location.pathname : '/';
+    var targetTab = (ev.state && ev.state.tabId) || PATH_TAB_MAP[path] || (window.__arteesHomeTab || 'dashboard');
+    var resolvedTab = getAllowedTabOrFallback(targetTab);
+    switchTab(resolvedTab, { skipHistory: resolvedTab === targetTab, replaceHistory: resolvedTab !== targetTab });
+  });
+}
+
+function switchTab(tabId, opts) {
   appState.currentTab = tabId;
 
   // Update Nav Active State
@@ -468,6 +564,8 @@ function switchTab(tabId) {
       titleEl.parentElement.style.display = (tabId === 'worksheet') ? 'none' : 'block';
     }
   }
+
+  syncBrowserUrlForTab(tabId, titleMap[tabId], opts);
 
   // Tutup sidebar di tampilan mobile jika terbuka
   closeMobileSidebar();
