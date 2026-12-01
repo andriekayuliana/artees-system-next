@@ -2378,3 +2378,185 @@
       background: rgba(255, 255, 255, 0.96) !important;
     }
   }
+
+  /* ==========================================================================
+     ARTEES PILL PAGINATION BAR (Referensi Kapsul Deep Slate + Ungu ARTEES)
+     ========================================================================== */
+  .artees-pag-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 16px;
+    margin-top: 12px;
+    border-top: 1px solid var(--border-color);
+    background: #f8fafc;
+    border-radius: 0 0 12px 12px;
+  }
+  .artees-pag-wrap.is-floating {
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    background: #ffffff;
+    box-shadow: var(--shadow-sm);
+    margin-top: 16px;
+  }
+  .artees-pag-right,
+  .artees-pag-left {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .artees-pag-capsule {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px;
+    border-radius: 9999px;
+    background: #0f172a;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    box-shadow: 0 6px 16px -4px rgba(15, 23, 42, 0.22);
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .artees-pag-btn {
+    border: none;
+    background: transparent;
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 700;
+    height: 32px;
+    min-width: 32px;
+    padding: 0 10px;
+    border-radius: 9999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.16s ease;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .artees-pag-btn:hover:not(:disabled):not(.active) {
+    background: rgba(124, 58, 237, 0.28);
+    color: #ffffff;
+  }
+  .artees-pag-btn:disabled {
+    opacity: 0.36;
+    cursor: not-allowed;
+  }
+  .artees-pag-btn.is-prev {
+    background: #ffffff;
+    color: #0f172a;
+    padding: 0 14px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+  }
+  .artees-pag-btn.is-prev:hover:not(:disabled) {
+    background: #ede9fe;
+    color: #5b21b6;
+  }
+  .artees-pag-btn.is-prev:disabled {
+    background: rgba(255, 255, 255, 0.14);
+    color: #94a3b8;
+    opacity: 0.65;
+    box-shadow: none;
+  }
+  .artees-pag-btn.is-next {
+    background: linear-gradient(135deg, #7c3aed, #6366f1);
+    color: #ffffff;
+    padding: 0 16px;
+    box-shadow: 0 3px 10px rgba(124, 58, 237, 0.42);
+  }
+  .artees-pag-btn.is-next:hover:not(:disabled) {
+    filter: brightness(1.08);
+    transform: translateY(-0.5px);
+  }
+  .artees-pag-btn.is-next:disabled {
+    background: rgba(124, 58, 237, 0.25);
+    color: #cbd5e1;
+    box-shadow: none;
+  }
+  .artees-pag-btn.is-num {
+    width: 32px;
+    padding: 0;
+  }
+  .artees-pag-btn.is-num.active {
+    background: #ffffff;
+    color: #0f172a;
+    font-weight: 800;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+  }
+  .artees-pag-dots {
+    color: #94a3b8;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 0 6px;
+    user-select: none;
+  }
+  .artees-pag-size-btn {
+    border: none;
+    background: transparent;
+    color: #cbd5e1;
+    font-size: 12px;
+    font-weight: 700;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 9999px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    white-space: nowrap;
+  }
+  .artees-pag-size-btn:hover:not(.active) {
+    color: #ffffff;
+    background: rgba(124, 58, 237, 0.28);
+  }
+  .artees-pag-size-btn.active {
+    background: #ffffff;
+    color: #0f172a;
+    font-weight: 800;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  }
+  .artees-pag-info-capsule {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    border-radius: 9999px;
+    background: #0f172a;
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    box-shadow: 0 4px 12px -2px rgba(15, 23, 42, 0.18);
+    white-space: nowrap;
+  }
+  .artees-pag-info-capsule strong {
+    color: #ffffff;
+    font-weight: 800;
+  }
+  @media (max-width: 720px) {
+    .artees-pag-wrap {
+      justify-content: center;
+      padding: 10px 10px;
+    }
+    .artees-pag-left,
+    .artees-pag-right {
+      justify-content: center;
+      width: 100%;
+    }
+    .artees-pag-capsule {
+      justify-content: center;
+    }
+    .artees-pag-btn.is-prev,
+    .artees-pag-btn.is-next {
+      padding: 0 11px;
+      font-size: 11px;
+      height: 30px;
+    }
+    .artees-pag-btn.is-num {
+      width: 28px;
+      height: 28px;
+      font-size: 11px;
+    }
+  }

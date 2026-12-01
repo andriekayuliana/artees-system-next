@@ -226,17 +226,13 @@ export async function handleSaveAppLogo(payload: any, token?: string | null, coo
   return { success: true, logoUrl: dataUri, message: 'Logo aplikasi berhasil diperbarui!' };
 }
 
-export async function handleGetActivityLogs(limit: unknown, token?: string | null, cookieUser?: GasUser | null) {
+export async function handleGetActivityLogs(limitOrOpts: unknown, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   if (!isOwnerOrAdminRole(user.role)) {
     throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat melihat riwayat aktivitas.');
   }
-  const maxRows = typeof limit === 'number' && limit > 0 ? Math.min(limit, 500) : 150;
-  const rows = await prisma.activityLog.findMany({
-    orderBy: { waktu: 'desc' },
-    take: maxRows,
-  });
-  return rows.map((r) => ({
+
+  const mapLogRow = (r: any) => ({
     logId: r.id,
     waktu: r.waktu,
     userId: r.userId || '-',
@@ -247,7 +243,48 @@ export async function handleGetActivityLogs(limit: unknown, token?: string | nul
     nilaiSebelum: r.nilaiSebelum || '-',
     nilaiSesudah: r.nilaiSesudah || '-',
     alasan: r.alasan || '-',
-  }));
+  });
+
+  if (limitOrOpts && typeof limitOrOpts === 'object' && !Array.isArray(limitOrOpts)) {
+    const opts = limitOrOpts as { page?: unknown; pageSize?: unknown; search?: unknown };
+    const allowedSizes = [10, 25, 50, 100];
+    const parsedSize = Number(opts.pageSize) || 25;
+    const pageSize = allowedSizes.includes(parsedSize) ? parsedSize : 25;
+    const q = opts.search ? String(opts.search).trim() : '';
+    const where = q
+      ? {
+          OR: [
+            { username: { contains: q, mode: 'insensitive' as const } },
+            { aktivitas: { contains: q, mode: 'insensitive' as const } },
+            { modul: { contains: q, mode: 'insensitive' as const } },
+            { alasan: { contains: q, mode: 'insensitive' as const } },
+            { refId: { contains: q, mode: 'insensitive' as const } },
+          ],
+        }
+      : undefined;
+
+    const totalItems = await prisma.activityLog.count({ where });
+    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+    const reqPage = Number(opts.page) || 1;
+    const page = Math.min(Math.max(1, reqPage), totalPages);
+    const rows = await prisma.activityLog.findMany({
+      where,
+      orderBy: { waktu: 'desc' },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    });
+    return {
+      items: rows.map(mapLogRow),
+      pagination: { page, pageSize, totalItems, totalPages },
+    };
+  }
+
+  const maxRows = typeof limitOrOpts === 'number' && limitOrOpts > 0 ? Math.min(limitOrOpts, 500) : 150;
+  const rows = await prisma.activityLog.findMany({
+    orderBy: { waktu: 'desc' },
+    take: maxRows,
+  });
+  return rows.map(mapLogRow);
 }
 
 export async function handleGetDriveStatus(token?: string | null, cookieUser?: GasUser | null) {
