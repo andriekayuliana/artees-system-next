@@ -864,7 +864,7 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
   const txResult = await prisma.$transaction(async (tx) => {
     const ordHeader = await tx.order.findFirst({
       where: { OR: [{ id: orderLookup }, { nomorOrder: nomorLookup }] },
-      select: { id: true, statusOrder: true },
+      select: { id: true, statusOrder: true, totalPcs: true },
     });
     if (!ordHeader) throw new Error('Order tidak ditemukan.');
 
@@ -877,51 +877,64 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
     });
     let targetItem = payload.itemId ? allItems.find((i) => i.id === payload.itemId) : undefined;
     if (!targetItem && payload.itemIndex !== undefined) targetItem = allItems[payload.itemIndex];
-    if (!targetItem) throw new Error('Item pesanan tidak ditemukan.');
+    if (!targetItem && allItems.length > 0) targetItem = allItems[0];
 
-    const parsedTarget = parseItemStageUnits(targetItem.stageProgress, targetItem.totalPcs);
-    const unitIdx =
-      payload.unitIndex !== undefined && payload.unitIndex !== null && parsedTarget.qty > 1
-        ? Math.max(0, Math.min(parsedTarget.qty - 1, parseInt(payload.unitIndex, 10) || 0))
-        : 0;
-
+    let unitIdx = 0;
+    let qtyTarget = 1;
     let toggledUnitProg: ItemStageFlags;
-    let nextJsonPayload: any;
-
-    if (parsedTarget.qty > 1) {
-      const nextUnits = parsedTarget.units.map((u) => ({ ...u }));
-      nextUnits[unitIdx][stg] = desiredActive !== undefined ? desiredActive : !nextUnits[unitIdx][stg];
-      toggledUnitProg = nextUnits[unitIdx];
-      const nextBase: ItemStageFlags = {
-        sublim: nextUnits.every((u) => u.sublim),
-        qc: nextUnits.every((u) => u.qc),
-        packing: nextUnits.every((u) => u.packing),
-      };
-      nextJsonPayload = { ...nextBase, units: nextUnits };
-    } else {
-      const nextVal = desiredActive !== undefined ? desiredActive : !parsedTarget.base[stg];
-      const nextSingle: ItemStageFlags = { ...parsedTarget.base, [stg]: nextVal };
-      toggledUnitProg = nextSingle;
-      nextJsonPayload = nextSingle;
-    }
-
-    const nextStageProgressStr = JSON.stringify(nextJsonPayload);
-    await tx.orderItem.update({
-      where: { id: targetItem.id },
-      data: { stageProgress: nextStageProgressStr },
-    });
-
     let countSublim = 0;
     let countQc = 0;
     let countPacking = 0;
     let totalUnits = 0;
-    for (const it of allItems) {
-      const rawStr = it.id === targetItem.id ? nextStageProgressStr : it.stageProgress;
-      const p = parseItemStageUnits(rawStr, it.totalPcs);
-      totalUnits += p.qty;
-      countSublim += p.counts.sublim;
-      countQc += p.counts.qc;
-      countPacking += p.counts.packing;
+
+    if (targetItem) {
+      const parsedTarget = parseItemStageUnits(targetItem.stageProgress, targetItem.totalPcs);
+      qtyTarget = parsedTarget.qty;
+      unitIdx =
+        payload.unitIndex !== undefined && payload.unitIndex !== null && parsedTarget.qty > 1
+          ? Math.max(0, Math.min(parsedTarget.qty - 1, parseInt(payload.unitIndex, 10) || 0))
+          : 0;
+
+      let nextJsonPayload: any;
+      if (parsedTarget.qty > 1) {
+        const nextUnits = parsedTarget.units.map((u) => ({ ...u }));
+        nextUnits[unitIdx][stg] = desiredActive !== undefined ? desiredActive : !nextUnits[unitIdx][stg];
+        toggledUnitProg = nextUnits[unitIdx];
+        const nextBase: ItemStageFlags = {
+          sublim: nextUnits.every((u) => u.sublim),
+          qc: nextUnits.every((u) => u.qc),
+          packing: nextUnits.every((u) => u.packing),
+        };
+        nextJsonPayload = { ...nextBase, units: nextUnits };
+      } else {
+        const nextVal = desiredActive !== undefined ? desiredActive : !parsedTarget.base[stg];
+        const nextSingle: ItemStageFlags = { ...parsedTarget.base, [stg]: nextVal };
+        toggledUnitProg = nextSingle;
+        nextJsonPayload = nextSingle;
+      }
+
+      const nextStageProgressStr = JSON.stringify(nextJsonPayload);
+      await tx.orderItem.update({
+        where: { id: targetItem.id },
+        data: { stageProgress: nextStageProgressStr },
+      });
+
+      for (const it of allItems) {
+        const rawStr = it.id === targetItem.id ? nextStageProgressStr : it.stageProgress;
+        const p = parseItemStageUnits(rawStr, it.totalPcs);
+        totalUnits += p.qty;
+        countSublim += p.counts.sublim;
+        countQc += p.counts.qc;
+        countPacking += p.counts.packing;
+      }
+    } else if (stg === 'packing') {
+      // Defensive fallback for legacy orders with 0 orderItem rows
+      totalUnits = Math.max(1, ordHeader.totalPcs || 1);
+      const nextVal = desiredActive !== undefined ? desiredActive : ordHeader.statusOrder !== 'Dikirim';
+      countPacking = nextVal ? totalUnits : 0;
+      toggledUnitProg = { sublim: true, qc: true, packing: nextVal };
+    } else {
+      throw new Error('Item pesanan tidak ditemukan.');
     }
 
     const now = formatWibDateTime();
@@ -993,8 +1006,8 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
 
     return {
       ordId: ordHeader.id,
-      targetItemId: targetItem.id,
-      qty: parsedTarget.qty,
+      targetItemId: targetItem ? targetItem.id : '',
+      qty: qtyTarget,
       unitIdx,
       toggledUnitProg,
       totalUnits,

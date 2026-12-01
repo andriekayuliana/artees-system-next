@@ -10338,6 +10338,97 @@ function handleFloorToggleQC(btn, orderId, totalPcs, nomorOrder) {
   });
 }
 
+function handleFloorToggleKirim(btn, orderId, totalPcs, nomorOrder) {
+  if (!getStagePermissions().canPacking) {
+    showToast('Akses ditolak: Hanya Owner, Admin, atau Bagian Packing & Kirim yang dapat mengubah status KIRIM.', 'error');
+    return;
+  }
+  if (btn && btn.disabled) return;
+
+  var isCurrentlyActive = btn ? btn.classList.contains('active-kirim') : false;
+  var newActive = !isCurrentlyActive;
+
+  var ord = (window.rawFloorOrders || []).find(function(x) {
+    return (orderId && x.orderId === orderId) || (nomorOrder && x.nomorOrder === nomorOrder);
+  });
+  var prevStatusOrder = ord ? ord.statusOrder : 'Diproses';
+  var prevSummary = (ord && ord.itemProgressSummary) ? JSON.parse(JSON.stringify(ord.itemProgressSummary)) : null;
+
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.toggle('active-kirim', newActive);
+    btn.innerText = newActive ? 'TERKIRIM' : 'KIRIM';
+  }
+
+  if (ord) {
+    var totOrdPcs = parseInt(totalPcs, 10) || ord.totalPcs || 1;
+    ord.statusOrder = newActive ? 'Dikirim' : 'Diproses';
+    if (ord.itemDetail) {
+      if (!ord.itemDetail.stageProgress) ord.itemDetail.stageProgress = { sublim: false, qc: false, packing: false };
+      ord.itemDetail.stageProgress.packing = newActive;
+    }
+    if (Array.isArray(ord.allItems) && ord.allItems[0]) {
+      if (!ord.allItems[0].stageProgress) ord.allItems[0].stageProgress = { sublim: false, qc: false, packing: false };
+      ord.allItems[0].stageProgress.packing = newActive;
+    }
+    ord.itemProgressSummary = Object.assign({}, ord.itemProgressSummary || { hasProgress: true, sublimCount: 0, qcCount: 0, packingCount: 0 }, {
+      hasProgress: true,
+      packingCount: newActive ? totOrdPcs : 0
+    });
+    if (typeof recalculateFloorKPIDynamically === 'function') recalculateFloorKPIDynamically();
+    if (typeof applyFloorFilters === 'function') applyFloorFilters();
+  }
+
+  var targetItemId = (ord && ((ord.itemDetail && ord.itemDetail.itemId) || (ord.allItems && ord.allItems[0] && ord.allItems[0].itemId))) || '';
+  window._lastLocalStageMutationAt = Date.now();
+  window._itemToggleInFlightCount = (window._itemToggleInFlightCount || 0) + 1;
+
+  enqueueOrderItemToggle(orderId || nomorOrder, function() {
+    return callBackend('apiToggleItemProgress', {
+      orderId: orderId,
+      nomorOrder: nomorOrder,
+      itemId: targetItemId,
+      itemIndex: 0,
+      stage: 'packing',
+      unitIndex: 0,
+      active: newActive
+    });
+  }).then(function(res) {
+    window._lastLocalStageMutationAt = Date.now();
+    window._itemToggleInFlightCount = Math.max(0, (window._itemToggleInFlightCount || 1) - 1);
+    if (btn) btn.disabled = false;
+    if (ord && res && res.summary) {
+      var totP = res.summary.totalPcs || ord.totalPcs || 1;
+      ord.itemProgressSummary = {
+        hasProgress: true,
+        sublimCount: res.summary.sublimPcs,
+        qcCount: res.summary.qcPcs,
+        packingCount: res.summary.packingPcs
+      };
+      ord.statusOrder = (res.summary.packingPcs >= totP && totP > 0) ? 'Dikirim' : (ord.statusOrder === 'Dikirim' ? 'Diproses' : ord.statusOrder);
+      if (typeof recalculateFloorKPIDynamically === 'function') recalculateFloorKPIDynamically();
+      if (typeof applyFloorFilters === 'function') applyFloorFilters();
+    }
+    showToast((res && res.message) ? res.message : 'Status KIRIM diperbarui.', 'success');
+  }).catch(function(err) {
+    window._itemToggleInFlightCount = Math.max(0, (window._itemToggleInFlightCount || 1) - 1);
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.toggle('active-kirim', isCurrentlyActive);
+      btn.innerText = isCurrentlyActive ? 'TERKIRIM' : 'KIRIM';
+    }
+    if (ord) {
+      ord.statusOrder = prevStatusOrder;
+      ord.itemProgressSummary = prevSummary;
+      if (ord.itemDetail && ord.itemDetail.stageProgress) ord.itemDetail.stageProgress.packing = isCurrentlyActive;
+      if (Array.isArray(ord.allItems) && ord.allItems[0] && ord.allItems[0].stageProgress) ord.allItems[0].stageProgress.packing = isCurrentlyActive;
+      if (typeof recalculateFloorKPIDynamically === 'function') recalculateFloorKPIDynamically();
+      if (typeof applyFloorFilters === 'function') applyFloorFilters();
+    }
+    showToast('Gagal memperbarui status KIRIM: ' + (err && err.message ? err.message : err), 'error');
+  });
+}
+
 function refreshFloorKanban() {
   hideNewOrderRefreshBanner();
   var pendingQueues = [];
