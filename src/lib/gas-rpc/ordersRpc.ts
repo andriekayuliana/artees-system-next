@@ -10,6 +10,7 @@ import {
   logGasActivity,
   getSettingJson,
 } from './context';
+import { buildItemUnitStates } from './productionRpc';
 
 function extractSuratJalanColors(text: string): string {
   const s = String(text || '').toLowerCase();
@@ -176,15 +177,10 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
     } catch {
       sizeBreakdown = { ukuran: it.ukuran || 'L' };
     }
-    let stageProgress = { sublim: false, qc: false, packing: false };
-    try {
-      if (it.stageProgress && it.stageProgress.startsWith('{')) {
-        stageProgress = JSON.parse(it.stageProgress);
-      }
-    } catch {}
+    const parsedUnits = buildItemUnitStates(ord.id, !!ord.desainSent, it, desainMap);
     return {
       itemId: it.id,
-      desainSent: !!(ord.desainSent || desainMap[ord.id + '__' + it.id] || desainMap[ord.id]),
+      desainSent: parsedUnits.unitStates[0]?.desainSent ?? !!(ord.desainSent || desainMap[ord.id + '__' + it.id] || desainMap[ord.id]),
       namaModel: it.namaModel,
       jenisProduk: it.jenisProduk || 'Setelan',
       bawahanType: it.bawahanType || 'Celana Pendek',
@@ -201,7 +197,8 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
       fotoBelakang: it.fotoBelakang || '',
       fotoKerah: it.fotoKerah || '',
       fotoBawah: it.fotoBawah || '',
-      stageProgress,
+      stageProgress: parsedUnits.base,
+      unitStates: parsedUnits.unitStates,
       catatanItem: it.catatanItem || '',
     };
   });
@@ -671,6 +668,9 @@ export async function handleSoftDeleteOrder(orderId: string, alasan: string, tok
 export async function handleUploadOrderPhoto(args: unknown[], cookieUser?: GasUser | null) {
   const [orderId, slotKey, base64Data, mimeType, , token] = args as [string, string, string, string?, string?, string?];
   const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat mengunggah atau mengganti foto pesanan.');
+  }
   if (!orderId || !slotKey || !base64Data) throw new Error('Parameter upload tidak lengkap.');
 
   const dataUri = base64Data.includes(';base64,') ? base64Data : `data:${mimeType || 'image/jpeg'};base64,${base64Data}`;

@@ -59,6 +59,88 @@ async function bumpStageRev() {
   await setSettingJson('WS_REV_STAGE', String(Date.now()));
 }
 
+export type ItemStageFlags = { sublim: boolean; qc: boolean; packing: boolean };
+
+export function parseItemStageUnits(rawStageProgress?: string | null, qtyRaw?: number | null) {
+  const qty = Math.max(1, Number(qtyRaw) || 1);
+  let base: ItemStageFlags = { sublim: false, qc: false, packing: false };
+  let rawUnits: any[] | null = null;
+  try {
+    if (rawStageProgress && rawStageProgress.startsWith('{')) {
+      const parsed = JSON.parse(rawStageProgress);
+      base = {
+        sublim: !!parsed.sublim,
+        qc: !!parsed.qc,
+        packing: !!parsed.packing,
+      };
+      if (Array.isArray(parsed.units)) rawUnits = parsed.units;
+    }
+  } catch {}
+
+  const units: ItemStageFlags[] = [];
+  let sublimCount = 0;
+  let qcCount = 0;
+  let packingCount = 0;
+
+  for (let u = 0; u < qty; u++) {
+    const src = rawUnits && rawUnits[u] ? rawUnits[u] : base;
+    const flags: ItemStageFlags = {
+      sublim: !!src.sublim,
+      qc: !!src.qc,
+      packing: !!src.packing,
+    };
+    if (flags.sublim) sublimCount++;
+    if (flags.qc) qcCount++;
+    if (flags.packing) packingCount++;
+    units.push(flags);
+  }
+
+  return {
+    qty,
+    base,
+    units,
+    counts: {
+      sublim: sublimCount,
+      qc: qcCount,
+      packing: packingCount,
+      any: sublimCount > 0 || qcCount > 0 || packingCount > 0,
+    },
+  };
+}
+
+export function buildItemUnitStates(
+  ordId: string,
+  ordDesainSent: boolean,
+  item: { id: string; totalPcs?: number | null; stageProgress?: string | null },
+  desainMap: Record<string, boolean>,
+) {
+  const parsed = parseItemStageUnits(item.stageProgress, item.totalPcs);
+  const itemLevelFlag = desainMap[`${ordId}__${item.id}`];
+  const orderLevelFlag = ordDesainSent || desainMap[ordId];
+
+  const unitStates = parsed.units.map((flags, u) => {
+    const unitId = `${item.id}__u${u}`;
+    const unitFlag = desainMap[`${ordId}__${unitId}`];
+    const desainSent =
+      unitFlag !== undefined
+        ? !!unitFlag
+        : itemLevelFlag !== undefined
+          ? !!itemLevelFlag
+          : !!orderLevelFlag;
+    return {
+      unitIndex: u,
+      unitId,
+      desainSent,
+      stageProgress: flags,
+    };
+  });
+
+  return {
+    ...parsed,
+    unitStates,
+  };
+}
+
 export async function handleToggleDesainSent(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   const r = (user.role || '').toUpperCase();
@@ -72,8 +154,12 @@ export async function handleToggleDesainSent(payload: any, token?: string | null
 
   const map = await getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {});
   const nextVal = payload?.desainSent !== undefined ? !!payload.desainSent : !map[flagKey];
-  if (nextVal) map[flagKey] = true;
-  else delete map[flagKey];
+  if (itemId) {
+    map[flagKey] = nextVal;
+  } else {
+    if (nextVal) map[flagKey] = true;
+    else delete map[flagKey];
+  }
   await setSettingJson('WORKSHEET_DESAIN_FLAGS_JSON', map);
   if (!itemId) {
     await prisma.order.updateMany({ where: { id: orderId }, data: { desainSent: nextVal } });
@@ -211,10 +297,7 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
 
     const allItems = ord.items.length
       ? ord.items.map((it) => {
-          let stageProgress = { sublim: false, qc: false, packing: false };
-          try {
-            if (it.stageProgress && it.stageProgress.startsWith('{')) stageProgress = JSON.parse(it.stageProgress);
-          } catch {}
+          const parsedUnits = buildItemUnitStates(ord.id, !!ord.desainSent, it, desainMap);
           let ukuranStr = 'Standar';
           if (it.ukuran) {
             try {
@@ -237,7 +320,9 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
             fotoBawah: it.fotoBawah || '',
             totalPcs: it.totalPcs || 1,
             hargaSatuan: it.hargaSatuan || 0,
-            stageProgress,
+            stageProgress: parsedUnits.base,
+            unitStates: parsedUnits.unitStates,
+            unitCounts: parsedUnits.counts,
             catatanItem: it.catatanItem || '',
           };
         })
@@ -256,6 +341,8 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
             totalPcs: 1,
             hargaSatuan: 0,
             stageProgress: { sublim: false, qc: false, packing: false },
+            unitStates: [],
+            unitCounts: { sublim: 0, qc: 0, packing: 0, any: false },
             catatanItem: '',
           },
         ];
@@ -266,10 +353,12 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
     let itemPackingCount = 0;
     let hasItemProgress = false;
     for (const a of allItems) {
-      if (a.stageProgress?.sublim) itemSublimCount++;
-      if (a.stageProgress?.qc) itemQcCount++;
-      if (a.stageProgress?.packing) itemPackingCount++;
-      if (a.stageProgress?.sublim || a.stageProgress?.qc || a.stageProgress?.packing) hasItemProgress = true;
+      itemSublimCount += a.unitCounts ? a.unitCounts.sublim : (a.stageProgress?.sublim ? 1 : 0);
+      itemQcCount += a.unitCounts ? a.unitCounts.qc : (a.stageProgress?.qc ? 1 : 0);
+      itemPackingCount += a.unitCounts ? a.unitCounts.packing : (a.stageProgress?.packing ? 1 : 0);
+      if (a.unitCounts ? a.unitCounts.any : (a.stageProgress?.sublim || a.stageProgress?.qc || a.stageProgress?.packing)) {
+        hasItemProgress = true;
+      }
     }
 
     countTotalOrders++;
@@ -520,7 +609,7 @@ export async function handleCancelShipping(payload: any, token?: string | null, 
 
 export async function handleToggleItemProgress(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
-  const stg = payload?.stage;
+  const stg = payload?.stage as keyof ItemStageFlags;
   if (stg === 'sublim') assertStageRolePermission(user, 'SUBLIM', 'Sublim');
   else if (stg === 'qc') assertStageRolePermission(user, 'QC', 'QC');
   else if (stg === 'packing') assertStageRolePermission(user, 'PACKING', 'Packing & Kirim');
@@ -537,44 +626,55 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
   if (!targetItem && payload.itemIndex !== undefined) targetItem = allItems[payload.itemIndex];
   if (!targetItem) throw new Error('Item pesanan tidak ditemukan.');
 
-  let updatedProg = { sublim: false, qc: false, packing: false } as Record<string, boolean>;
-  try {
-    if (targetItem.stageProgress && targetItem.stageProgress.startsWith('{')) {
-      updatedProg = JSON.parse(targetItem.stageProgress);
-    }
-  } catch {}
-  updatedProg[stg] = !updatedProg[stg];
+  const parsedTarget = parseItemStageUnits(targetItem.stageProgress, targetItem.totalPcs);
+  const unitIdx =
+    payload.unitIndex !== undefined && payload.unitIndex !== null && parsedTarget.qty > 1
+      ? Math.max(0, Math.min(parsedTarget.qty - 1, parseInt(payload.unitIndex, 10) || 0))
+      : 0;
 
+  let toggledUnitProg: ItemStageFlags;
+  let nextJsonPayload: any;
+
+  if (parsedTarget.qty > 1) {
+    const nextUnits = parsedTarget.units.map((u) => ({ ...u }));
+    nextUnits[unitIdx][stg] = !nextUnits[unitIdx][stg];
+    toggledUnitProg = nextUnits[unitIdx];
+    const nextBase: ItemStageFlags = {
+      sublim: nextUnits.every((u) => u.sublim),
+      qc: nextUnits.every((u) => u.qc),
+      packing: nextUnits.every((u) => u.packing),
+    };
+    nextJsonPayload = { ...nextBase, units: nextUnits };
+  } else {
+    const nextSingle: ItemStageFlags = { ...parsedTarget.base, [stg]: !parsedTarget.base[stg] };
+    toggledUnitProg = nextSingle;
+    nextJsonPayload = nextSingle;
+  }
+
+  const nextStageProgressStr = JSON.stringify(nextJsonPayload);
   await prisma.orderItem.update({
     where: { id: targetItem.id },
-    data: { stageProgress: JSON.stringify(updatedProg) },
+    data: { stageProgress: nextStageProgressStr },
   });
 
   let countSublim = 0;
   let countQc = 0;
   let countPacking = 0;
+  let totalUnits = 0;
   for (const it of allItems) {
-    const p =
-      it.id === targetItem.id
-        ? updatedProg
-        : (() => {
-            try {
-              return it.stageProgress?.startsWith('{') ? JSON.parse(it.stageProgress) : { sublim: false, qc: false, packing: false };
-            } catch {
-              return { sublim: false, qc: false, packing: false };
-            }
-          })();
-    if (p.sublim) countSublim++;
-    if (p.qc) countQc++;
-    if (p.packing) countPacking++;
+    const rawStr = it.id === targetItem.id ? nextStageProgressStr : it.stageProgress;
+    const p = parseItemStageUnits(rawStr, it.totalPcs);
+    totalUnits += p.qty;
+    countSublim += p.counts.sublim;
+    countQc += p.counts.qc;
+    countPacking += p.counts.packing;
   }
 
   const now = formatWibDateTime();
   const compactDate = formatWibCompactDate();
-  const totalItems = allItems.length;
 
   if (stg === 'sublim') {
-    const targetSubStatus = countSublim === totalItems && totalItems > 0 ? 'Selesai' : countSublim > 0 ? 'Proses' : 'Belum Mulai';
+    const targetSubStatus = countSublim === totalUnits && totalUnits > 0 ? 'Selesai' : countSublim > 0 ? 'Proses' : 'Belum Mulai';
     await prisma.productionSublim.upsert({
       where: { orderId: ord.id },
       update: {
@@ -599,12 +699,12 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
   if (stg === 'qc') {
     await prisma.productionQC.upsert({
       where: { orderId: ord.id },
-      update: { jmlPeriksa: totalItems, jmlSiapJahit: countQc, tanggal: now },
+      update: { jmlPeriksa: totalUnits, jmlSiapJahit: countQc, tanggal: now },
       create: {
         id: `QC-${compactDate}-${Math.floor(Math.random() * 10000)}`,
         orderId: ord.id,
         itemId: '-',
-        jmlPeriksa: totalItems,
+        jmlPeriksa: totalUnits,
         jmlReject: 0,
         alasanReject: '-',
         jmlSiapJahit: countQc,
@@ -615,15 +715,33 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
     });
   }
 
+  if (stg === 'packing') {
+    if (countPacking === totalUnits && totalUnits > 0 && ord.statusOrder !== 'Dikirim' && ord.statusOrder !== 'Selesai') {
+      await prisma.order.update({ where: { id: ord.id }, data: { statusOrder: 'Dikirim' } });
+    } else if (countPacking < totalUnits && ord.statusOrder === 'Dikirim') {
+      await prisma.order.update({ where: { id: ord.id }, data: { statusOrder: 'Diproses' } });
+    }
+  }
+
   await bumpStageRev();
-  await logGasActivity(user.userId, user.username, 'Checklist Item Baju', 'Produksi', ord.id, stg, updatedProg[stg] ? 'Selesai' : 'Batal', `Progress baju diubah (${stg})`);
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Checklist Item Baju',
+    'Produksi',
+    ord.id,
+    `${stg}${parsedTarget.qty > 1 ? ' #' + (unitIdx + 1) : ''}`,
+    toggledUnitProg[stg] ? 'Selesai' : 'Batal',
+    `Progress baju diubah (${stg})`,
+  );
 
   return {
     success: true,
-    message: `Status ${String(stg).toUpperCase()} baju berhasil diperbarui.`,
+    message: `Status ${String(stg).toUpperCase()}${parsedTarget.qty > 1 ? ' Baju #' + (unitIdx + 1) : ''} berhasil diperbarui.`,
     itemId: targetItem.id,
-    progress: updatedProg,
-    summary: { totalPcs: totalItems, sublimPcs: countSublim, qcPcs: countQc, packingPcs: countPacking },
+    unitIndex: unitIdx,
+    progress: toggledUnitProg,
+    summary: { totalPcs: totalUnits, sublimPcs: countSublim, qcPcs: countQc, packingPcs: countPacking },
   };
 }
 

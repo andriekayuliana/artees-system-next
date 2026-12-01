@@ -8945,22 +8945,49 @@ function renderOrderDetailContent(res) {
             '<div><span style="font-size:11px;color:var(--text-muted);">Status Order</span><br><span class="status-pill sublim">' + statusOrder + '</span></div>' +
           '</div>' +
 
-          // RINCIAN DAFTAR BAJU DENGAN CHECKLIST PROGRES LENGKAP
-          (res.items && res.items.length > 0 ? 
-            '<div style="margin-bottom:20px;">' +
-              '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
-                '<h4 style="font-size:14px;font-weight:800;color:var(--primary);margin:0;">Rincian ' + res.items.length + ' Baju dalam Resi Ini — Checklist Progres Per Baju</h4>' +
+          // RINCIAN DAFTAR BAJU PER PCS DENGAN CHECKLIST PROGRES LENGKAP
+          (function() {
+            var unitRows = [];
+            (items || []).forEach(function(itm, itmIdx) {
+              var qty = Math.max(1, parseInt(itm.totalPcs, 10) || 1);
+              var itmNs = namesets.filter(function(n) { return n.itemId === itm.itemId; });
+              var unitStates = Array.isArray(itm.unitStates) ? itm.unitStates : [];
+              for (var u = 0; u < qty; u++) {
+                var uState = unitStates[u] || {};
+                var uProg = uState.stageProgress || itm.stageProgress || { sublim: false, qc: false, packing: false };
+                var uDesain = (uState.desainSent !== undefined) ? !!uState.desainSent : !!itm.desainSent;
+                var uId = uState.unitId || ((itm.itemId || ('idx_' + itmIdx)) + (qty > 1 ? ('__u' + u) : ''));
+                unitRows.push({
+                  itm: itm,
+                  itmIdx: itmIdx,
+                  unitIdx: u,
+                  isMultiUnit: qty > 1,
+                  ns: itmNs[u] || (qty === 1 ? itmNs[0] : null),
+                  prog: uProg,
+                  desainSent: uDesain,
+                  desainId: uId,
+                  rowKey: (itm.itemId || ('itm_' + itmIdx)) + '_u' + u
+                });
+              }
+            });
+            if (unitRows.length === 0) return '';
+
+            return '<div style="margin-bottom:20px;">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:6px;">' +
+                '<h4 style="font-size:14px;font-weight:800;color:var(--primary);margin:0;">Rincian ' + unitRows.length + ' Baju dalam Resi Ini — Checklist Progres Per PCS</h4>' +
                 '<span style="font-size:11px;color:var(--text-muted);">Klik tombol di tiap baju untuk menandai selesai/batal (Real-time Sync)</span>' +
               '</div>' +
               '<div style="display:grid;grid-template-columns:1fr;gap:10px;max-height:480px;overflow-y:auto;padding-right:6px;">' +
-                res.items.map(function(itm, idx) {
-                  var itmNs = namesets.filter(function(n) { return n.itemId === itm.itemId; });
-                  var nsStr = itmNs.length > 0 ? (itmNs[0].namaPemain + ' • ' + (itmNs[0].nomorPunggung || '-')) : '';
-                  var sizeStr = (itm.sizeBreakdown && itm.sizeBreakdown.ukuran) ? itm.sizeBreakdown.ukuran : (itm.ukuran || 'Size L (Dewasa)');
-                  var prog = itm.stageProgress || { sublim: false, qc: false, packing: false };
-                  var itmKey = itm.itemId || ('itm_' + idx);
+                unitRows.map(function(row, rowIdx) {
+                  var itm = row.itm;
+                  var nsStr = row.ns ? (row.ns.namaPemain + ' • ' + (row.ns.nomorPunggung || '-')) : '';
+                  var sizeStr = (row.ns && row.ns.ukuran) ? row.ns.ukuran : ((itm.sizeBreakdown && itm.sizeBreakdown.ukuran) ? itm.sizeBreakdown.ukuran : (itm.ukuran || 'Size L (Dewasa)'));
+                  var prog = row.prog || { sublim: false, qc: false, packing: false };
+                  var rowKey = row.rowKey;
+                  var showDesainItem = (tipeOrder !== 'Offline') && perms.canSublim;
+                  var itemDesainActive = !!row.desainSent;
 
-                  return '<div class="item-prod-row" id="itemRow_' + itmKey + '" style="background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:14px;box-shadow:0 1px 3px rgba(0,0,0,0.05);">' +
+                  return '<div class="item-prod-row" id="itemRow_' + rowKey + '" style="background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:14px;box-shadow:0 1px 3px rgba(0,0,0,0.05);">' +
                     // Kolom 1: Foto Thumbnail Besar & Zoom
                     '<div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;">' +
                       (itm.fotoDepan ?
@@ -8973,7 +9000,7 @@ function renderOrderDetailContent(res) {
                       // Kolom 2: Info Lengkap Baju
                       '<div style="flex:1;min-width:0;">' +
                         '<div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;flex-wrap:wrap;">' +
-                          '<span style="background:#ede9fe;color:#7c3aed;font-size:10px;font-weight:800;padding:2px 8px;border-radius:4px;">Baju #' + (idx + 1) + '</span> ' +
+                          '<span style="background:#ede9fe;color:#7c3aed;font-size:10px;font-weight:800;padding:2px 8px;border-radius:4px;">Baju #' + (rowIdx + 1) + '</span> ' +
                           '<span style="background:#0f172a;color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:4px;">' + sizeStr + '</span>' +
                           (nsStr ? '<span style="background:#fef9c3;color:#854d0e;font-size:11px;font-weight:800;padding:2px 8px;border-radius:4px;border:1px solid #fef08a;">NAMESET: ' + nsStr + '</span>' : '') +
                         '</div>' +
@@ -8982,43 +9009,38 @@ function renderOrderDetailContent(res) {
                         (itm.catatanItem && itm.catatanItem !== '-' ? '<div style="font-size:11px;color:#1e40af;background:#eff6ff;border:1px solid #bfdbfe;padding:3px 7px;border-radius:4px;margin-top:4px;"><strong>Catatan:</strong> ' + itm.catatanItem + '</div>' : '') +
                       '</div>' +
                     '</div>' +
-                    // Kolom 3: Checklist Progres Per Baju (DESAIN untuk Online Owner/Admin/Sublim + SUBLIM + QC + KIRIM)
+                    // Kolom 3: Checklist Progres Per PCS (DESAIN untuk Online Owner/Admin/Sublim + SUBLIM + QC + KIRIM)
                     '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex-shrink:0;">' +
-                      '<span style="font-size:10px;font-weight:700;color:var(--text-muted);letter-spacing:0.3px;">PROGRES BAJU INI:</span>' +
-                      (function() {
-                        var showDesainItem = (tipeOrder !== 'Offline') && perms.canSublim;
-                        var itemDesainActive = !!itm.desainSent;
-                        var itemDesainId = itm.itemId || ('idx_' + idx);
-                        return '<div class="status-btn-group" style="display:flex;gap:4px;width:' + (showDesainItem ? '295px' : '240px') + ';">' +
-                          (showDesainItem ?
-                            '<button type="button" class="status-toggle-btn ' + (itemDesainActive ? 'active-desain' : '') + '" id="btnDesain_' + itmKey + '" ' +
-                              'onclick="toggleItemDesainSent(this, \'' + ordId + '\', \'' + itemDesainId + '\')">' +
-                              (itemDesainActive ? 'DESAIN OK' : 'DESAIN') +
-                            '</button>'
-                            : '') +
-                          '<button type="button" class="status-toggle-btn ' + (prog.sublim ? 'active-sublim' : '') + '" id="btnSublim_' + itmKey + '" ' +
-                            (perms.canSublim ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'sublim\', ' + idx + ', \'' + itmKey + '\')"' : lockAttr) + '>' +
-                            (prog.sublim ? 'SUBLIM OK' : 'SUBLIM') +
-                          '</button>' +
-                          '<button type="button" class="status-toggle-btn ' + (prog.qc ? 'active-qc' : '') + '" id="btnQc_' + itmKey + '" ' +
-                            (perms.canQc ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'qc\', ' + idx + ', \'' + itmKey + '\')"' : lockAttr) + '>' +
-                            (prog.qc ? 'QC OK' : 'QC') +
-                          '</button>' +
-                          '<button type="button" class="status-toggle-btn ' + (prog.packing ? 'active-kirim' : '') + '" id="btnPacking_' + itmKey + '" ' +
-                            (perms.canPacking ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'packing\', ' + idx + ', \'' + itmKey + '\')"' : lockAttr) + '>' +
-                            (prog.packing ? 'TERKIRIM' : 'KIRIM') +
-                          '</button>' +
-                        '</div>';
-                      })() +
+                      '<span style="font-size:10px;font-weight:700;color:var(--text-muted);letter-spacing:0.3px;">PROGRES BAJU #' + (rowIdx + 1) + ':</span>' +
+                      '<div class="status-btn-group" style="display:flex;gap:4px;width:' + (showDesainItem ? '295px' : '240px') + ';">' +
+                        (showDesainItem ?
+                          '<button type="button" class="status-toggle-btn ' + (itemDesainActive ? 'active-desain' : '') + '" id="btnDesain_' + rowKey + '" ' +
+                            'onclick="toggleItemDesainSent(this, \'' + ordId + '\', \'' + row.desainId + '\')">' +
+                            (itemDesainActive ? 'DESAIN OK' : 'DESAIN') +
+                          '</button>'
+                          : '') +
+                        '<button type="button" class="status-toggle-btn ' + (prog.sublim ? 'active-sublim' : '') + '" id="btnSublim_' + rowKey + '" ' +
+                          (perms.canSublim ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'sublim\', ' + row.itmIdx + ', \'' + rowKey + '\', ' + row.unitIdx + ')"' : lockAttr) + '>' +
+                          (prog.sublim ? 'SUBLIM OK' : 'SUBLIM') +
+                        '</button>' +
+                        '<button type="button" class="status-toggle-btn ' + (prog.qc ? 'active-qc' : '') + '" id="btnQc_' + rowKey + '" ' +
+                          (perms.canQc ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'qc\', ' + row.itmIdx + ', \'' + rowKey + '\', ' + row.unitIdx + ')"' : lockAttr) + '>' +
+                          (prog.qc ? 'QC OK' : 'QC') +
+                        '</button>' +
+                        '<button type="button" class="status-toggle-btn ' + (prog.packing ? 'active-kirim' : '') + '" id="btnPacking_' + rowKey + '" ' +
+                          (perms.canPacking ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'packing\', ' + row.itmIdx + ', \'' + rowKey + '\', ' + row.unitIdx + ')"' : lockAttr) + '>' +
+                          (prog.packing ? 'TERKIRIM' : 'KIRIM') +
+                        '</button>' +
+                      '</div>' +
                     '</div>' +
                   '</div>';
                 }).join('') +
               '</div>' +
-            '</div>' : ''
-          ) +
+            '</div>';
+          })() +
 
-          // 4-SLOT FOTO REFERENSI PRODUK GOOGLE DRIVE UNTUK SATUAN (JIKA ORDER SATUAN)
-          (res.items && res.items.length === 1 ? 
+          // 4-SLOT FOTO REFERENSI PRODUK GOOGLE DRIVE UNTUK SATUAN (Upload & Ganti Foto khusus Owner & Admin)
+          (items && items.length === 1 ? 
             '<div style="margin-bottom:20px;">' +
               '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
                 '<h4 style="font-size:13px;font-weight:700;color:var(--primary);margin:0;display:flex;align-items:center;gap:6px;">' +
@@ -9027,10 +9049,10 @@ function renderOrderDetailContent(res) {
                 '<small style="color:var(--text-muted);">Klik gambar untuk perbesar</small>' +
               '</div>' +
               '<div class="photo-upload-grid">' +
-                renderPhotoSlot(ordId, 'fotoDepan', '1. Jersey Depan', fotoDepan) +
-                renderPhotoSlot(ordId, 'fotoBelakang', '2. Jersey Belakang', fotoBelakang) +
-                renderPhotoSlot(ordId, 'fotoKerah', '3. Model Kerah', fotoKerah) +
-                renderPhotoSlot(ordId, 'fotoBawah', '4. Model Celana/Bawah', fotoBawah) +
+                renderPhotoSlot(ordId, 'fotoDepan', '1. Jersey Depan', fotoDepan, perms.canSeeFinance) +
+                renderPhotoSlot(ordId, 'fotoBelakang', '2. Jersey Belakang', fotoBelakang, perms.canSeeFinance) +
+                renderPhotoSlot(ordId, 'fotoKerah', '3. Model Kerah', fotoKerah, perms.canSeeFinance) +
+                renderPhotoSlot(ordId, 'fotoBawah', '4. Model Celana/Bawah', fotoBawah, perms.canSeeFinance) +
               '</div>' +
             '</div>' : ''
           ) +
@@ -9060,7 +9082,7 @@ function renderOrderDetailContent(res) {
     openModal(content);
 }
 
-function renderPhotoSlot(orderId, slotKey, title, imgUrl) {
+function renderPhotoSlot(orderId, slotKey, title, imgUrl, canEditPhotos) {
   var hasImg = (imgUrl && imgUrl.trim() !== '' && imgUrl !== '-');
   var thumbHtml = hasImg 
     ? buildArteesImgTag(imgUrl, title, 'w480', 'onclick="openLightbox(\'' + imgUrl + '\', \'' + title + '\')"')
@@ -9075,16 +9097,24 @@ function renderPhotoSlot(orderId, slotKey, title, imgUrl) {
       '<div class="photo-thumb-container" id="thumbContainer_' + slotKey + '">' +
         thumbHtml +
       '</div>' +
-      '<div class="photo-slot-actions">' +
-        '<input type="file" id="fileInput_' + slotKey + '" accept="image/*" style="display:none;" onchange="handlePhotoFileSelected(event, \'' + orderId + '\', \'' + slotKey + '\', \'' + title + '\')">' +
-        '<button type="button" class="btn btn-secondary btn-sm" style="width:100%;font-size:11px;" onclick="document.getElementById(\'fileInput_' + slotKey + '\').click()">' +
-          (hasImg ? 'Ganti Foto' : '+ Upload GDrive') +
-        '</button>' +
-      '</div>' +
+      (canEditPhotos ?
+        '<div class="photo-slot-actions">' +
+          '<input type="file" id="fileInput_' + slotKey + '" accept="image/*" style="display:none;" onchange="handlePhotoFileSelected(event, \'' + orderId + '\', \'' + slotKey + '\', \'' + title + '\')">' +
+          '<button type="button" class="btn btn-secondary btn-sm" style="width:100%;font-size:11px;" onclick="document.getElementById(\'fileInput_' + slotKey + '\').click()">' +
+            (hasImg ? 'Ganti Foto' : '+ Upload GDrive') +
+          '</button>' +
+        '</div>'
+        : ''
+      ) +
     '</div>';
 }
 
 function handlePhotoFileSelected(e, orderId, slotKey, title) {
+  if (!getStagePermissions().canSeeFinance) {
+    showToast('Akses ditolak: Hanya Owner dan Admin yang dapat mengubah atau mengunggah foto.', 'error');
+    if (e && e.target) e.target.value = '';
+    return;
+  }
   var file = e.target.files[0];
   if (!file) return;
 
@@ -9265,6 +9295,74 @@ function handleFloorToggleDesain(btn, orderId, nomorOrder) {
   });
 }
 
+function toggleItemProgressStage(orderId, noOrder, itemId, stage, itemIdx, rowKey, unitIdx) {
+  var perms = getStagePermissions();
+  var stageCfg = {
+    sublim: { allowed: perms.canSublim, btnPrefix: 'btnSublim_', activeClass: 'active-sublim', labelOn: 'SUBLIM OK', labelOff: 'SUBLIM', errRole: 'Operator Printing/Sublim' },
+    qc: { allowed: perms.canQc, btnPrefix: 'btnQc_', activeClass: 'active-qc', labelOn: 'QC OK', labelOff: 'QC', errRole: 'Petugas QC' },
+    packing: { allowed: perms.canPacking, btnPrefix: 'btnPacking_', activeClass: 'active-kirim', labelOn: 'TERKIRIM', labelOff: 'KIRIM', errRole: 'Bagian Packing & Kirim' }
+  }[stage];
+  if (!stageCfg) return;
+  if (!stageCfg.allowed) {
+    showToast('Akses ditolak: Hanya Owner, Admin, atau ' + stageCfg.errRole + ' yang dapat mengubah tahap ini.', 'error');
+    return;
+  }
+
+  var btn = document.getElementById(stageCfg.btnPrefix + rowKey);
+  var wasActive = btn ? btn.classList.contains(stageCfg.activeClass) : false;
+  var nextActive = !wasActive;
+
+  if (btn) {
+    btn.classList.toggle(stageCfg.activeClass, nextActive);
+    btn.innerText = nextActive ? stageCfg.labelOn : stageCfg.labelOff;
+  }
+
+  callBackend('apiToggleItemProgress', {
+    orderId: orderId,
+    nomorOrder: noOrder,
+    itemId: itemId,
+    stage: stage,
+    itemIndex: itemIdx,
+    unitIndex: unitIdx
+  }).then(function(res) {
+    if (window.rawFloorOrders && Array.isArray(window.rawFloorOrders)) {
+      var ordObj = window.rawFloorOrders.find(function(x) { return x.orderId === orderId || x.nomorOrder === noOrder; });
+      if (ordObj) {
+        var targetItem = (ordObj.allItems || [])[itemIdx];
+        if (targetItem) {
+          if (Array.isArray(targetItem.unitStates) && targetItem.unitStates[unitIdx || 0]) {
+            targetItem.unitStates[unitIdx || 0].stageProgress = res.progress || Object.assign({}, targetItem.unitStates[unitIdx || 0].stageProgress, (function() { var o = {}; o[stage] = nextActive; return o; })());
+          }
+          if (!targetItem.stageProgress) targetItem.stageProgress = { sublim: false, qc: false, packing: false };
+          if ((targetItem.totalPcs || 1) <= 1) targetItem.stageProgress[stage] = nextActive;
+        }
+        if (res && res.summary) {
+          ordObj.itemProgressSummary = {
+            hasProgress: (res.summary.sublimPcs > 0 || res.summary.qcPcs > 0 || res.summary.packingPcs > 0),
+            sublimCount: res.summary.sublimPcs,
+            qcCount: res.summary.qcPcs,
+            packingCount: res.summary.packingPcs
+          };
+          if (stage === 'packing') {
+            if (res.summary.packingPcs >= (ordObj.totalPcs || 1) && (ordObj.totalPcs || 1) > 0) ordObj.statusOrder = 'Dikirim';
+            else if (ordObj.statusOrder === 'Dikirim') ordObj.statusOrder = 'Diproses';
+          }
+        }
+      }
+      if (typeof applyFloorFilters === 'function' && document.getElementById('floorCardsContainer')) {
+        applyFloorFilters();
+      }
+    }
+    showToast((res && res.message) ? res.message : 'Status baju diperbarui.', 'success');
+  }).catch(function(err) {
+    if (btn) {
+      btn.classList.toggle(stageCfg.activeClass, wasActive);
+      btn.innerText = wasActive ? stageCfg.labelOn : stageCfg.labelOff;
+    }
+    showToast('Gagal memperbarui status baju: ' + (err && err.message ? err.message : err), 'error');
+  });
+}
+
 function toggleItemDesainSent(btn, orderId, itemId) {
   if (!getStagePermissions().canSublim) {
     showToast('Akses ditolak: Hanya Owner, Admin, atau Operator Printing/Sublim yang dapat menandai desain.', 'error');
@@ -9282,6 +9380,18 @@ function toggleItemDesainSent(btn, orderId, itemId) {
   }
 
   callBackend('apiToggleDesainSent', { orderId: orderId, itemId: itemId, desainSent: newActive }).then(function(res) {
+    if (window.rawFloorOrders && Array.isArray(window.rawFloorOrders)) {
+      var ordObj = window.rawFloorOrders.find(function(x) { return x.orderId === orderId; });
+      if (ordObj && Array.isArray(ordObj.allItems)) {
+        ordObj.allItems.forEach(function(it) {
+          if (Array.isArray(it.unitStates)) {
+            it.unitStates.forEach(function(us) {
+              if (us.unitId === itemId || it.itemId === itemId) us.desainSent = newActive;
+            });
+          }
+        });
+      }
+    }
     showToast(res.message, 'success');
   }).catch(function(err) {
     if (isCurrentlyActive) {
