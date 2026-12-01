@@ -11957,17 +11957,16 @@ function printSuratJalan(noSJ) {
 
   var minRows = 9;
   var groupedLines = aggregateSuratJalanRows(sj.lines || [], function(ln) {
-    return [ln.material || '-', ln.lengan || '-', ln.ukuran || '-', ln.warnaAuto || '-', ln.keteranganUrgent || ''].join('|');
+    return [ln.namaModel || '-', ln.material || '-', ln.lengan || '-', ln.ukuran || '-', ln.warnaAuto || '-'].join('|');
   }, 'jmlKirim');
   var dataRowsHtml = groupedLines.map(function(ln) {
-    var urg = ln.keteranganUrgent === 'URGENT' ? '<strong style="color:#dc2626;letter-spacing:0.5px;">URGENT</strong>' : '';
     return '<tr>' +
+      '<td style="font-weight:600;">' + (ln.namaModel || '-') + '</td>' +
       '<td>' + (ln.material || '-') + '</td>' +
       '<td style="text-align:center;font-weight:600;">' + (ln.lengan || '-') + '</td>' +
       '<td style="text-align:center;font-weight:700;">' + (ln.ukuran || '-') + '</td>' +
       '<td style="text-align:center;font-weight:700;">' + (ln.jmlKirim || 0) + '</td>' +
       '<td style="text-align:center;font-weight:600;">' + (ln.warnaAuto || '-') + '</td>' +
-      '<td style="text-align:center;">' + urg + '</td>' +
     '</tr>';
   }).join('');
 
@@ -12057,12 +12056,12 @@ function printSuratJalan(noSJ) {
       '<div class="sj-table-wrap">' +
         '<table class="sj-tbl">' +
           '<thead><tr>' +
+            '<th style="width:24%;">MODEL JERSEY</th>' +
             '<th style="width:20%;">BAHAN</th>' +
             '<th style="width:16%;">LENGAN</th>' +
-            '<th style="width:11%;">SIZE</th>' +
+            '<th style="width:12%;">SIZE</th>' +
             '<th style="width:11%;">QUANTITY</th>' +
-            '<th style="width:21%;">WARNA</th>' +
-            '<th style="width:21%;">KETERANGAN</th>' +
+            '<th style="width:17%;">WARNA</th>' +
           '</tr></thead>' +
           '<tbody>' + dataRowsHtml + emptyRowsHtml + '</tbody>' +
         '</table>' +
