@@ -10704,6 +10704,7 @@ function applyOnlineWorksheetDelta(evt) {
     (ord.allItems || []).forEach(applyItemProg);
     applyItemProg(ord.itemDetail);
     if (p.summary) ord.itemProgressSummary = p.summary;
+    if (p.statusOrder) ord.statusOrder = p.statusOrder;
   }
 
   scheduleFloorDeltaRender();

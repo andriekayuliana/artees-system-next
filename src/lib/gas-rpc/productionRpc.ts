@@ -749,6 +749,106 @@ export async function handleCancelShipping(payload: any, token?: string | null, 
   return { success: true, message: 'Status pengiriman berhasil dibatalkan. Pesanan dikembalikan ke Diproses.' };
 }
 
+const AUTO_KIRIM_PACKING_PREFIX = '[AUTO_KIRIM_PACKING]';
+
+type PrismaTx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+/**
+ * Automatically completes or reverts Konveksi Surat Jalan return records for an order
+ * when all units of that order are marked KIRIM (packing) or later unchecked.
+ */
+async function syncKonveksiSuratJalanOnPackingToggle(
+  tx: PrismaTx,
+  opts: {
+    orderId: string;
+    countPacking: number;
+    totalUnits: number;
+    actorName: string;
+    todayStr: string;
+    jamStr: string;
+    compactDate: string;
+  },
+): Promise<{ sjAutoCompletedPcs: number; sjAutoRevertedPcs: number; sjNumbers: string[] }> {
+  let sjAutoCompletedPcs = 0;
+  let sjAutoRevertedPcs = 0;
+  const sjSet = new Set<string>();
+
+  if (opts.countPacking === opts.totalUnits && opts.totalUnits > 0) {
+    const kirimRows = await tx.konveksiKirim.findMany({
+      where: { orderId: opts.orderId },
+      orderBy: { tanggal: 'asc' },
+    });
+    if (kirimRows.length === 0) {
+      return { sjAutoCompletedPcs: 0, sjAutoRevertedPcs: 0, sjNumbers: [] };
+    }
+
+    const existingReturns = await tx.konveksiKembali.findMany({
+      where: { orderId: opts.orderId },
+      select: { kirimId: true, jmlKembali: true },
+    });
+    const prevSumByKirim: Record<string, number> = {};
+    for (const r of existingReturns) {
+      prevSumByKirim[r.kirimId] = (prevSumByKirim[r.kirimId] || 0) + (r.jmlKembali || 0);
+    }
+
+    for (let i = 0; i < kirimRows.length; i++) {
+      const kirim = kirimRows[i];
+      const prevSum = prevSumByKirim[kirim.id] || 0;
+      const actualSisa = Math.max(0, (kirim.jmlKirim || 0) - prevSum);
+      if (actualSisa <= 0) continue;
+
+      const tarif = kirim.tarifPcs || 0;
+      await tx.konveksiKembali.create({
+        data: {
+          id: `KMB-AUTO-${opts.compactDate}-${Date.now().toString().slice(-4)}-${makeRand3()}-${i}`,
+          kirimId: kirim.id,
+          orderId: opts.orderId,
+          tanggal: opts.todayStr,
+          jam: opts.jamStr,
+          jmlKembali: actualSisa,
+          biayaAktual: actualSisa * tarif,
+          sisaBelum: 0,
+          penerima: opts.actorName,
+          catatan: `${AUTO_KIRIM_PACKING_PREFIX} Lengkap otomatis dari tombol KIRIM`,
+        },
+      });
+      sjAutoCompletedPcs += actualSisa;
+      if (kirim.noSuratJalan) sjSet.add(kirim.noSuratJalan);
+    }
+  } else {
+    const autoRows = await tx.konveksiKembali.findMany({
+      where: {
+        orderId: opts.orderId,
+        catatan: { startsWith: AUTO_KIRIM_PACKING_PREFIX },
+      },
+    });
+    if (autoRows.length > 0) {
+      const kirimIds = Array.from(new Set(autoRows.map((r) => r.kirimId)));
+      const kirimRows = await tx.konveksiKirim.findMany({
+        where: { id: { in: kirimIds } },
+      });
+      if (kirimRows.some((k) => (k.catatan || '').includes('[LUNAS:'))) {
+        throw new Error(
+          'Tidak dapat membatalkan tombol KIRIM karena Surat Jalan Konveksi pesanan ini sudah masuk Invoice Lunas.',
+        );
+      }
+      await tx.konveksiKembali.deleteMany({
+        where: { id: { in: autoRows.map((r) => r.id) } },
+      });
+      sjAutoRevertedPcs = autoRows.reduce((s, r) => s + (r.jmlKembali || 0), 0);
+      for (const k of kirimRows) {
+        if (k.noSuratJalan) sjSet.add(k.noSuratJalan);
+      }
+    }
+  }
+
+  return {
+    sjAutoCompletedPcs,
+    sjAutoRevertedPcs,
+    sjNumbers: Array.from(sjSet),
+  };
+}
+
 export async function handleToggleItemProgress(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   const stg = payload?.stage as keyof ItemStageFlags;
@@ -869,12 +969,26 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
       });
     }
 
+    let nextStatusOrder = ordHeader.statusOrder;
+    let sjAutoSync = { sjAutoCompletedPcs: 0, sjAutoRevertedPcs: 0, sjNumbers: [] as string[] };
     if (stg === 'packing') {
       if (countPacking === totalUnits && totalUnits > 0 && ordHeader.statusOrder !== 'Dikirim' && ordHeader.statusOrder !== 'Selesai') {
         await tx.order.update({ where: { id: ordHeader.id }, data: { statusOrder: 'Dikirim' } });
+        nextStatusOrder = 'Dikirim';
       } else if (countPacking < totalUnits && ordHeader.statusOrder === 'Dikirim') {
         await tx.order.update({ where: { id: ordHeader.id }, data: { statusOrder: 'Diproses' } });
+        nextStatusOrder = 'Diproses';
       }
+
+      sjAutoSync = await syncKonveksiSuratJalanOnPackingToggle(tx, {
+        orderId: ordHeader.id,
+        countPacking,
+        totalUnits,
+        actorName: user.namaLengkap,
+        todayStr: formatWibDateOnly(),
+        jamStr: formatWibTimeOnly().slice(0, 5),
+        compactDate,
+      });
     }
 
     return {
@@ -887,6 +1001,8 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
       countSublim,
       countQc,
       countPacking,
+      nextStatusOrder,
+      sjAutoSync,
     };
   });
 
@@ -902,6 +1018,7 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
       itemId: txResult.targetItemId,
       unitIndex: txResult.unitIdx,
       progress: txResult.toggledUnitProg,
+      statusOrder: txResult.nextStatusOrder,
       summary: {
         totalPcs: txResult.totalUnits,
         sublimCount: txResult.countSublim,
@@ -919,12 +1036,23 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
     txResult.ordId,
     `${stg}${txResult.qty > 1 ? ' #' + (txResult.unitIdx + 1) : ''}`,
     txResult.toggledUnitProg[stg] ? 'Selesai' : 'Batal',
-    `Progress baju diubah (${stg})`,
+    txResult.sjAutoSync.sjAutoCompletedPcs > 0
+      ? `Progress baju diubah (${stg}) • Auto Lengkap SJ ${txResult.sjAutoSync.sjNumbers.join(', ')} (${txResult.sjAutoSync.sjAutoCompletedPcs} PCS)`
+      : txResult.sjAutoSync.sjAutoRevertedPcs > 0
+        ? `Progress baju diubah (${stg}) • Batal Auto Lengkap SJ ${txResult.sjAutoSync.sjNumbers.join(', ')} (${txResult.sjAutoSync.sjAutoRevertedPcs} PCS)`
+        : `Progress baju diubah (${stg})`,
   );
+
+  let statusMsg = `Status ${String(stg).toUpperCase()}${txResult.qty > 1 ? ' Baju #' + (txResult.unitIdx + 1) : ''} berhasil diperbarui.`;
+  if (txResult.sjAutoSync.sjAutoCompletedPcs > 0) {
+    statusMsg += ` Surat Jalan ${txResult.sjAutoSync.sjNumbers.join(', ')} otomatis ✅ Lengkap (${txResult.sjAutoSync.sjAutoCompletedPcs} PCS).`;
+  } else if (txResult.sjAutoSync.sjAutoRevertedPcs > 0) {
+    statusMsg += ` Penerimaan otomatis Surat Jalan ${txResult.sjAutoSync.sjNumbers.join(', ')} ikut dibatalkan.`;
+  }
 
   return {
     success: true,
-    message: `Status ${String(stg).toUpperCase()}${txResult.qty > 1 ? ' Baju #' + (txResult.unitIdx + 1) : ''} berhasil diperbarui.`,
+    message: statusMsg,
     itemId: txResult.targetItemId,
     unitIndex: txResult.unitIdx,
     progress: txResult.toggledUnitProg,
