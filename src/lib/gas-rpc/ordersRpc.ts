@@ -337,10 +337,10 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
   const itemsToSave: any[] = isEdit && payload.preserveItems ? [] : Array.isArray(payload.items) ? [...payload.items] : [];
   if (itemsToSave.length === 0 && !(isEdit && payload.preserveItems)) {
     itemsToSave.push({
-      namaModel: payload.namaModel || (payload.tipeOrder === 'Online' ? 'Jersey Custom Online' : 'Setelan Jersey Tim Pro'),
+      namaModel: payload.namaModel || (payload.tipeOrder === 'Online' ? 'Jersey Custom Online' : 'Jersey Custom'),
       jenisProduk: payload.jenisProduk || (payload.tipeOrder === 'Online' ? 'Satuan' : 'Setelan Jersey + Celana'),
       bawahanType: payload.bawahanType || 'Celana Pendek',
-      materialKain: payload.materialKain || 'Milano Dryfit Premium 160gsm',
+      materialKain: payload.materialKain || 'Milano',
       modelLengan: payload.modelLengan || 'Pendek',
       modelKerah: payload.modelKerah || 'V-Neck Kerah Belah',
       modelBawah: payload.modelBawah || 'Standar',
@@ -399,7 +399,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
       namaModel: it.namaModel || 'Jersey Custom',
       jenisProduk: it.jenisProduk || 'Setelan',
       bawahanType: it.bawahanType || 'Celana Pendek',
-      materialKain: it.materialKain || 'Milano Dryfit Premium 160gsm',
+      materialKain: it.materialKain || 'Milano',
       modelLengan: it.modelLengan || 'Pendek',
       modelKerah: it.modelKerah || 'V-Neck Kerah Belah',
       modelBawah: it.modelBawah || 'Standar',

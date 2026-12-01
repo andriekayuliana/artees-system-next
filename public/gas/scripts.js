@@ -7640,9 +7640,12 @@ function openOrderModal(tipeOrder, editData) {
   window.currentOrderTipe = tipeOrder || (editOrd && editOrd.tipeOrder) || 'Online';
   var today = new Date().toISOString().split('T')[0];
 
-  var defInitModel = (window.cachedMasterModels && window.cachedMasterModels.length > 0)
-    ? window.cachedMasterModels[0].namaModel
-    : 'Setelan Jersey Tim Pro';
+  var validInitModels = (!isMakloon && typeof getPricelistModels === 'function') ? getPricelistModels() : [];
+  var defInitModel = validInitModels.length > 0
+    ? validInitModels[0]
+    : ((window.cachedMasterModels && window.cachedMasterModels.length > 0)
+      ? window.cachedMasterModels[0].namaModel
+      : 'Jersey Print Depan');
 
   // Inisialisasi item baju (dari data edit atau 1 item awal)
   if (isEditMode && editData.items && editData.items.length > 0) {
@@ -7652,7 +7655,7 @@ function openOrderModal(tipeOrder, editData) {
       return {
         id: Date.now() + idx + Math.random(),
         namaModel: itm.namaModel || defInitModel,
-        materialKain: itm.materialKain || itm.material || 'Milano Dryfit Premium 160gsm',
+        materialKain: itm.materialKain || itm.material || 'Milano',
         ukuran: (itm.sizeBreakdown && itm.sizeBreakdown.ukuran) ? itm.sizeBreakdown.ukuran : (itm.ukuran && itm.ukuran !== '{}' ? itm.ukuran : 'L (Dewasa)'),
         lengan: itm.modelLengan || 'Pendek',
         customAddons: (function() {
@@ -7679,7 +7682,7 @@ function openOrderModal(tipeOrder, editData) {
       {
         id: Date.now(),
         namaModel: isMakloon ? 'Setelan' : defInitModel,
-        materialKain: isMakloon ? '' : 'Milano Dryfit Premium 160gsm',
+        materialKain: isMakloon ? '' : 'Milano',
         ukuran: 'L (Dewasa)',
         lengan: isMakloon ? '-' : 'Pendek',
         customAddons: [],
@@ -7789,7 +7792,7 @@ function openOrderModal(tipeOrder, editData) {
                 '<div>' +
                   '<label style="font-size:12px;font-weight:600;">Bahan Utama Kain (Sinkron Master Pricelist) *</label>' +
                   '<select id="ordMaterialKain" class="select-control" style="width:100%;" onchange="updateDefaultMaterial(this.value)">' +
-                    '<option value="Milano Dryfit Premium 160gsm">Milano Dryfit Premium 160gsm</option>' +
+                    '<option value="Milano">Milano</option>' +
                   '</select>' +
                 '</div>' +
                 '<div>' +
@@ -7953,6 +7956,32 @@ function getPricelistModels() {
   return list;
 }
 
+function prioritizeDefaultMilano(list) {
+  if (!Array.isArray(list)) return ['Milano'];
+  var out = [];
+  var seen = {};
+  for (var i = 0; i < list.length; i++) {
+    var val = String(list[i] || '').trim();
+    if (!val) continue;
+    var low = val.toLowerCase();
+    if (low === 'milano dryfit premium 160gsm') continue;
+    if (!seen[low]) {
+      seen[low] = true;
+      out.push(val);
+    }
+  }
+  var mIdx = -1;
+  for (var j = 0; j < out.length; j++) {
+    if (out[j].toLowerCase() === 'milano') { mIdx = j; break; }
+  }
+  if (mIdx > 0) {
+    var milanoVal = out.splice(mIdx, 1)[0];
+    out.unshift(milanoVal);
+  }
+  if (out.length === 0) out.push('Milano');
+  return out;
+}
+
 function getAllPricelistMaterials() {
   var rules = window.cachedPricelistRules || [];
   var seen = {};
@@ -7960,12 +7989,13 @@ function getAllPricelistMaterials() {
   for (var i = 0; i < rules.length; i++) {
     var b = String(rules[i].bahanKain || '').trim();
     if (!b || b.toLowerCase() === 'semua bahan' || b.toLowerCase() === 'semua') continue;
+    if (b.toLowerCase() === 'milano dryfit premium 160gsm') continue;
     if (!seen[b.toLowerCase()]) {
       seen[b.toLowerCase()] = true;
       list.push(b);
     }
   }
-  return list;
+  return prioritizeDefaultMilano(list);
 }
 
 function getPricelistMaterialsForModel(namaModel) {
@@ -7985,6 +8015,7 @@ function getPricelistMaterialsForModel(namaModel) {
       hasAllBahanRule = true;
       continue;
     }
+    if (bl === 'milano dryfit premium 160gsm') continue;
     if (b && !seen[bl]) {
       seen[bl] = true;
       list.push(b);
@@ -8002,18 +8033,18 @@ function getPricelistMaterialsForModel(namaModel) {
     }
   }
 
-  if (list.length === 0) {
-    list.push('Milano Dryfit Premium 160gsm');
-  }
-  return list;
+  return prioritizeDefaultMilano(list);
 }
 
 function populateOrderMaterialHeaderSelect() {
   var sel = document.getElementById('ordMaterialKain');
   if (!sel) return;
   var mats = getAllPricelistMaterials();
-  if (mats.length === 0) mats = ['Milano Dryfit Premium 160gsm'];
+  if (mats.length === 0) mats = ['Milano'];
   var cur = sel.value;
+  if (!cur || mats.indexOf(cur) === -1) {
+    cur = mats.indexOf('Milano') !== -1 ? 'Milano' : mats[0];
+  }
   var html = '';
   for (var i = 0; i < mats.length; i++) {
     var esc = mats[i].replace(/"/g, '&quot;');
@@ -8024,8 +8055,11 @@ function populateOrderMaterialHeaderSelect() {
 
 function buildPricelistModelOptions(selectedName) {
   var models = getPricelistModels();
+  if (models.length === 0 && window.cachedMasterModels && window.cachedMasterModels.length > 0) {
+    models = window.cachedMasterModels.map(function(x) { return x.namaModel; }).filter(Boolean);
+  }
   if (models.length === 0) {
-    models = ['Setelan Jersey Tim Pro', 'Jersey V-Neck Pendek', 'Jersey Kerah Wangky', 'Jersey Lengan Panjang', 'Jersey Kiper Padded', 'Celana Printing'];
+    models = ['Jersey Print Depan'];
   }
   return models.map(function(m) {
     var sel = (m === selectedName) ? ' selected' : '';
@@ -8405,10 +8439,10 @@ function renderOrderItemsList() {
 
 function addOrderItem() {
   var validModels = (typeof getPricelistModels === 'function') ? getPricelistModels() : [];
-  var defModel = validModels.length > 0 ? validModels[0] : 'Setelan Jersey Tim Pro';
-  var validMats = (typeof getPricelistMaterialsForModel === 'function') ? getPricelistMaterialsForModel(defModel) : ['Milano Dryfit Premium 160gsm'];
+  var defModel = validModels.length > 0 ? validModels[0] : 'Jersey Print Depan';
+  var validMats = (typeof getPricelistMaterialsForModel === 'function') ? getPricelistMaterialsForModel(defModel) : ['Milano'];
   var headerMat = document.getElementById('ordMaterialKain') ? document.getElementById('ordMaterialKain').value : '';
-  var defMaterial = (headerMat && validMats.indexOf(headerMat) !== -1) ? headerMat : validMats[0];
+  var defMaterial = (headerMat && validMats.indexOf(headerMat) !== -1) ? headerMat : (validMats.indexOf('Milano') !== -1 ? 'Milano' : validMats[0]);
   var defHarga = (typeof computeAutoPricelistPrice === 'function') ? (computeAutoPricelistPrice(defModel, defMaterial, 'L (Dewasa)') || 125000) : 125000;
   window.currentOrderItems.push({
     id: Date.now() + Math.random(),
@@ -8673,7 +8707,7 @@ function handleSaveOrder(e, tipeOrder, editOrderId) {
   e.preventDefault();
   var btn = document.getElementById('btnSaveOrderSubmit');
 
-  var defMaterial = document.getElementById('ordMaterialKain') ? document.getElementById('ordMaterialKain').value : 'Milano Dryfit Premium 160gsm';
+  var defMaterial = document.getElementById('ordMaterialKain') ? document.getElementById('ordMaterialKain').value : 'Milano';
   var mpFee = parseFloat(document.getElementById('ordBiayaAdminMp') ? document.getElementById('ordBiayaAdminMp').value : 0) || 0;
 
   var itemsPayload = [];
@@ -9902,6 +9936,11 @@ function initRealtimeSyncWatcher() {
             changed = true;
             break;
           }
+        }
+        if ((domains.master || '0') !== (window._lastSyncDomains.master || '0')) {
+          window.cachedPricelistRules = null;
+          window.cachedMasterModels = null;
+          window._pricelistLoadedAt = 0;
         }
         window._lastSyncOrderRev = status.orderRev;
         window._lastSyncStageRev = status.stageRev;
@@ -12520,11 +12559,12 @@ function openImportOrderExcelModal() {
 }
 
 function downloadOrderExcelTemplate() {
+  var defMdl = (typeof getPricelistModels === 'function' && getPricelistModels().length > 0) ? getPricelistModels()[0] : 'Jersey Print Depan';
   var csv = '\uFEFFsep=;\n' +
     'Model Jersey;Bahan Kain;Ukuran;Lengan;Nama Pemain;No Punggung;Harga\n' +
-    'Setelan Jersey Tim Pro;Milano Dryfit Premium 160gsm;L (Dewasa);Pendek;BUDI;10;\n' +
-    'Setelan Jersey Tim Pro;Milano Dryfit Premium 160gsm;XL (Dewasa);Pendek;ANDI;7;\n' +
-    'Setelan Jersey Tim Pro;Milano Dryfit Premium 160gsm;XXL (Dewasa);Panjang;RUDI;1;\n';
+    defMdl + ';Milano;L (Dewasa);Pendek;BUDI;10;\n' +
+    defMdl + ';Milano;XL (Dewasa);Pendek;ANDI;7;\n' +
+    defMdl + ';Milano;XXL (Dewasa);Panjang;RUDI;1;\n';
   var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   var url = URL.createObjectURL(blob);
   var a = document.createElement('a');
@@ -12604,8 +12644,8 @@ function processImportOrderExcel() {
     return;
   }
 
-  var defMaterial = document.getElementById('ordMaterialKain') ? document.getElementById('ordMaterialKain').value : 'Milano Dryfit Premium 160gsm';
-  var defModel = (window.cachedMasterModels && window.cachedMasterModels.length > 0) ? window.cachedMasterModels[0].namaModel : 'Setelan Jersey Tim Pro';
+  var defMaterial = document.getElementById('ordMaterialKain') ? document.getElementById('ordMaterialKain').value : 'Milano';
+  var defModel = (typeof getPricelistModels === 'function' && getPricelistModels().length > 0) ? getPricelistModels()[0] : ((window.cachedMasterModels && window.cachedMasterModels.length > 0) ? window.cachedMasterModels[0].namaModel : 'Jersey Print Depan');
 
   var lines = raw.split(/\r?\n/);
   var parsedItems = [];

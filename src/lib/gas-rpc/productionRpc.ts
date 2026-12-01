@@ -1103,12 +1103,6 @@ async function ensurePricelistSeeds() {
   const count = await prisma.pricelistRule.count();
   if (count > 0) return;
   const seeds = [
-    ['PRC-001', 'Setelan Jersey Tim Pro', 'Milano Dryfit Premium 160gsm', 'Semua Standar (XS-L)', 135000],
-    ['PRC-002', 'Jersey V-Neck Pendek', 'Milano Dryfit Premium 160gsm', 'Semua Standar (XS-L)', 110000],
-    ['PRC-003', 'Jersey Kerah Wangky', 'Milano Dryfit Premium 160gsm', 'Semua Standar (XS-L)', 125000],
-    ['PRC-004', 'Jersey Lengan Panjang', 'Milano Dryfit Premium 160gsm', 'Semua Standar (XS-L)', 125000],
-    ['PRC-005', 'Jersey Kiper Padded', 'Milano Dryfit Premium 160gsm', 'Semua Standar (XS-L)', 145000],
-    ['PRC-006', 'Celana Printing', 'Milano Dryfit Premium 160gsm', 'Semua Standar (XS-L)', 65000],
     ['PRC-007', 'Semua Model', 'Semua Bahan', 'XXL (Dewasa)', 10000],
     ['PRC-008', 'Semua Model', 'Semua Bahan', '3XL (Dewasa)', 15000],
     ['PRC-009', 'Semua Model', 'Semua Bahan', '4XL (Dewasa)', 20000],

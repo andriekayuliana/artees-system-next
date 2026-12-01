@@ -451,8 +451,15 @@ export async function POST(req: Request) {
     }
     stats.rejectReports = rejData.length;
 
+    const LEGACY_DELETED_PRC_IDS = new Set(['PRC-001', 'PRC-002', 'PRC-003', 'PRC-004', 'PRC-005', 'PRC-006']);
+    const existingPrcDeleted = await prisma.pricelistRule.findMany({
+      where: { id: { in: Array.from(LEGACY_DELETED_PRC_IDS) }, catatan: 'Dihapus' },
+      select: { id: true },
+    });
+    const skipPrcIds = new Set(existingPrcDeleted.map((x) => x.id));
+
     const prcData = (sh.pricelist || [])
-      .filter((r: string[]) => str(r[0]) && str(r[1]))
+      .filter((r: string[]) => str(r[0]) && str(r[1]) && !skipPrcIds.has(str(r[0])))
       .map((r: string[]) => ({
         id: str(r[0]),
         tipeOrder: 'Online',
@@ -479,8 +486,15 @@ export async function POST(req: Request) {
     }
     stats.pricelist = prcData.length;
 
+    const LEGACY_DELETED_MDL_IDS = new Set(['MDL-001', 'MDL-002', 'MDL-003', 'MDL-004', 'MDL-005']);
+    const existingMdlDeleted = await prisma.masterModel.findMany({
+      where: { id: { in: Array.from(LEGACY_DELETED_MDL_IDS) }, isActive: false },
+      select: { id: true },
+    });
+    const skipMdlIds = new Set(existingMdlDeleted.map((x) => x.id));
+
     const mdlData = (sh.masterModels || [])
-      .filter((r: string[]) => str(r[0]) && str(r[1]))
+      .filter((r: string[]) => str(r[0]) && str(r[1]) && !skipMdlIds.has(str(r[0])))
       .map((r: string[]) => {
         const st = str(r[4], 'Aktif');
         return {
