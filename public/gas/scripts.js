@@ -3421,6 +3421,19 @@ function recalculateFloorKPIDynamically(sourceOrders) {
   renderFloorKPI(window.rawFloorKPI);
 }
 
+function isRealOnlineNameset(ns, itemModel) {
+  if (!ns || !ns.namaPemain) return false;
+  var np = String(ns.namaPemain || '').trim();
+  if (!np || np === '-') return false;
+  var no = String(ns.nomorPunggung || '').trim();
+  if (no === '-' || no === '') {
+    var mdl = String(itemModel || '').trim();
+    if (mdl && (np === mdl || np.indexOf(mdl + ' #') === 0)) return false;
+    if (np === 'Jersey Custom' || np.indexOf('Jersey Custom #') === 0) return false;
+  }
+  return true;
+}
+
 function renderFloorCardsGrid(orders) {
   var container = document.getElementById('floorCardsContainer');
   if (!container) return;
@@ -3446,9 +3459,17 @@ function renderFloorCardsGrid(orders) {
     var qcActive = (ord.qc && ord.qc.siapJahit > 0);
     var kirimActive = (ord.statusOrder === 'Dikirim' || ord.statusOrder === 'Selesai');
 
-    // Nameset murni dari data server (tanpa data dummy)
+    // Nameset murni dari data server (untuk Online kosong jika tidak diisi; Offline tetap seperti semula)
+    var isOnlineOrd = (ord.tipeOrder === 'Online');
+    var showNamesetBox = true;
     var namesetTxt = 'Polos / Tanpa Nameset';
-    if (ord.firstNameset && ord.firstNameset.namaPemain) {
+    if (isOnlineOrd) {
+      if (isRealOnlineNameset(ord.firstNameset, itemDet && itemDet.namaModel)) {
+        namesetTxt = ord.firstNameset.namaPemain + ' • ' + (ord.firstNameset.nomorPunggung || '-');
+      } else {
+        showNamesetBox = false;
+      }
+    } else if (ord.firstNameset && ord.firstNameset.namaPemain) {
       namesetTxt = ord.firstNameset.namaPemain + ' • ' + (ord.firstNameset.nomorPunggung || '-');
     }
 
@@ -3536,11 +3557,13 @@ function renderFloorCardsGrid(orders) {
         '</div>' +
         (isMakloonOrd ? '<button type="button" class="btn btn-secondary btn-sm" style="width:100%;margin-bottom:8px;color:#0f766e;border-color:#99f6e4;background:#f0fdfa;font-weight:700;font-size:11px;" onclick="openOrderJobsheetPDF(\'' + ord.orderId + '\')">📄 Buka Jobsheet PDF</button>' : '') +
 
-        // Cream Nameset Box
-        '<div class="nameset-highlight-box">' +
-          '<div class="nameset-label">NAMESET:</div>' +
-          '<div class="nameset-val">' + namesetTxt + '</div>' +
-        '</div>' +
+        // Cream Nameset Box (disembunyikan khusus Order Online jika tidak diisi nameset)
+        (showNamesetBox ?
+          '<div class="nameset-highlight-box">' +
+            '<div class="nameset-label">NAMESET:</div>' +
+            '<div class="nameset-val">' + namesetTxt + '</div>' +
+          '</div>' : ''
+        ) +
         (function() {
           var catBaju = (itemDet.catatanItem && itemDet.catatanItem !== '-') ? itemDet.catatanItem : ((ord.catatan && ord.catatan !== '-') ? ord.catatan : '');
           if (!catBaju) return '';
@@ -9024,7 +9047,8 @@ function renderOrderDetailContent(res) {
               '<div style="display:grid;grid-template-columns:1fr;gap:10px;max-height:480px;overflow-y:auto;padding-right:6px;">' +
                 unitRows.map(function(row, rowIdx) {
                   var itm = row.itm;
-                  var nsStr = row.ns ? (row.ns.namaPemain + ' • ' + (row.ns.nomorPunggung || '-')) : '';
+                  var hasValidNs = row.ns && (tipeOrder !== 'Online' || isRealOnlineNameset(row.ns, itm && itm.namaModel));
+                  var nsStr = hasValidNs ? (row.ns.namaPemain + ' • ' + (row.ns.nomorPunggung || '-')) : '';
                   var sizeStr = (row.ns && row.ns.ukuran) ? row.ns.ukuran : ((itm.sizeBreakdown && itm.sizeBreakdown.ukuran) ? itm.sizeBreakdown.ukuran : (itm.ukuran || 'Size L (Dewasa)'));
                   var prog = row.prog || { sublim: false, qc: false, packing: false };
                   var rowKey = row.rowKey;

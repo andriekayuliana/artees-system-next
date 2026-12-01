@@ -429,7 +429,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
           keterangan: it.keterangan || it.namaModel || '-',
         });
       }
-    } else {
+    } else if ((payload.tipeOrder || 'Online') !== 'Online') {
       for (let u = 0; u < itmPcs; u++) {
         itemNamesetsWritten++;
         preparedNamesets.push({
