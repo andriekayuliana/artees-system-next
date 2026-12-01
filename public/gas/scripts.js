@@ -3465,8 +3465,7 @@ function loadProductionWorksheetView(container) {
     '<div id="floorPaginationBar"></div>' +
 
     // FOOTER LANTAI PRODUKSI
-    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:14px 0;font-size:11px;color:var(--text-muted);border-top:1px solid var(--border-color);margin-top:20px;">' +
-      '<span>🔄 Data tersinkronisasi langsung dengan Google Sheets Server</span>' +
+    '<div style="display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:12px;padding:14px 0;font-size:11px;color:var(--text-muted);border-top:1px solid var(--border-color);margin-top:20px;">' +
       '<a href="#" onclick="switchWorksheetTab(\'online\'); return false;" style="color:var(--primary);font-weight:700;text-decoration:none;">Muat Ulang Data ↺</a>' +
     '</div>';
 
@@ -4515,8 +4514,7 @@ function renderOfflineWorksheetContent(res) {
         '</div>' +
       '</div>' +
     '</div>' +
-    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:14px 0;font-size:11px;color:var(--text-muted);border-top:1px solid var(--border-color);margin-top:20px;">' +
-      '<span>🔄 Data tersinkronisasi langsung dengan Google Sheets Server</span>' +
+    '<div style="display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:12px;padding:14px 0;font-size:11px;color:var(--text-muted);border-top:1px solid var(--border-color);margin-top:20px;">' +
       '<a href="#" onclick="switchWorksheetTab(\'offline\', \'' + sel.orderId + '\'); return false;" style="color:var(--primary);font-weight:700;text-decoration:none;">Muat Ulang Data ↺</a>' +
     '</div>';
 
