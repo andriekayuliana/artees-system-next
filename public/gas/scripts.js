@@ -9748,10 +9748,55 @@ function refreshActiveOrderDetailInBackground() {
     .apiGetOrderDetails(targetId);
 }
 
+var TAB_SYNC_DOMAINS = {
+  dashboard: ['dashboard', 'order', 'stage', 'finance', 'inventory'],
+  orderOnline: ['order', 'stage', 'finance'],
+  orderOffline: ['order', 'stage', 'finance'],
+  orderMakloon: ['order', 'stage', 'finance'],
+  customers: ['customers', 'order'],
+  pricelist: ['master'],
+  worksheet: ['stage', 'order'],
+  suratJalan: ['stage', 'order', 'finance'],
+  cutting: ['inventory', 'stage'],
+  inventory: ['inventory', 'order'],
+  purchasing: ['inventory', 'finance'],
+  finance: ['finance', 'order', 'inventory', 'hrd'],
+  invoices: ['finance', 'order'],
+  hpp: ['finance', 'master'],
+  hrd: ['hrd', 'finance'],
+  rejectReport: ['stage'],
+  report: ['dashboard', 'order', 'finance', 'stage', 'inventory'],
+  activityLog: ['global']
+};
+
+function isUserActivelyTypingInView() {
+  var vc = document.getElementById('viewContainer');
+  var ae = document.activeElement;
+  if (!vc || !ae || !vc.contains(ae)) return false;
+  return /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName || '');
+}
+
 function silentSyncWorksheetInBackground() {
   if (!appState || !appState.token || appState.currentTab !== 'worksheet') return;
   if (typeof google === 'undefined' || !google.script || !google.script.run) return;
   if (window._itemToggleInFlightCount > 0) return;
+  if (window.productionActiveTab === 'offline') {
+    if (isUserActivelyTypingInView()) return;
+    var poId = (window._offlineWorksheetData && window._offlineWorksheetData.selectedPO) ? window._offlineWorksheetData.selectedPO.orderId : '';
+    var savedScrollOff = window.scrollY || 0;
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (!res || !res.selectedPO || appState.currentTab !== 'worksheet' || window.productionActiveTab !== 'offline') return;
+        if (typeof renderOfflineWorksheetContent === 'function') {
+          renderOfflineWorksheetContent(res);
+          window.scrollTo(0, savedScrollOff);
+        }
+      })
+      .withFailureHandler(function() {})
+      .apiGetProductionWorksheetOffline(poId, appState.token);
+    return;
+  }
+
   var reqStartedAt = Date.now();
   var savedScrollY = window.scrollY || 0;
   google.script.run
@@ -9771,17 +9816,62 @@ function silentSyncWorksheetInBackground() {
     .apiGetProductionWorksheet({}, appState.token);
 }
 
+function silentSyncActiveTabInBackground(tab) {
+  if (!appState || !appState.token || appState.currentTab !== tab) return;
+  if (tab === 'settings') return;
+  if (isUserActivelyTypingInView()) return;
+
+  if (tab === 'worksheet') {
+    silentSyncWorksheetInBackground();
+    return;
+  }
+
+  if (tab === 'dashboard') {
+    if (typeof fetchDashboardAnalytics === 'function') {
+      fetchDashboardAnalytics(window.currentDashPeriod || '30days');
+    }
+    if (typeof callBackend === 'function' && typeof renderDashboardRecent === 'function') {
+      callBackend('apiGetOrders', { pageSize: 5 }).then(function(r) {
+        if (r && r.items && appState.currentTab === 'dashboard') renderDashboardRecent(r.items);
+      }).catch(function() {});
+    }
+    return;
+  }
+
+  if (tab === 'orderOnline' || tab === 'orderOffline' || tab === 'orderMakloon') {
+    hideNewOrderRefreshBanner();
+    var tipe = (tab === 'orderOffline') ? 'Offline' : ((tab === 'orderMakloon') ? 'Makloon' : 'Online');
+    if (tipe === 'Makloon' && window.makloonSubTab === 'sj' && typeof loadMakloonSuratJalanBox === 'function') {
+      loadMakloonSuratJalanBox();
+    } else if (typeof fetchOrdersTable === 'function') {
+      fetchOrdersTable(tipe);
+    }
+    return;
+  }
+
+  if (typeof renderActiveView === 'function' && TAB_SYNC_DOMAINS[tab]) {
+    var savedScroll = window.scrollY || 0;
+    renderActiveView(tab);
+    setTimeout(function() {
+      if (appState.currentTab === tab) window.scrollTo(0, savedScroll);
+    }, 120);
+  }
+}
+
 function initRealtimeSyncWatcher() {
   if (window._realtimeSyncInterval) return;
   window._lastSyncStageRev = null;
   window._lastSyncOrderRev = null;
+  window._lastSyncDomains = null;
   window._realtimeSyncInFlight = false;
 
   window._realtimeSyncInterval = setInterval(function() {
     if (document.hidden) return;
     if (!appState || !appState.token) return;
+    var shell = document.getElementById('appShell');
+    if (shell && shell.style.display === 'none') return;
     var tab = appState.currentTab;
-    if (tab !== 'worksheet' && tab !== 'orderOnline' && tab !== 'orderOffline' && tab !== 'orderMakloon') return;
+    if (!TAB_SYNC_DOMAINS[tab]) return;
     var modalOv = document.getElementById('modalOverlay');
     var hasModalOpen = !!(modalOv && modalOv.classList.contains('active'));
     if (hasModalOpen && !window._activeOrderDetailModal) return;
@@ -9793,29 +9883,39 @@ function initRealtimeSyncWatcher() {
       .withSuccessHandler(function(status) {
         window._realtimeSyncInFlight = false;
         if (!status) return;
-        if (window._lastSyncStageRev === null) {
+        var domains = status.domains || {
+          global: status.globalRev || '0',
+          stage: status.stageRev || '0',
+          order: status.orderRev || '0'
+        };
+        if (window._lastSyncDomains === null) {
           window._lastSyncStageRev = status.stageRev;
           window._lastSyncOrderRev = status.orderRev;
+          window._lastSyncDomains = domains;
           return;
         }
-        var orderChanged = (status.orderRev !== window._lastSyncOrderRev);
-        var stageChanged = (status.stageRev !== window._lastSyncStageRev);
+        var watchKeys = TAB_SYNC_DOMAINS[appState.currentTab] || ['global'];
+        var changed = false;
+        for (var i = 0; i < watchKeys.length; i++) {
+          var k = watchKeys[i];
+          if ((domains[k] || '0') !== (window._lastSyncDomains[k] || '0')) {
+            changed = true;
+            break;
+          }
+        }
         window._lastSyncOrderRev = status.orderRev;
         window._lastSyncStageRev = status.stageRev;
+        window._lastSyncDomains = domains;
 
-        if (appState.currentTab === 'worksheet') {
-          if (orderChanged || stageChanged) {
-            silentSyncWorksheetInBackground();
-          }
-        } else if (orderChanged) {
-          showNewOrderRefreshBanner();
+        if (changed) {
+          silentSyncActiveTabInBackground(appState.currentTab);
         }
       })
       .withFailureHandler(function() {
         window._realtimeSyncInFlight = false;
       })
       .apiGetWorksheetSyncStatus(appState.token);
-  }, 3500);
+  }, 4000);
 }
 
 // QC Modal

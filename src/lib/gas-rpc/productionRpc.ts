@@ -11,6 +11,8 @@ import {
   logGasActivity,
   getSettingJson,
   setSettingJson,
+  getSyncDomains,
+  bumpSyncDomains,
 } from './context';
 
 function assertStageRolePermission(user: GasUser, allowedRole: string, stageLabel: string) {
@@ -50,13 +52,23 @@ function formatSuratJalanSize(rawSize?: string | null): string {
 
 export async function handleGetWorksheetSyncStatus(token?: string | null, cookieUser?: GasUser | null) {
   await requireGasUser(token, cookieUser);
-  const stageRev = await getSettingJson<string>('WS_REV_STAGE', '0');
-  const orderRev = await getSettingJson<string>('WS_REV_ORDER', '0');
-  return { stageRev, orderRev };
+  const [stageRevLegacy, orderRevLegacy, domains] = await Promise.all([
+    getSettingJson<string>('WS_REV_STAGE', '0'),
+    getSettingJson<string>('WS_REV_ORDER', '0'),
+    getSyncDomains(),
+  ]);
+  const stageRev = Number(domains.stage) >= Number(stageRevLegacy) ? domains.stage : stageRevLegacy;
+  const orderRev = Number(domains.order) >= Number(orderRevLegacy) ? domains.order : orderRevLegacy;
+  domains.stage = stageRev;
+  domains.order = orderRev;
+  return { stageRev, orderRev, globalRev: domains.global, domains };
 }
 
 async function bumpStageRev() {
-  await setSettingJson('WS_REV_STAGE', String(Date.now()));
+  await Promise.all([
+    setSettingJson('WS_REV_STAGE', String(Date.now())),
+    bumpSyncDomains(['stage', 'dashboard']),
+  ]);
 }
 
 export type ItemStageFlags = { sublim: boolean; qc: boolean; packing: boolean };

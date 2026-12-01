@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser, SESSION_COOKIE_NAME, signSessionToken } from '@/lib/auth';
-import { extractTokenAndParam, GasUser } from '@/lib/gas-rpc/context';
+import { extractTokenAndParam, GasUser, bumpSyncDomains, SyncDomainKey } from '@/lib/gas-rpc/context';
 import {
   handleAuthLogin,
   handleVerifySession,
@@ -119,6 +119,81 @@ import {
   handleDeleteCicilan,
 } from '@/lib/gas-rpc/hrRpc';
 import { ensureSeedUsers } from '@/lib/seed';
+
+const MUTATION_DOMAIN_MAP: Record<string, SyncDomainKey[]> = {
+  apiSaveUser: ['master'],
+  apiDeleteUser: ['master'],
+  apiChangePassword: ['master'],
+  apiSaveAppLogo: ['master'],
+  apiSaveOrder: ['order', 'stage', 'finance', 'dashboard', 'customers'],
+  apiSavePayment: ['order', 'finance', 'dashboard'],
+  apiSoftDeleteOrder: ['order', 'stage', 'finance', 'dashboard', 'customers'],
+  apiUploadOrderPhoto: ['order', 'stage'],
+  apiReturOrder: ['order', 'inventory', 'finance', 'dashboard'],
+  apiJualUlangRetur: ['order', 'inventory', 'finance', 'dashboard'],
+  apiMarkReturRusak: ['inventory', 'finance', 'dashboard'],
+  apiUploadReturPhoto: ['inventory'],
+  apiSaveCustomer: ['customers'],
+  apiDeleteCustomer: ['customers'],
+  apiToggleDesainSent: ['stage', 'dashboard'],
+  apiToggleCuttingFlag: ['stage', 'dashboard'],
+  apiToggleMakloonPartFlag: ['stage', 'dashboard'],
+  apiToggleSublim: ['stage', 'dashboard'],
+  apiSaveQC: ['stage', 'dashboard'],
+  apiCancelQC: ['stage', 'dashboard'],
+  apiCancelShipping: ['stage', 'order', 'dashboard'],
+  apiToggleItemProgress: ['stage', 'order', 'dashboard'],
+  apiKirimKonveksi: ['stage', 'dashboard'],
+  apiTerimaKonveksi: ['stage', 'dashboard'],
+  apiPackingPengiriman: ['stage', 'order', 'dashboard'],
+  apiTogglePlayerStep: ['stage', 'dashboard'],
+  apiSaveMasterModel: ['master'],
+  apiDeleteMasterModel: ['master'],
+  apiSavePricelistRule: ['master'],
+  apiDeletePricelistRule: ['master'],
+  apiCreateSuratJalanBatch: ['stage', 'finance', 'dashboard'],
+  apiUpdateSuratJalanBatch: ['stage', 'finance', 'dashboard'],
+  apiDeleteSuratJalanBatch: ['stage', 'finance', 'dashboard'],
+  apiTerimaSuratJalan: ['stage', 'finance', 'dashboard'],
+  apiBayarInvoiceJahit: ['stage', 'finance', 'dashboard'],
+  apiCreateMakloonSuratJalan: ['stage', 'order', 'dashboard'],
+  apiDeleteMakloonSuratJalan: ['stage', 'order', 'dashboard'],
+  apiSaveRejectReport: ['stage', 'dashboard'],
+  apiDeleteRejectReport: ['stage', 'dashboard'],
+  apiSaveHPP: ['finance', 'dashboard'],
+  apiDeleteHPP: ['finance', 'dashboard'],
+  apiRecordBiaya: ['finance', 'dashboard'],
+  apiDeleteBiaya: ['finance', 'dashboard'],
+  apiSaveMakloonInvoice: ['finance', 'dashboard'],
+  apiPayMakloonInvoice: ['finance', 'dashboard'],
+  apiDeleteMakloonInvoice: ['finance', 'dashboard'],
+  apiAdjustInventoryStock: ['inventory', 'dashboard'],
+  apiCuttingKain: ['inventory', 'stage', 'dashboard'],
+  apiSaveInventoryItem: ['inventory', 'dashboard'],
+  apiDeleteInventoryItem: ['inventory', 'dashboard'],
+  apiSavePurchasingPO: ['inventory', 'finance', 'dashboard'],
+  apiTerimaPO: ['inventory', 'finance', 'dashboard'],
+  apiUpdatePurchasingPO: ['inventory', 'finance', 'dashboard'],
+  apiDeletePurchasingPO: ['inventory', 'dashboard'],
+  apiLunasiPO: ['inventory', 'finance', 'dashboard'],
+  apiSaveSupplier: ['inventory'],
+  apiAbsenMasuk: ['hrd'],
+  apiAbsenPulang: ['hrd'],
+  apiRecordLembur: ['hrd'],
+  apiAjukanKasbon: ['hrd', 'finance'],
+  apiProsesKasbon: ['hrd', 'finance'],
+  apiLunasiKasbon: ['hrd', 'finance'],
+  apiSaveAdminAbsensiBatch: ['hrd'],
+  apiDeleteAbsensi: ['hrd'],
+  apiSaveKaryawan: ['hrd'],
+  apiDeleteKaryawan: ['hrd'],
+  apiSaveSlipGaji: ['hrd', 'finance'],
+  apiMarkSlipGajiLunas: ['hrd', 'finance'],
+  apiDeleteSlipGaji: ['hrd', 'finance'],
+  apiSaveCicilan: ['hrd', 'finance'],
+  apiBayarCicilan: ['hrd', 'finance'],
+  apiDeleteCicilan: ['hrd', 'finance'],
+};
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -498,6 +573,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
 
       default:
         return NextResponse.json({ __rpcError: true, error: `Fungsi API tidak dikenal: ${fn}` }, { status: 404 });
+    }
+
+    const syncDomains = MUTATION_DOMAIN_MAP[fn];
+    if (syncDomains) {
+      await bumpSyncDomains(syncDomains);
     }
 
     return NextResponse.json({ result });

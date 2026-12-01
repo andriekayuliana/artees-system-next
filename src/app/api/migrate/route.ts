@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
-import { verifyGasToken } from '@/lib/gas-rpc/context';
+import { verifyGasToken, bumpSyncDomains } from '@/lib/gas-rpc/context';
 import { prisma } from '@/lib/prisma';
 
 export const maxDuration = 60;
@@ -832,6 +832,7 @@ export async function POST(req: Request) {
       update: { value: JSON.stringify(makloonPartsMap) },
     });
 
+    await bumpSyncDomains(['stage', 'order', 'finance', 'inventory', 'hrd', 'master', 'dashboard', 'customers']);
     return NextResponse.json({ success: true, exportedAt: snapshot.exportedAt, stats });
   } catch (err) {
     console.error('Migration error:', err);

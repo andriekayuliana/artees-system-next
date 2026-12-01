@@ -210,6 +210,50 @@ export async function setSettingJson(key: string, val: unknown): Promise<void> {
   });
 }
 
+export type SyncDomainKey =
+  | 'global'
+  | 'stage'
+  | 'order'
+  | 'finance'
+  | 'inventory'
+  | 'hrd'
+  | 'master'
+  | 'dashboard'
+  | 'customers';
+
+export type SyncDomainMap = Record<SyncDomainKey, string>;
+
+const DEFAULT_SYNC_DOMAINS: SyncDomainMap = {
+  global: '0',
+  stage: '0',
+  order: '0',
+  finance: '0',
+  inventory: '0',
+  hrd: '0',
+  master: '0',
+  dashboard: '0',
+  customers: '0',
+};
+
+export async function getSyncDomains(): Promise<SyncDomainMap> {
+  const stored = await getSettingJson<Partial<SyncDomainMap>>('WS_REV_DOMAINS', {});
+  return { ...DEFAULT_SYNC_DOMAINS, ...stored };
+}
+
+export async function bumpSyncDomains(domains: SyncDomainKey[]): Promise<void> {
+  try {
+    const current = await getSyncDomains();
+    const ts = String(Date.now());
+    current.global = ts;
+    for (const d of domains) {
+      current[d] = ts;
+    }
+    await setSettingJson('WS_REV_DOMAINS', current);
+  } catch (e) {
+    console.error('bumpSyncDomains error:', e);
+  }
+}
+
 export function extractTokenAndParam(args: unknown[]): { param: any; token: string | null } {
   if (!args || args.length === 0) return { param: undefined, token: null };
   if (args.length === 1) {
