@@ -20,6 +20,8 @@ import {
   handleGetOrderDetails,
   handleSaveOrder,
   handleSavePayment,
+  handleUpdateOrderPayment,
+  handleDeleteOrderPayment,
   handleSoftDeleteOrder,
   handleUploadOrderPhoto,
   handleReturOrder,
@@ -127,6 +129,8 @@ const MUTATION_DOMAIN_MAP: Record<string, SyncDomainKey[]> = {
   apiSaveAppLogo: ['master'],
   apiSaveOrder: ['order', 'stage', 'finance', 'dashboard', 'customers'],
   apiSavePayment: ['order', 'finance', 'dashboard'],
+  apiUpdateOrderPayment: ['order', 'finance', 'dashboard'],
+  apiDeleteOrderPayment: ['order', 'finance', 'dashboard'],
   apiSoftDeleteOrder: ['order', 'stage', 'finance', 'dashboard', 'customers'],
   apiUploadOrderPhoto: ['order', 'stage'],
   apiReturOrder: ['order', 'inventory', 'finance', 'dashboard'],
@@ -284,6 +288,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         break;
       case 'apiSavePayment':
         result = await handleSavePayment(param, token, cookieUser);
+        break;
+      case 'apiUpdateOrderPayment':
+        result = await handleUpdateOrderPayment(param, token, cookieUser);
+        break;
+      case 'apiDeleteOrderPayment':
+        result = await handleDeleteOrderPayment(param || args[0], token, cookieUser);
         break;
       case 'apiSoftDeleteOrder': {
         if (typeof param === 'object' && param !== null) {

@@ -9300,39 +9300,59 @@ function handleSaveOrder(e, tipeOrder, editOrderId) {
   });
 }
 
-// Payment Modal
+// Payment Modal (Dengan Riwayat Pembayaran, Revisi/Hapus Owner/Admin, & Peringatan Kelebihan Bayar)
 function openPaymentModal(orderId, noOrder, sisa) {
+  window._activePaymentModal = { orderId: orderId, noOrder: noOrder, sisa: parseFloat(sisa) || 0, payments: [] };
+  var sisaNum = parseFloat(sisa) || 0;
+  var sisaLabel = sisaNum < 0
+    ? ('<strong style="color:#dc2626;">Kelebihan Bayar Rp ' + Math.abs(sisaNum).toLocaleString('id-ID') + ' (Sisa -Rp ' + Math.abs(sisaNum).toLocaleString('id-ID') + ')</strong>')
+    : ('<strong style="color:' + (sisaNum === 0 ? '#16a34a' : '#dc2626') + ';">Rp ' + sisaNum.toLocaleString('id-ID') + '</strong>');
+
   var content = 
-    '<div class="modal-card" style="max-width:450px;">' +
+    '<div class="modal-card" style="max-width:620px;width:96vw;">' +
       '<div class="modal-header">' +
-        '<h3>Catat Pembayaran Order</h3>' +
+        '<div>' +
+          '<h3 style="margin:0;">Kelola &amp; Catat Pembayaran Order</h3>' +
+          '<small style="color:var(--text-muted);">No. Order: <strong>' + noOrder + '</strong></small>' +
+        '</div>' +
         '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
       '</div>' +
-      '<div class="modal-body">' +
-        '<form id="formPayment" onsubmit="handleSavePayment(event, \'' + orderId + '\')">' +
-          '<p style="margin-bottom:12px;font-size:13px;">No. Order: <strong>' + noOrder + '</strong><br>Sisa Tagihan: <strong style="color:#dc2626;">Rp ' + sisa.toLocaleString('id-ID') + '</strong></p>' +
-          '<div style="margin-bottom:12px;">' +
-            '<label style="font-size:12px;font-weight:600;">Tahap Pembayaran</label>' +
-            '<select id="payTahap" class="select-control" style="width:100%;">' +
-              '<option value="DP">Uang Muka (DP)</option>' +
-              '<option value="Pelunasan">Pelunasan</option>' +
-              '<option value="Cicilan 2">Pembayaran Bertahap</option>' +
-            '</select>' +
+      '<div class="modal-body" style="max-height:78vh;overflow-y:auto;">' +
+        '<div id="paymentSummaryStats" style="background:#f8fafc;border:1px solid var(--border-color);border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13px;">' +
+          'Sisa Tagihan: ' + sisaLabel +
+        '</div>' +
+        '<div style="margin-bottom:16px;">' +
+          '<div style="font-size:12px;font-weight:700;color:var(--text-main);margin-bottom:6px;">Riwayat Pembayaran Tercatat</div>' +
+          '<div id="paymentModalHistoryBox" style="border:1px solid var(--border-color);border-radius:10px;background:#fff;padding:10px;font-size:12px;color:var(--text-muted);">' +
+            '<span class="spinner"></span> Memuat riwayat pembayaran...' +
           '</div>' +
-          '<div style="margin-bottom:12px;">' +
-            '<label style="font-size:12px;font-weight:600;">Metode Pembayaran</label>' +
-            '<select id="payMetode" class="select-control" style="width:100%;">' +
-              '<option value="Transfer Bank">Transfer Bank</option>' +
-              '<option value="Tunai / Cash">Tunai / Cash</option>' +
-              '<option value="QRIS">QRIS</option>' +
-            '</select>' +
+        '</div>' +
+        '<form id="formPayment" onsubmit="handleSavePayment(event, \'' + orderId + '\')" style="border-top:1px solid var(--border-color);padding-top:14px;">' +
+          '<div style="font-size:12px;font-weight:700;color:var(--primary);margin-bottom:10px;">+ Catat Pembayaran Baru</div>' +
+          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Tahap Pembayaran</label>' +
+              '<select id="payTahap" class="select-control" style="width:100%;">' +
+                '<option value="DP">Uang Muka (DP)</option>' +
+                '<option value="Pelunasan">Pelunasan</option>' +
+                '<option value="Cicilan 2">Pembayaran Bertahap</option>' +
+              '</select>' +
+            '</div>' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Metode Pembayaran</label>' +
+              '<select id="payMetode" class="select-control" style="width:100%;">' +
+                '<option value="Transfer Bank">Transfer Bank</option>' +
+                '<option value="Tunai / Cash">Tunai / Cash</option>' +
+                '<option value="QRIS">QRIS</option>' +
+              '</select>' +
+            '</div>' +
           '</div>' +
           '<div style="margin-bottom:12px;">' +
             '<label style="font-size:12px;font-weight:600;">Nominal Dibayar (Rp) *</label>' +
-            '<input type="number" id="payNominal" class="input-control" style="width:100%;" min="1" required value="' + (sisa > 0 ? sisa : '') + '">' +
+            '<input type="number" id="payNominal" class="input-control" style="width:100%;" min="1" required value="' + (sisaNum > 0 ? sisaNum : '') + '">' +
           '</div>' +
-          '<div class="modal-footer" style="padding:16px 0 0 0;background:transparent;">' +
-            '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
+          '<div class="modal-footer" style="padding:12px 0 0 0;background:transparent;">' +
+            '<button type="button" class="btn btn-secondary" onclick="closeModal()">Tutup</button>' +
             '<button type="submit" class="btn btn-primary" id="btnSavePaySubmit">Simpan Pembayaran</button>' +
           '</div>' +
         '</form>' +
@@ -9340,16 +9360,151 @@ function openPaymentModal(orderId, noOrder, sisa) {
     '</div>';
 
   openModal(content);
+  loadPaymentModalDetails(orderId, noOrder);
+}
+
+function loadPaymentModalDetails(orderId, noOrder) {
+  callBackend('apiGetOrderDetails', orderId).then(function(res) {
+    if (!res || !res.order) return;
+    var ord = res.order;
+    var pays = Array.isArray(res.payments) ? res.payments : [];
+    window._activePaymentModal = {
+      orderId: ord.orderId || orderId,
+      noOrder: ord.nomorOrder || noOrder,
+      sisa: parseFloat(ord.sisaTagihan) || 0,
+      totalTagihan: parseFloat(ord.totalTagihan) || 0,
+      totalBayar: parseFloat(ord.totalBayar) || 0,
+      payments: pays
+    };
+
+    var statsEl = document.getElementById('paymentSummaryStats');
+    if (statsEl) {
+      var totTag = parseFloat(ord.totalTagihan) || 0;
+      var totByr = parseFloat(ord.totalBayar) || 0;
+      var sisaNow = parseFloat(ord.sisaTagihan) || 0;
+      statsEl.innerHTML =
+        '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;">' +
+          '<div><div style="font-size:10.5px;color:var(--text-muted);">Total Tagihan</div><strong>Rp ' + totTag.toLocaleString('id-ID') + '</strong></div>' +
+          '<div><div style="font-size:10.5px;color:var(--text-muted);">Sudah Masuk</div><strong style="color:#16a34a;">Rp ' + totByr.toLocaleString('id-ID') + '</strong></div>' +
+          '<div><div style="font-size:10.5px;color:var(--text-muted);">' + (sisaNow < 0 ? 'Kelebihan Bayar' : 'Sisa Tagihan') + '</div>' +
+            '<strong style="color:' + (sisaNow === 0 ? '#16a34a' : '#dc2626') + ';">' + (sisaNow < 0 ? ('-Rp ' + Math.abs(sisaNow).toLocaleString('id-ID')) : ('Rp ' + sisaNow.toLocaleString('id-ID'))) + '</strong>' +
+          '</div>' +
+        '</div>';
+    }
+    var nomInp = document.getElementById('payNominal');
+    if (nomInp && (!nomInp.value || parseFloat(nomInp.value) <= 0)) {
+      nomInp.value = (parseFloat(ord.sisaTagihan) || 0) > 0 ? parseFloat(ord.sisaTagihan) : '';
+    }
+    renderPaymentModalHistory();
+  });
+}
+
+function renderPaymentModalHistory(editingPaymentId) {
+  var box = document.getElementById('paymentModalHistoryBox');
+  var ctx = window._activePaymentModal;
+  if (!box || !ctx) return;
+  var pays = ctx.payments || [];
+  var canManage = getStagePermissions().canSeeFinance;
+
+  if (pays.length === 0) {
+    box.innerHTML = '<div style="text-align:center;padding:12px;color:var(--text-muted);">Belum ada riwayat pembayaran tercatat untuk order ini.</div>';
+    return;
+  }
+
+  box.innerHTML = pays.map(function(p) {
+    var safeId = String(p.paymentId || '').replace(/'/g, "\\'");
+    var safeNo = String(p.nomorPayment || '-').replace(/'/g, "\\'");
+    if (editingPaymentId && editingPaymentId === p.paymentId && canManage) {
+      return '<div style="padding:10px;border:1px solid #c4b5fd;background:#faf5ff;border-radius:8px;margin-bottom:8px;">' +
+        '<div style="font-size:11px;font-weight:700;color:var(--primary);margin-bottom:8px;">Edit Pembayaran ' + (p.nomorPayment || '') + '</div>' +
+        '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:8px;">' +
+          '<div><label style="font-size:10.5px;font-weight:600;display:block;">Tanggal</label><input type="date" id="editPayTgl_' + p.paymentId + '" class="input-control" style="width:100%;font-size:12px;padding:4px 6px;" value="' + String(p.tanggal || '').slice(0, 10) + '"></div>' +
+          '<div><label style="font-size:10.5px;font-weight:600;display:block;">Nominal (Rp)</label><input type="number" id="editPayNom_' + p.paymentId + '" class="input-control" style="width:100%;font-size:12px;padding:4px 6px;" min="1" value="' + (parseFloat(p.nominal) || 0) + '"></div>' +
+          '<div><label style="font-size:10.5px;font-weight:600;display:block;">Tahap</label><select id="editPayTahap_' + p.paymentId + '" class="select-control" style="width:100%;font-size:12px;padding:4px 6px;">' +
+            ['DP', 'Pelunasan', 'Cicilan 2'].map(function(opt) {
+              return '<option value="' + opt + '"' + (p.tahap === opt ? ' selected' : '') + '>' + opt + '</option>';
+            }).join('') +
+            (p.tahap && ['DP', 'Pelunasan', 'Cicilan 2'].indexOf(p.tahap) === -1 ? '<option value="' + p.tahap + '" selected>' + p.tahap + '</option>' : '') +
+          '</select></div>' +
+          '<div><label style="font-size:10.5px;font-weight:600;display:block;">Metode</label><select id="editPayMet_' + p.paymentId + '" class="select-control" style="width:100%;font-size:12px;padding:4px 6px;">' +
+            ['Transfer Bank', 'Tunai / Cash', 'QRIS'].map(function(opt) {
+              return '<option value="' + opt + '"' + (p.metode === opt ? ' selected' : '') + '>' + opt + '</option>';
+            }).join('') +
+            (p.metode && ['Transfer Bank', 'Tunai / Cash', 'QRIS'].indexOf(p.metode) === -1 ? '<option value="' + p.metode + '" selected>' + p.metode + '</option>' : '') +
+          '</select></div>' +
+        '</div>' +
+        '<div style="display:flex;justify-content:flex-end;gap:6px;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" onclick="renderPaymentModalHistory()">Batal</button>' +
+          '<button type="button" class="btn btn-primary btn-sm" onclick="saveEditOrderPayment(this, \'' + safeId + '\')">Simpan Revisi</button>' +
+        '</div>' +
+      '</div>';
+    }
+
+    return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px;border-bottom:1px solid #f1f5f9;">' +
+      '<div>' +
+        '<div style="color:var(--text-main);font-weight:700;">' + (p.nomorPayment || '-') + ' • <span style="color:#16a34a;">Rp ' + (parseFloat(p.nominal) || 0).toLocaleString('id-ID') + '</span></div>' +
+        '<div style="font-size:11px;color:var(--text-muted);">' + (p.tanggal || '-') + ' • ' + (p.tahap || '-') + ' • ' + (p.metode || '-') + ' • Oleh: ' + (p.createdBy || '-') + '</div>' +
+      '</div>' +
+      (canManage
+        ? '<div style="display:flex;gap:4px;flex-shrink:0;">' +
+            '<button type="button" class="btn btn-secondary btn-sm" style="color:#2563eb;padding:3px 8px;font-size:11px;" onclick="renderPaymentModalHistory(\'' + safeId + '\')">✏️ Edit</button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" style="color:#dc2626;padding:3px 8px;font-size:11px;" onclick="deleteOrderPaymentRow(this, \'' + safeId + '\', \'' + safeNo + '\', ' + (parseFloat(p.nominal) || 0) + ')">🗑️ Hapus</button>' +
+          '</div>'
+        : '') +
+    '</div>';
+  }).join('');
+}
+
+function saveEditOrderPayment(btn, paymentId) {
+  var ctx = window._activePaymentModal;
+  if (!ctx) return;
+  var nominal = parseFloat(document.getElementById('editPayNom_' + paymentId).value) || 0;
+  if (nominal <= 0) {
+    showToast('Nominal pembayaran harus lebih dari 0!', 'error');
+    return;
+  }
+  var payload = {
+    paymentId: paymentId,
+    tanggal: document.getElementById('editPayTgl_' + paymentId).value,
+    nominal: nominal,
+    tahap: document.getElementById('editPayTahap_' + paymentId).value,
+    metode: document.getElementById('editPayMet_' + paymentId).value
+  };
+  callBackend('apiUpdateOrderPayment', payload, btn).then(function(res) {
+    showToast(res.message, 'success');
+    loadPaymentModalDetails(ctx.orderId, ctx.noOrder);
+    renderActiveView(appState.currentTab);
+  });
+}
+
+function deleteOrderPaymentRow(btn, paymentId, noPayment, nominal) {
+  var ctx = window._activePaymentModal;
+  if (!ctx) return;
+  if (!confirm('Hapus riwayat pembayaran ' + noPayment + ' sebesar Rp ' + (Number(nominal) || 0).toLocaleString('id-ID') + '?\nTotal bayar, sisa tagihan order, dan buku kas Keuangan akan disesuaikan otomatis.')) return;
+  callBackend('apiDeleteOrderPayment', { paymentId: paymentId }, btn).then(function(res) {
+    showToast(res.message, 'success');
+    loadPaymentModalDetails(ctx.orderId, ctx.noOrder);
+    renderActiveView(appState.currentTab);
+  });
 }
 
 function handleSavePayment(e, orderId) {
   e.preventDefault();
   var btn = document.getElementById('btnSavePaySubmit');
+  var nominal = parseFloat(document.getElementById('payNominal').value) || 0;
+  var ctx = window._activePaymentModal;
+  if (ctx && typeof ctx.sisa === 'number') {
+    if (ctx.sisa <= 0) {
+      if (!confirm('Order ini sudah lunas / tidak punya sisa tagihan (Sisa: Rp ' + ctx.sisa.toLocaleString('id-ID') + ').\nYakin tetap tambah pembayaran Rp ' + nominal.toLocaleString('id-ID') + '?')) return;
+    } else if (nominal > ctx.sisa) {
+      if (!confirm('Nominal Rp ' + nominal.toLocaleString('id-ID') + ' melebihi sisa tagihan Rp ' + ctx.sisa.toLocaleString('id-ID') + '!\nLanjutkan simpan?')) return;
+    }
+  }
   var payload = {
     orderId: orderId,
     tahapBayar: document.getElementById('payTahap').value,
     metodeBayar: document.getElementById('payMetode').value,
-    nominal: parseFloat(document.getElementById('payNominal').value) || 0
+    nominal: nominal
   };
 
   callBackend('apiSavePayment', payload, btn).then(function(res) {

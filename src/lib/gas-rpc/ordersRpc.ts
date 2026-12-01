@@ -651,6 +651,122 @@ export async function handleSavePayment(payload: any, token?: string | null, coo
   };
 }
 
+async function recalculateOrderPaymentTotals(tx: any, orderId: string, totalTagihan: number) {
+  const allPayments = await tx.orderPayment.findMany({ where: { orderId } });
+  const totalBayar = allPayments.reduce((sum: number, p: any) => sum + (Number(p.nominal) || 0), 0);
+  const sisaTagihan = (totalTagihan || 0) - totalBayar;
+  let statusBayar = 'Belum Bayar';
+  if (totalBayar >= (totalTagihan || 0) && (totalTagihan || 0) > 0) statusBayar = 'Lunas';
+  else if (totalBayar > 0) statusBayar = 'DP / Sebagian';
+
+  await tx.order.update({
+    where: { id: orderId },
+    data: { totalBayar, sisaTagihan, statusBayar },
+  });
+  return { totalBayar, sisaTagihan, statusBayar };
+}
+
+export async function handleUpdateOrderPayment(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat merevisi pembayaran.');
+  }
+  const paymentId = String(payload?.paymentId || '').trim();
+  if (!paymentId) throw new Error('ID pembayaran tidak valid.');
+
+  const existing = await prisma.orderPayment.findUnique({ where: { id: paymentId } });
+  if (!existing) throw new Error('Riwayat pembayaran tidak ditemukan.');
+
+  const ord = await prisma.order.findUnique({ where: { id: existing.orderId } });
+  if (!ord) throw new Error('Order terkait tidak ditemukan.');
+
+  const nominal = parseFloat(payload?.nominal);
+  if (!Number.isFinite(nominal) || nominal <= 0) {
+    throw new Error('Nominal pembayaran harus lebih dari 0.');
+  }
+  const tahap = String(payload?.tahap || existing.tahap || 'DP').trim();
+  const metode = String(payload?.metode || existing.metode || 'Transfer Bank').trim();
+  const tanggal = String(payload?.tanggal || existing.tanggal || formatWibDateOnly()).trim().slice(0, 10);
+  const catatan = String(payload?.catatan ?? existing.catatan ?? '-').trim() || '-';
+
+  const totals = await prisma.$transaction(async (tx) => {
+    await tx.orderPayment.update({
+      where: { id: existing.id },
+      data: { nominal, tahap, metode, tanggal, catatan },
+    });
+    await tx.financeBiaya.updateMany({
+      where: { noTransaksi: existing.noPayment, refId: existing.orderId },
+      data: {
+        nominal,
+        tanggal,
+        keterangan: `Pembayaran ${tahap} dari ${ord.namaPelanggan}`,
+      },
+    });
+    return recalculateOrderPaymentTotals(tx, existing.orderId, ord.totalTagihan || 0);
+  });
+
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Revisi Pembayaran',
+    'Finance',
+    ord.id,
+    `${existing.noPayment}: Rp ${existing.nominal}`,
+    `${existing.noPayment}: Rp ${nominal}`,
+    `Revisi pembayaran order ${ord.nomorOrder}`
+  );
+
+  return {
+    success: true,
+    message: `Pembayaran ${existing.noPayment} berhasil direvisi menjadi Rp ${nominal.toLocaleString('id-ID')}!`,
+    newPaid: totals.totalBayar,
+    newSisa: totals.sisaTagihan,
+    statusBayar: totals.statusBayar,
+  };
+}
+
+export async function handleDeleteOrderPayment(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat menghapus pembayaran.');
+  }
+  const paymentId = typeof payload === 'string' ? payload.trim() : String(payload?.paymentId || '').trim();
+  if (!paymentId) throw new Error('ID pembayaran tidak valid.');
+
+  const existing = await prisma.orderPayment.findUnique({ where: { id: paymentId } });
+  if (!existing) throw new Error('Riwayat pembayaran tidak ditemukan.');
+
+  const ord = await prisma.order.findUnique({ where: { id: existing.orderId } });
+  if (!ord) throw new Error('Order terkait tidak ditemukan.');
+
+  const totals = await prisma.$transaction(async (tx) => {
+    await tx.orderPayment.delete({ where: { id: existing.id } });
+    await tx.financeBiaya.deleteMany({
+      where: { noTransaksi: existing.noPayment, refId: existing.orderId },
+    });
+    return recalculateOrderPaymentTotals(tx, existing.orderId, ord.totalTagihan || 0);
+  });
+
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Hapus Pembayaran',
+    'Finance',
+    ord.id,
+    `${existing.noPayment}: Rp ${existing.nominal}`,
+    'DIHAPUS',
+    `Hapus riwayat pembayaran order ${ord.nomorOrder}`
+  );
+
+  return {
+    success: true,
+    message: `Pembayaran ${existing.noPayment} (Rp ${existing.nominal.toLocaleString('id-ID')}) berhasil dihapus!`,
+    newPaid: totals.totalBayar,
+    newSisa: totals.sisaTagihan,
+    statusBayar: totals.statusBayar,
+  };
+}
+
 export async function handleSoftDeleteOrder(orderId: string, alasan: string, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   if (!isOwnerOrAdminRole(user.role)) {
