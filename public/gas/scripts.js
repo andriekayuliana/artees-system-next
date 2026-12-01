@@ -15298,8 +15298,93 @@ window._teamChatState = {
   unreadByRoom: {},
   listeners: {},
   initializedAt: 0,
-  user: null
+  user: null,
+  audioCtx: null,
+  lastSoundAt: 0,
+  soundMuted: (function() {
+    try { return localStorage.getItem('artees_chat_muted') === '1'; } catch (_e) { return false; }
+  })()
 };
+
+function ensureTeamChatAudioCtx_() {
+  var st = window._teamChatState;
+  var Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!st.audioCtx) {
+    try { st.audioCtx = new Ctx(); } catch (_e) { return null; }
+  }
+  if (st.audioCtx && st.audioCtx.state === 'suspended') {
+    try { st.audioCtx.resume(); } catch (_e) {}
+  }
+  return st.audioCtx;
+}
+
+function bindTeamChatAudioUnlock_() {
+  if (window._teamChatAudioUnlockBound) return;
+  window._teamChatAudioUnlockBound = true;
+  var unlockFn = function() {
+    var ctx = ensureTeamChatAudioCtx_();
+    if (ctx && ctx.state === 'running') {
+      document.removeEventListener('pointerdown', unlockFn, true);
+      document.removeEventListener('keydown', unlockFn, true);
+    }
+  };
+  document.addEventListener('pointerdown', unlockFn, true);
+  document.addEventListener('keydown', unlockFn, true);
+}
+
+function playTeamChatNotifySound_() {
+  var st = window._teamChatState;
+  if (!st || st.soundMuted) return;
+  var nowMs = Date.now();
+  if (nowMs - (st.lastSoundAt || 0) < 350) return;
+  st.lastSoundAt = nowMs;
+
+  try {
+    var ctx = ensureTeamChatAudioCtx_();
+    if (!ctx) return;
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().catch(function() {});
+    }
+    var start = ctx.currentTime + 0.01;
+    var tones = [
+      { freq: 880, offset: 0, dur: 0.14, peak: 0.13 },
+      { freq: 1318.5, offset: 0.11, dur: 0.24, peak: 0.14 }
+    ];
+    tones.forEach(function(t) {
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(t.freq, start + t.offset);
+      gain.gain.setValueAtTime(0.0001, start + t.offset);
+      gain.gain.linearRampToValueAtTime(t.peak, start + t.offset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + t.offset + t.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start + t.offset);
+      osc.stop(start + t.offset + t.dur + 0.02);
+    });
+  } catch (_e) {}
+}
+
+function toggleTeamChatSoundMute() {
+  var st = window._teamChatState;
+  st.soundMuted = !st.soundMuted;
+  try { localStorage.setItem('artees_chat_muted', st.soundMuted ? '1' : '0'); } catch (_e) {}
+  var btn = document.getElementById('teamChatMuteBtn');
+  if (btn) {
+    btn.textContent = st.soundMuted ? '🔕' : '🔔';
+    btn.title = st.soundMuted ? 'Suara notifikasi nonaktif (klik untuk aktifkan)' : 'Suara notifikasi aktif (klik untuk bisukan)';
+  }
+  if (!st.soundMuted) {
+    st.lastSoundAt = 0;
+    ensureTeamChatAudioCtx_();
+    playTeamChatNotifySound_();
+    if (typeof showToast === 'function') showToast('🔔 Suara notifikasi chat diaktifkan', 'success');
+  } else {
+    if (typeof showToast === 'function') showToast('🔕 Suara notifikasi chat dibisukan', 'neutral');
+  }
+}
 
 function getTeamChatRoomsForRole_(role) {
   var r = String(role || '').toUpperCase();
@@ -15348,6 +15433,7 @@ function initTeamChatWidget(user) {
     st.unreadByRoom = {};
     st.initializedAt = Date.now();
     st.isOpen = false;
+    bindTeamChatAudioUnlock_();
 
     root.style.display = 'block';
     renderTeamChatShell_();
@@ -15370,11 +15456,14 @@ function initTeamChatWidget(user) {
 
         var isOwn = val.userId && st.user && val.userId === st.user.userId;
         var isNewLive = initialLoadDone && (val.ts || 0) >= (st.initializedAt - 3000);
-        if (isNewLive && !isOwn && (!st.isOpen || st.activeRoom !== rm.id)) {
-          st.unreadByRoom[rm.id] = (st.unreadByRoom[rm.id] || 0) + 1;
-          updateTeamChatBadges_();
-          var previewTxt = val.text ? String(val.text).slice(0, 60) : (val.image ? '📷 Mengirim gambar' : '');
-          showToast('💬 [' + rm.id + '] ' + (val.nama || 'Tim') + ': ' + previewTxt, 'neutral');
+        if (isNewLive && !isOwn) {
+          playTeamChatNotifySound_();
+          if (!st.isOpen || st.activeRoom !== rm.id) {
+            st.unreadByRoom[rm.id] = (st.unreadByRoom[rm.id] || 0) + 1;
+            updateTeamChatBadges_();
+            var previewTxt = val.text ? String(val.text).slice(0, 60) : (val.image ? '📷 Mengirim gambar' : '');
+            showToast('💬 [' + rm.id + '] ' + (val.nama || 'Tim') + ': ' + previewTxt, 'neutral');
+          }
         }
         if (st.isOpen && st.activeRoom === rm.id) {
           renderTeamChatMessages_();
@@ -15433,7 +15522,10 @@ function renderTeamChatShell_() {
           '<div style="font-size:14px;font-weight:800;">💬 Live Chat Grup Tim</div>' +
           '<div style="font-size:10px;opacity:0.9;"><span style="color:#4ade80;">●</span> Real-Time Firebase • ' + ((st.user && st.user.role) || '') + '</div>' +
         '</div>' +
-        '<button type="button" onclick="toggleTeamChatBox(false)" style="background:rgba(255,255,255,0.18);border:none;color:#fff;border-radius:8px;width:28px;height:28px;cursor:pointer;font-weight:700;">✕</button>' +
+        '<div style="display:flex;align-items:center;gap:6px;">' +
+          '<button type="button" id="teamChatMuteBtn" onclick="toggleTeamChatSoundMute()" title="' + (st.soundMuted ? 'Suara notifikasi nonaktif (klik untuk aktifkan)' : 'Suara notifikasi aktif (klik untuk bisukan)') + '" style="background:rgba(255,255,255,0.18);border:none;color:#fff;border-radius:8px;width:28px;height:28px;cursor:pointer;font-size:13px;">' + (st.soundMuted ? '🔕' : '🔔') + '</button>' +
+          '<button type="button" onclick="toggleTeamChatBox(false)" style="background:rgba(255,255,255,0.18);border:none;color:#fff;border-radius:8px;width:28px;height:28px;cursor:pointer;font-weight:700;">✕</button>' +
+        '</div>' +
       '</div>' +
       '<div style="padding:8px 10px;border-bottom:1px solid #e2e8f0;background:#fff;display:flex;gap:6px;overflow-x:auto;">' +
         roomTabsHtml +
