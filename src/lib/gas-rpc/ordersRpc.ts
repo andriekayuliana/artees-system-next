@@ -9,6 +9,7 @@ import {
   makeRand3,
   logGasActivity,
   getSettingJson,
+  setSettingJson,
 } from './context';
 import { buildItemUnitStates } from './productionRpc';
 
@@ -565,6 +566,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
     }
   } catch {}
 
+  await setSettingJson('WS_REV_ORDER', String(Date.now()));
   await logGasActivity(
     user.userId,
     user.username,
@@ -661,6 +663,7 @@ export async function handleSoftDeleteOrder(orderId: string, alasan: string, tok
     where: { id: ord.id },
     data: { isDeleted: true, statusOrder: 'Dibatalkan' },
   });
+  await setSettingJson('WS_REV_ORDER', String(Date.now()));
   await logGasActivity(user.userId, user.username, 'Batalkan Order', 'Order', ord.id, 'Aktif', 'Dibatalkan', alasan || 'Pembatalan pesanan');
   return { success: true, message: 'Pesanan berhasil dibatalkan (Soft Delete).' };
 }

@@ -615,113 +615,138 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
   else if (stg === 'packing') assertStageRolePermission(user, 'PACKING', 'Packing & Kirim');
   else throw new Error('Parameter stage wajib diisi (sublim, qc, atau packing).');
 
-  const ord = await prisma.order.findFirst({
-    where: { OR: [{ id: payload.orderId || payload.nomorOrder }, { nomorOrder: payload.nomorOrder || payload.orderId }] },
-    include: { items: true },
-  });
-  if (!ord) throw new Error('Order tidak ditemukan.');
+  const desiredActive = typeof payload?.active === 'boolean' ? payload.active : undefined;
+  const orderLookup = String(payload?.orderId || payload?.nomorOrder || '').trim();
+  const nomorLookup = String(payload?.nomorOrder || payload?.orderId || '').trim();
 
-  const allItems = ord.items;
-  let targetItem = payload.itemId ? allItems.find((i) => i.id === payload.itemId) : undefined;
-  if (!targetItem && payload.itemIndex !== undefined) targetItem = allItems[payload.itemIndex];
-  if (!targetItem) throw new Error('Item pesanan tidak ditemukan.');
-
-  const parsedTarget = parseItemStageUnits(targetItem.stageProgress, targetItem.totalPcs);
-  const unitIdx =
-    payload.unitIndex !== undefined && payload.unitIndex !== null && parsedTarget.qty > 1
-      ? Math.max(0, Math.min(parsedTarget.qty - 1, parseInt(payload.unitIndex, 10) || 0))
-      : 0;
-
-  let toggledUnitProg: ItemStageFlags;
-  let nextJsonPayload: any;
-
-  if (parsedTarget.qty > 1) {
-    const nextUnits = parsedTarget.units.map((u) => ({ ...u }));
-    nextUnits[unitIdx][stg] = !nextUnits[unitIdx][stg];
-    toggledUnitProg = nextUnits[unitIdx];
-    const nextBase: ItemStageFlags = {
-      sublim: nextUnits.every((u) => u.sublim),
-      qc: nextUnits.every((u) => u.qc),
-      packing: nextUnits.every((u) => u.packing),
-    };
-    nextJsonPayload = { ...nextBase, units: nextUnits };
-  } else {
-    const nextSingle: ItemStageFlags = { ...parsedTarget.base, [stg]: !parsedTarget.base[stg] };
-    toggledUnitProg = nextSingle;
-    nextJsonPayload = nextSingle;
-  }
-
-  const nextStageProgressStr = JSON.stringify(nextJsonPayload);
-  await prisma.orderItem.update({
-    where: { id: targetItem.id },
-    data: { stageProgress: nextStageProgressStr },
-  });
-
-  let countSublim = 0;
-  let countQc = 0;
-  let countPacking = 0;
-  let totalUnits = 0;
-  for (const it of allItems) {
-    const rawStr = it.id === targetItem.id ? nextStageProgressStr : it.stageProgress;
-    const p = parseItemStageUnits(rawStr, it.totalPcs);
-    totalUnits += p.qty;
-    countSublim += p.counts.sublim;
-    countQc += p.counts.qc;
-    countPacking += p.counts.packing;
-  }
-
-  const now = formatWibDateTime();
-  const compactDate = formatWibCompactDate();
-
-  if (stg === 'sublim') {
-    const targetSubStatus = countSublim === totalUnits && totalUnits > 0 ? 'Selesai' : countSublim > 0 ? 'Proses' : 'Belum Mulai';
-    await prisma.productionSublim.upsert({
-      where: { orderId: ord.id },
-      update: {
-        status: targetSubStatus,
-        ...(targetSubStatus === 'Selesai' ? { selesai: now } : targetSubStatus === 'Belum Mulai' ? { selesai: '-' } : {}),
-        updatedAt: now,
-      },
-      create: {
-        id: `SBL-${compactDate}-${Math.floor(Math.random() * 10000)}`,
-        orderId: ord.id,
-        itemId: '-',
-        status: targetSubStatus,
-        operator: user.namaLengkap,
-        mulai: now,
-        selesai: targetSubStatus === 'Selesai' ? now : '-',
-        kendala: '-',
-        updatedAt: now,
-      },
+  const txResult = await prisma.$transaction(async (tx) => {
+    const ordHeader = await tx.order.findFirst({
+      where: { OR: [{ id: orderLookup }, { nomorOrder: nomorLookup }] },
+      select: { id: true, statusOrder: true },
     });
-  }
+    if (!ordHeader) throw new Error('Order tidak ditemukan.');
 
-  if (stg === 'qc') {
-    await prisma.productionQC.upsert({
-      where: { orderId: ord.id },
-      update: { jmlPeriksa: totalUnits, jmlSiapJahit: countQc, tanggal: now },
-      create: {
-        id: `QC-${compactDate}-${Math.floor(Math.random() * 10000)}`,
-        orderId: ord.id,
-        itemId: '-',
-        jmlPeriksa: totalUnits,
-        jmlReject: 0,
-        alasanReject: '-',
-        jmlSiapJahit: countQc,
-        petugas: user.namaLengkap,
-        tanggal: now,
-        catatan: 'Checklist Per Baju',
-      },
+    // Serialize concurrent stage updates on the same order so rapid SUBLIM/QC/KIRIM clicks never overwrite each other
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ordHeader.id}))`;
+
+    const allItems = await tx.orderItem.findMany({
+      where: { orderId: ordHeader.id },
+      orderBy: { id: 'asc' },
     });
-  }
+    let targetItem = payload.itemId ? allItems.find((i) => i.id === payload.itemId) : undefined;
+    if (!targetItem && payload.itemIndex !== undefined) targetItem = allItems[payload.itemIndex];
+    if (!targetItem) throw new Error('Item pesanan tidak ditemukan.');
 
-  if (stg === 'packing') {
-    if (countPacking === totalUnits && totalUnits > 0 && ord.statusOrder !== 'Dikirim' && ord.statusOrder !== 'Selesai') {
-      await prisma.order.update({ where: { id: ord.id }, data: { statusOrder: 'Dikirim' } });
-    } else if (countPacking < totalUnits && ord.statusOrder === 'Dikirim') {
-      await prisma.order.update({ where: { id: ord.id }, data: { statusOrder: 'Diproses' } });
+    const parsedTarget = parseItemStageUnits(targetItem.stageProgress, targetItem.totalPcs);
+    const unitIdx =
+      payload.unitIndex !== undefined && payload.unitIndex !== null && parsedTarget.qty > 1
+        ? Math.max(0, Math.min(parsedTarget.qty - 1, parseInt(payload.unitIndex, 10) || 0))
+        : 0;
+
+    let toggledUnitProg: ItemStageFlags;
+    let nextJsonPayload: any;
+
+    if (parsedTarget.qty > 1) {
+      const nextUnits = parsedTarget.units.map((u) => ({ ...u }));
+      nextUnits[unitIdx][stg] = desiredActive !== undefined ? desiredActive : !nextUnits[unitIdx][stg];
+      toggledUnitProg = nextUnits[unitIdx];
+      const nextBase: ItemStageFlags = {
+        sublim: nextUnits.every((u) => u.sublim),
+        qc: nextUnits.every((u) => u.qc),
+        packing: nextUnits.every((u) => u.packing),
+      };
+      nextJsonPayload = { ...nextBase, units: nextUnits };
+    } else {
+      const nextVal = desiredActive !== undefined ? desiredActive : !parsedTarget.base[stg];
+      const nextSingle: ItemStageFlags = { ...parsedTarget.base, [stg]: nextVal };
+      toggledUnitProg = nextSingle;
+      nextJsonPayload = nextSingle;
     }
-  }
+
+    const nextStageProgressStr = JSON.stringify(nextJsonPayload);
+    await tx.orderItem.update({
+      where: { id: targetItem.id },
+      data: { stageProgress: nextStageProgressStr },
+    });
+
+    let countSublim = 0;
+    let countQc = 0;
+    let countPacking = 0;
+    let totalUnits = 0;
+    for (const it of allItems) {
+      const rawStr = it.id === targetItem.id ? nextStageProgressStr : it.stageProgress;
+      const p = parseItemStageUnits(rawStr, it.totalPcs);
+      totalUnits += p.qty;
+      countSublim += p.counts.sublim;
+      countQc += p.counts.qc;
+      countPacking += p.counts.packing;
+    }
+
+    const now = formatWibDateTime();
+    const compactDate = formatWibCompactDate();
+
+    if (stg === 'sublim') {
+      const targetSubStatus = countSublim === totalUnits && totalUnits > 0 ? 'Selesai' : countSublim > 0 ? 'Proses' : 'Belum Mulai';
+      await tx.productionSublim.upsert({
+        where: { orderId: ordHeader.id },
+        update: {
+          status: targetSubStatus,
+          ...(targetSubStatus === 'Selesai' ? { selesai: now } : targetSubStatus === 'Belum Mulai' ? { selesai: '-' } : {}),
+          updatedAt: now,
+        },
+        create: {
+          id: `SBL-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+          orderId: ordHeader.id,
+          itemId: '-',
+          status: targetSubStatus,
+          operator: user.namaLengkap,
+          mulai: now,
+          selesai: targetSubStatus === 'Selesai' ? now : '-',
+          kendala: '-',
+          updatedAt: now,
+        },
+      });
+    }
+
+    if (stg === 'qc') {
+      await tx.productionQC.upsert({
+        where: { orderId: ordHeader.id },
+        update: { jmlPeriksa: totalUnits, jmlSiapJahit: countQc, tanggal: now },
+        create: {
+          id: `QC-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+          orderId: ordHeader.id,
+          itemId: '-',
+          jmlPeriksa: totalUnits,
+          jmlReject: 0,
+          alasanReject: '-',
+          jmlSiapJahit: countQc,
+          petugas: user.namaLengkap,
+          tanggal: now,
+          catatan: 'Checklist Per Baju',
+        },
+      });
+    }
+
+    if (stg === 'packing') {
+      if (countPacking === totalUnits && totalUnits > 0 && ordHeader.statusOrder !== 'Dikirim' && ordHeader.statusOrder !== 'Selesai') {
+        await tx.order.update({ where: { id: ordHeader.id }, data: { statusOrder: 'Dikirim' } });
+      } else if (countPacking < totalUnits && ordHeader.statusOrder === 'Dikirim') {
+        await tx.order.update({ where: { id: ordHeader.id }, data: { statusOrder: 'Diproses' } });
+      }
+    }
+
+    return {
+      ordId: ordHeader.id,
+      targetItemId: targetItem.id,
+      qty: parsedTarget.qty,
+      unitIdx,
+      toggledUnitProg,
+      totalUnits,
+      countSublim,
+      countQc,
+      countPacking,
+    };
+  });
 
   await bumpStageRev();
   await logGasActivity(
@@ -729,19 +754,24 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
     user.username,
     'Checklist Item Baju',
     'Produksi',
-    ord.id,
-    `${stg}${parsedTarget.qty > 1 ? ' #' + (unitIdx + 1) : ''}`,
-    toggledUnitProg[stg] ? 'Selesai' : 'Batal',
+    txResult.ordId,
+    `${stg}${txResult.qty > 1 ? ' #' + (txResult.unitIdx + 1) : ''}`,
+    txResult.toggledUnitProg[stg] ? 'Selesai' : 'Batal',
     `Progress baju diubah (${stg})`,
   );
 
   return {
     success: true,
-    message: `Status ${String(stg).toUpperCase()}${parsedTarget.qty > 1 ? ' Baju #' + (unitIdx + 1) : ''} berhasil diperbarui.`,
-    itemId: targetItem.id,
-    unitIndex: unitIdx,
-    progress: toggledUnitProg,
-    summary: { totalPcs: totalUnits, sublimPcs: countSublim, qcPcs: countQc, packingPcs: countPacking },
+    message: `Status ${String(stg).toUpperCase()}${txResult.qty > 1 ? ' Baju #' + (txResult.unitIdx + 1) : ''} berhasil diperbarui.`,
+    itemId: txResult.targetItemId,
+    unitIndex: txResult.unitIdx,
+    progress: txResult.toggledUnitProg,
+    summary: {
+      totalPcs: txResult.totalUnits,
+      sublimPcs: txResult.countSublim,
+      qcPcs: txResult.countQc,
+      packingPcs: txResult.countPacking,
+    },
   };
 }
 

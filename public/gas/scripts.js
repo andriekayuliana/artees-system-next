@@ -414,10 +414,10 @@ function filterNavByRole(role) {
     }
   });
 
-  return initialTab;
   if (typeof initRealtimeSyncWatcher === 'function') {
     initRealtimeSyncWatcher();
   }
+  return initialTab;
 }
 
 function getStagePermissions() {
@@ -7621,6 +7621,7 @@ function openModal(htmlContent) {
 }
 
 function closeModal() {
+  window._activeOrderDetailModal = null;
   var overlay = document.getElementById('modalOverlay');
   overlay.classList.remove('active');
 }
@@ -8857,6 +8858,10 @@ function openOrderDetailModal(orderId, nomorOrder) {
            (orderId && x.nomorOrder === orderId); 
   });
   var targetId = (fallbackOrd && (fallbackOrd.orderId || fallbackOrd.nomorOrder)) || orderId || nomorOrder;
+  window._activeOrderDetailModal = {
+    orderId: (fallbackOrd && fallbackOrd.orderId) || orderId || targetId,
+    nomorOrder: (fallbackOrd && fallbackOrd.nomorOrder) || nomorOrder || targetId
+  };
 
   // Tampilkan data lokal langsung tanpa jeda (Zero Freeze & Zero Lag)
   if (fallbackOrd) {
@@ -8877,7 +8882,11 @@ function openOrderDetailModal(orderId, nomorOrder) {
   }
 
   // Sinkronisasi data live dari backend secara seamless
+  var reqStartedAt = Date.now();
   callBackend('apiGetOrderDetails', targetId).then(function(res) {
+    if (!window._activeOrderDetailModal) return;
+    if (window._itemToggleInFlightCount > 0) return;
+    if (window._lastLocalStageMutationAt && window._lastLocalStageMutationAt > reqStartedAt) return;
     if (res && (res.orderId || res.nomorOrder || res.order)) {
       var ordData = res.order || res;
       var itemList = (res.items && res.items.length > 0) ? res.items : ((fallbackOrd && fallbackOrd.allItems) ? fallbackOrd.allItems : [ordData.itemDetail || {}]);
@@ -8902,6 +8911,7 @@ function renderOrderDetailContent(res) {
     var isArr = Array.isArray(rawOrd);
     var ordId = isArr ? rawOrd[0] : (rawOrd.orderId || rawOrd.id || '');
     var noOrder = isArr ? rawOrd[1] : (rawOrd.nomorOrder || rawOrd.noOrder || ordId || '-');
+    window._activeOrderDetailModal = { orderId: ordId, nomorOrder: noOrder };
     var tipeOrder = isArr ? rawOrd[2] : (rawOrd.tipeOrder || rawOrd.tipe || 'Online');
     var tglOrder = isArr ? rawOrd[3] : (rawOrd.tanggalOrder || rawOrd.tanggal || '-');
     var namaPelanggan = isArr ? rawOrd[4] : (rawOrd.namaPelanggan || rawOrd.customer || rawOrd.pelanggan || '-');
@@ -9295,6 +9305,17 @@ function handleFloorToggleDesain(btn, orderId, nomorOrder) {
   });
 }
 
+window._itemToggleQueues = window._itemToggleQueues || {};
+window._itemToggleInFlightCount = window._itemToggleInFlightCount || 0;
+window._lastLocalStageMutationAt = window._lastLocalStageMutationAt || 0;
+
+function enqueueOrderItemToggle(orderKey, taskFn) {
+  var prev = window._itemToggleQueues[orderKey] || Promise.resolve();
+  var next = prev.then(taskFn, taskFn);
+  window._itemToggleQueues[orderKey] = next.catch(function() {});
+  return next;
+}
+
 function toggleItemProgressStage(orderId, noOrder, itemId, stage, itemIdx, rowKey, unitIdx) {
   var perms = getStagePermissions();
   var stageCfg = {
@@ -9309,22 +9330,40 @@ function toggleItemProgressStage(orderId, noOrder, itemId, stage, itemIdx, rowKe
   }
 
   var btn = document.getElementById(stageCfg.btnPrefix + rowKey);
+  if (btn && btn.disabled) return;
   var wasActive = btn ? btn.classList.contains(stageCfg.activeClass) : false;
   var nextActive = !wasActive;
 
   if (btn) {
+    btn.disabled = true;
     btn.classList.toggle(stageCfg.activeClass, nextActive);
     btn.innerText = nextActive ? stageCfg.labelOn : stageCfg.labelOff;
   }
 
-  callBackend('apiToggleItemProgress', {
-    orderId: orderId,
-    nomorOrder: noOrder,
-    itemId: itemId,
-    stage: stage,
-    itemIndex: itemIdx,
-    unitIndex: unitIdx
+  window._lastLocalStageMutationAt = Date.now();
+  window._itemToggleInFlightCount = (window._itemToggleInFlightCount || 0) + 1;
+
+  enqueueOrderItemToggle(orderId || noOrder, function() {
+    return callBackend('apiToggleItemProgress', {
+      orderId: orderId,
+      nomorOrder: noOrder,
+      itemId: itemId,
+      stage: stage,
+      itemIndex: itemIdx,
+      unitIndex: unitIdx,
+      active: nextActive
+    });
   }).then(function(res) {
+    window._lastLocalStageMutationAt = Date.now();
+    if (btn) btn.disabled = false;
+    window._itemToggleInFlightCount = Math.max(0, (window._itemToggleInFlightCount || 1) - 1);
+
+    if (btn && res && res.progress && typeof res.progress[stage] === 'boolean') {
+      var serverState = !!res.progress[stage];
+      btn.classList.toggle(stageCfg.activeClass, serverState);
+      btn.innerText = serverState ? stageCfg.labelOn : stageCfg.labelOff;
+    }
+
     if (window.rawFloorOrders && Array.isArray(window.rawFloorOrders)) {
       var ordObj = window.rawFloorOrders.find(function(x) { return x.orderId === orderId || x.nomorOrder === noOrder; });
       if (ordObj) {
@@ -9349,6 +9388,9 @@ function toggleItemProgressStage(orderId, noOrder, itemId, stage, itemIdx, rowKe
           }
         }
       }
+      if (typeof recalculateFloorKPIDynamically === 'function' && document.getElementById('kpiFloorBox')) {
+        recalculateFloorKPIDynamically();
+      }
       if (typeof applyFloorFilters === 'function' && document.getElementById('floorCardsContainer')) {
         applyFloorFilters();
       }
@@ -9356,9 +9398,11 @@ function toggleItemProgressStage(orderId, noOrder, itemId, stage, itemIdx, rowKe
     showToast((res && res.message) ? res.message : 'Status baju diperbarui.', 'success');
   }).catch(function(err) {
     if (btn) {
+      btn.disabled = false;
       btn.classList.toggle(stageCfg.activeClass, wasActive);
       btn.innerText = wasActive ? stageCfg.labelOn : stageCfg.labelOff;
     }
+    window._itemToggleInFlightCount = Math.max(0, (window._itemToggleInFlightCount || 1) - 1);
     showToast('Gagal memperbarui status baju: ' + (err && err.message ? err.message : err), 'error');
   });
 }
@@ -9368,9 +9412,11 @@ function toggleItemDesainSent(btn, orderId, itemId) {
     showToast('Akses ditolak: Hanya Owner, Admin, atau Operator Printing/Sublim yang dapat menandai desain.', 'error');
     return;
   }
+  if (btn.disabled) return;
   var isCurrentlyActive = btn.classList.contains('active-desain');
   var newActive = !isCurrentlyActive;
 
+  btn.disabled = true;
   if (newActive) {
     btn.classList.add('active-desain');
     btn.innerText = 'DESAIN OK';
@@ -9379,7 +9425,15 @@ function toggleItemDesainSent(btn, orderId, itemId) {
     btn.innerText = 'DESAIN';
   }
 
-  callBackend('apiToggleDesainSent', { orderId: orderId, itemId: itemId, desainSent: newActive }).then(function(res) {
+  window._lastLocalStageMutationAt = Date.now();
+  window._itemToggleInFlightCount = (window._itemToggleInFlightCount || 0) + 1;
+
+  enqueueOrderItemToggle(orderId, function() {
+    return callBackend('apiToggleDesainSent', { orderId: orderId, itemId: itemId, desainSent: newActive });
+  }).then(function(res) {
+    window._lastLocalStageMutationAt = Date.now();
+    btn.disabled = false;
+    window._itemToggleInFlightCount = Math.max(0, (window._itemToggleInFlightCount || 1) - 1);
     if (window.rawFloorOrders && Array.isArray(window.rawFloorOrders)) {
       var ordObj = window.rawFloorOrders.find(function(x) { return x.orderId === orderId; });
       if (ordObj && Array.isArray(ordObj.allItems)) {
@@ -9394,6 +9448,8 @@ function toggleItemDesainSent(btn, orderId, itemId) {
     }
     showToast(res.message, 'success');
   }).catch(function(err) {
+    btn.disabled = false;
+    window._itemToggleInFlightCount = Math.max(0, (window._itemToggleInFlightCount || 1) - 1);
     if (isCurrentlyActive) {
       btn.classList.add('active-desain');
       btn.innerText = 'DESAIN OK';
@@ -9644,19 +9700,56 @@ function refreshFromRealtimeBanner() {
   }
 }
 
+function refreshActiveOrderDetailInBackground() {
+  var activeModal = window._activeOrderDetailModal;
+  if (!activeModal || !activeModal.orderId) return;
+  if (window._itemToggleInFlightCount > 0) return;
+  var modalOv = document.getElementById('modalOverlay');
+  if (!modalOv || !modalOv.classList.contains('active')) return;
+  var reqStartedAt = Date.now();
+  var targetId = activeModal.orderId || activeModal.nomorOrder;
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (!window._activeOrderDetailModal) return;
+      if (window._itemToggleInFlightCount > 0) return;
+      if (window._lastLocalStageMutationAt && window._lastLocalStageMutationAt > reqStartedAt) return;
+      if (res && (res.orderId || res.nomorOrder || res.order)) {
+        var modalBodyEl = document.querySelector('#modalContainer .modal-body');
+        var savedBodyScroll = modalBodyEl ? modalBodyEl.scrollTop : 0;
+        var ordData = res.order || res;
+        var itemList = (res.items && res.items.length > 0) ? res.items : [ordData.itemDetail || {}];
+        var namesetList = res.namesets || (res.order ? res.order.namesets : []) || [];
+        renderOrderDetailContent({
+          order: ordData,
+          items: itemList,
+          namesets: namesetList
+        });
+        var newBodyEl = document.querySelector('#modalContainer .modal-body');
+        if (newBodyEl && savedBodyScroll > 0) newBodyEl.scrollTop = savedBodyScroll;
+      }
+    })
+    .withFailureHandler(function() {})
+    .apiGetOrderDetails(targetId);
+}
+
 function silentSyncWorksheetInBackground() {
   if (!appState || !appState.token || appState.currentTab !== 'worksheet') return;
   if (typeof google === 'undefined' || !google.script || !google.script.run) return;
+  if (window._itemToggleInFlightCount > 0) return;
+  var reqStartedAt = Date.now();
   var savedScrollY = window.scrollY || 0;
   google.script.run
     .withSuccessHandler(function(res) {
       if (!res || appState.currentTab !== 'worksheet') return;
-      var modalOv = document.getElementById('modalOverlay');
-      if (modalOv && modalOv.classList.contains('active')) return;
+      if (window._itemToggleInFlightCount > 0) return;
+      if (window._lastLocalStageMutationAt && window._lastLocalStageMutationAt > reqStartedAt) return;
       window.rawFloorOrders = res.orders || [];
       recalculateFloorKPIDynamically();
       applyFloorFilters();
       window.scrollTo(0, savedScrollY);
+      if (window._activeOrderDetailModal) {
+        refreshActiveOrderDetailInBackground();
+      }
     })
     .withFailureHandler(function() {})
     .apiGetProductionWorksheet({}, appState.token);
@@ -9674,8 +9767,9 @@ function initRealtimeSyncWatcher() {
     var tab = appState.currentTab;
     if (tab !== 'worksheet' && tab !== 'orderOnline' && tab !== 'orderOffline' && tab !== 'orderMakloon') return;
     var modalOv = document.getElementById('modalOverlay');
-    if (modalOv && modalOv.classList.contains('active')) return;
-    if (window._realtimeSyncInFlight) return;
+    var hasModalOpen = !!(modalOv && modalOv.classList.contains('active'));
+    if (hasModalOpen && !window._activeOrderDetailModal) return;
+    if (window._realtimeSyncInFlight || window._itemToggleInFlightCount > 0) return;
     if (typeof google === 'undefined' || !google.script || !google.script.run) return;
 
     window._realtimeSyncInFlight = true;
@@ -9693,18 +9787,19 @@ function initRealtimeSyncWatcher() {
         window._lastSyncOrderRev = status.orderRev;
         window._lastSyncStageRev = status.stageRev;
 
-        if (orderChanged) {
+        if (appState.currentTab === 'worksheet') {
+          if (orderChanged || stageChanged) {
+            silentSyncWorksheetInBackground();
+          }
+        } else if (orderChanged) {
           showNewOrderRefreshBanner();
-        }
-        if (stageChanged && appState.currentTab === 'worksheet') {
-          silentSyncWorksheetInBackground();
         }
       })
       .withFailureHandler(function() {
         window._realtimeSyncInFlight = false;
       })
       .apiGetWorksheetSyncStatus(appState.token);
-  }, 15000);
+  }, 3500);
 }
 
 // QC Modal
