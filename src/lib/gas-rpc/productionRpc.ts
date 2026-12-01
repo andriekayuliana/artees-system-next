@@ -1819,6 +1819,22 @@ export async function handleGetSuratJalanData(token?: string | null, cookieUser?
   return { readyOrders, suratJalanList, masterModels, canSeePrice };
 }
 
+function getNextKloterNumberForPrefix(rows: Array<{ noSuratJalan: string }>): number {
+  let maxNum = 0;
+  const uniqueNumbers = new Set<string>();
+  for (const r of rows) {
+    const sj = String(r.noSuratJalan || '').trim();
+    if (!sj) continue;
+    uniqueNumbers.add(sj);
+    const m = sj.match(/KLOTER\s*(\d+)\s*$/i);
+    if (m) {
+      const n = parseInt(m[1], 10) || 0;
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return Math.max(maxNum, uniqueNumbers.size) + 1;
+}
+
 export async function handleCreateSuratJalanBatch(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   if (!isOwnerOrAdminRole(user.role) && user.role !== 'QC') {
@@ -1827,14 +1843,18 @@ export async function handleCreateSuratJalanBatch(payload: any, token?: string |
   const lines = Array.isArray(payload?.lines) ? payload.lines : [];
   if (lines.length === 0) throw new Error('Pilih minimal 1 pesanan untuk dibuatkan Surat Jalan.');
 
-  const tgl = payload.tanggal || formatWibDateOnly();
+  const rawTgl = payload?.tanggal ? String(payload.tanggal).trim().slice(0, 10) : '';
+  const tgl = /^\d{4}-\d{2}-\d{2}$/.test(rawTgl) ? rawTgl : formatWibDateOnly();
   const tglCompact = tgl.replace(/[^0-9]/g, '').slice(0, 8) || formatWibCompactDate();
   const jam = formatWibTimeOnly().slice(0, 5);
   const prefix = `SJ-KNV-${tglCompact}-`;
 
-  const existing = await prisma.konveksiKirim.findMany({ where: { noSuratJalan: { startsWith: prefix } } });
-  const seqCount = new Set(existing.map((e) => e.noSuratJalan)).size;
-  const noSuratJalan = `${prefix}KLOTER ${seqCount + 1}`;
+  const existing = await prisma.konveksiKirim.findMany({
+    where: { noSuratJalan: { startsWith: prefix } },
+    select: { noSuratJalan: true },
+  });
+  const nextKloter = getNextKloterNumberForPrefix(existing);
+  const noSuratJalan = `${prefix}KLOTER ${nextKloter}`;
 
   const models = await prisma.masterModel.findMany({ where: { isActive: true } });
   const tarifMap: Record<string, number> = {};
@@ -1859,7 +1879,7 @@ export async function handleCreateSuratJalanBatch(payload: any, token?: string |
       noSuratJalan,
       orderId: ln.orderId,
       namaKonveksi: payload.namaKonveksi || 'Konveksi Mitra',
-      tanggal: payload.tanggal || tgl,
+      tanggal: tgl,
       jam,
       model: modelName,
       jmlQc: pcs,

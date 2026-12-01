@@ -12353,11 +12353,46 @@ function applySJFilters() {
 }
 
 // MODAL BUAT SURAT JALAN (DIPISAH ANTARA ORDER ONLINE & ORDER OFFLINE SPK)
+function getWibTodayYMD_() {
+  return new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+}
+
+function computeNextSuratJalanPreview_(ymd) {
+  var cleanYmd = /^\d{4}-\d{2}-\d{2}$/.test(String(ymd || '').trim()) ? String(ymd).trim() : getWibTodayYMD_();
+  var compact = cleanYmd.replace(/[^0-9]/g, '').slice(0, 8);
+  var prefix = 'SJ-KNV-' + compact + '-';
+  var list = (window.cachedSJData && window.cachedSJData.suratJalanList) || [];
+  var maxNum = 0;
+  var uniqueCount = 0;
+  var seen = {};
+  for (var i = 0; i < list.length; i++) {
+    var noSj = String((list[i] && list[i].noSuratJalan) || '').trim();
+    if (noSj.indexOf(prefix) !== 0) continue;
+    if (!seen[noSj]) {
+      seen[noSj] = true;
+      uniqueCount++;
+    }
+    var m = noSj.match(/KLOTER\s*(\d+)\s*$/i);
+    if (m) {
+      var n = parseInt(m[1], 10) || 0;
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return prefix + 'KLOTER ' + (Math.max(maxNum, uniqueCount) + 1);
+}
+
+function updateCreateSuratJalanKloterPreview(ymdVal) {
+  var el = document.getElementById('sjKloterPreviewText');
+  if (!el) return;
+  el.textContent = computeNextSuratJalanPreview_(ymdVal);
+}
+
 function openCreateSuratJalanModal(modeType) {
   var activeMode = modeType || 'Online';
   var data = window.cachedSJData || {};
   var ready = data.readyOrders || [];
-  var today = new Date().toISOString().split('T')[0];
+  var today = getWibTodayYMD_();
+  var initialKloterPreview = computeNextSuratJalanPreview_(today);
 
   var matchingIndices = [];
   for (var rIdx = 0; rIdx < ready.length; rIdx++) {
@@ -12467,7 +12502,7 @@ function openCreateSuratJalanModal(modeType) {
             '</div>' +
             '<div>' +
               '<label style="font-size:12px;font-weight:600;">Tanggal Kirim *</label>' +
-              '<input type="date" id="sjTanggalKirim" class="input-control" style="width:100%;" value="' + today + '" required>' +
+              '<input type="date" id="sjTanggalKirim" class="input-control" style="width:100%;" value="' + today + '" onchange="updateCreateSuratJalanKloterPreview(this.value)" oninput="updateCreateSuratJalanKloterPreview(this.value)" required>' +
             '</div>' +
             '<div>' +
               '<label style="font-size:12px;font-weight:600;">Sesi Kirim</label>' +
@@ -12476,6 +12511,10 @@ function openCreateSuratJalanModal(modeType) {
                 '<option value="SORE">🌇 Tambahan Sore</option>' +
               '</select>' +
             '</div>' +
+          '</div>' +
+          '<div style="margin:-4px 0 10px;font-size:11.5px;color:#475569;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+            '<span>📋 Nomor KLOTER terbit otomatis:</span>' +
+            '<strong id="sjKloterPreviewText" style="color:var(--primary);background:#eef2ff;padding:2px 8px;border-radius:6px;">' + initialKloterPreview + '</strong>' +
           '</div>' +
           '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">' +
             '<label style="font-size:12px;font-weight:700;color:var(--primary);">Pilih Order ' + activeMode + ' & Model Jersey yang Dikirim:</label>' +
@@ -12620,7 +12659,7 @@ function openTerimaSuratJalanModal(noSJ) {
   var sj = (window.cachedSJData && window.cachedSJData.suratJalanList || []).find(function(x) { return x.noSuratJalan === noSJ; });
   if (!sj) return;
   window._activeTerimaSJData = sj;
-  var todayStr = new Date().toISOString().split('T')[0];
+  var todayStr = getWibTodayYMD_();
   var pendingLinesCount = 0;
 
   var rowsHtml = sj.lines.map(function(ln, idx) {
