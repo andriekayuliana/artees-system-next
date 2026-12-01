@@ -11673,22 +11673,59 @@ function renderSuratJalanListTab() {
           '<div style="font-size:11px;color:var(--text-muted);margin-bottom:6px;">QC/Pengirim: <strong>' + sj.petugas + '</strong> • Tipe: <strong>Order ' + (sj.tipeSuratJalan || 'Online') + '</strong> • Catatan: ' + (sj.catatan || '-') + '</div>' +
           '<div class="table-responsive">' +
             '<table class="data-table" style="font-size:12px;">' +
-              '<thead><tr><th>No. Order</th><th>Tipe</th><th>Pelanggan</th><th>Model Jersey</th><th>Kirim</th><th>Diterima Packing</th><th>Sisa</th></tr></thead>' +
+              '<thead><tr><th>No. Order</th><th>Pelanggan</th><th>Model &amp; Spesifikasi</th><th>Kirim</th><th>Sudah Datang</th><th>Sisa</th><th>Status</th></tr></thead>' +
               '<tbody>' +
                 sj.lines.map(function(ln) {
+                  var lnStatHtml = ln.sisaBelum <= 0
+                    ? '<span class="status-pill success">✅ Lengkap</span>'
+                    : (ln.jmlKembali > 0
+                        ? '<span class="status-pill warning">⏳ Parsial</span>'
+                        : '<span class="status-pill sublim">🧵 Di Konveksi</span>');
+                  var specText = [ln.material || '-', ln.lengan || '-', 'Size ' + (ln.ukuran || '-'), ln.warnaAuto && ln.warnaAuto !== '-' ? ln.warnaAuto : ''].filter(Boolean).join(' • ');
                   return '<tr>' +
-                    '<td class="cell-highlight">' + ln.nomorOrder + '</td>' +
-                    '<td><span class="status-pill ' + (ln.tipeOrder === 'Offline' ? 'sublim' : 'neutral') + '">' + ln.tipeOrder + '</span></td>' +
+                    '<td class="cell-highlight">' + ln.nomorOrder + '<div style="margin-top:2px;"><span class="status-pill ' + (ln.tipeOrder === 'Offline' ? 'sublim' : 'neutral') + '" style="font-size:9.5px;">' + ln.tipeOrder + '</span></div></td>' +
                     '<td>' + ln.namaPelanggan + '</td>' +
-                    '<td><strong>' + ln.namaModel + '</strong></td>' +
+                    '<td><strong>' + ln.namaModel + '</strong><div style="font-size:10.5px;color:var(--text-muted);">' + specText + '</div></td>' +
                     '<td><strong>' + ln.jmlKirim + ' PCS</strong></td>' +
                     '<td style="color:#16a34a;font-weight:700;">' + ln.jmlKembali + ' PCS</td>' +
                     '<td style="color:' + (ln.sisaBelum > 0 ? '#dc2626' : '#16a34a') + ';font-weight:700;">' + ln.sisaBelum + ' PCS</td>' +
+                    '<td>' + lnStatHtml + '</td>' +
                   '</tr>';
                 }).join('') +
               '</tbody>' +
             '</table>' +
           '</div>' +
+          (function() {
+            var batches = Array.isArray(sj.returnBatches) ? sj.returnBatches : [];
+            if (batches.length === 0) {
+              return '<div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:11px;color:var(--text-muted);">📥 Belum ada riwayat penerimaan barang untuk Surat Jalan ini.</div>';
+            }
+            return '<div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">' +
+              '<div style="font-size:11.5px;font-weight:800;color:var(--text-main);margin-bottom:6px;">📥 Timeline Riwayat Kedatangan (' + batches.length + ' Gelombang)</div>' +
+              batches.map(function(bt, bIdx) {
+                var itemTags = (bt.items || []).map(function(it) {
+                  return '<span style="display:inline-block;background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:2px 7px;font-size:10.5px;">' +
+                    '<strong>' + it.nomorOrder + '</strong> • ' + it.namaModel + ' (' + (it.ukuran || '-') + ') <strong>×' + it.jmlKembali + '</strong>' +
+                  '</span>';
+                }).join(' ');
+                return '<div style="padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:6px;">' +
+                  '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:5px;">' +
+                    '<div style="font-size:11.5px;">' +
+                      '<strong style="color:var(--primary);">Gelombang #' + (bIdx + 1) + '</strong> • ' +
+                      '<strong>' + bt.tanggal + (bt.jam ? ' ' + bt.jam : '') + '</strong> • ' +
+                      'Diterima: <strong style="color:#15803d;">' + bt.penerima + '</strong> • ' +
+                      '<span style="background:#dcfce7;color:#15803d;padding:1px 7px;border-radius:999px;font-weight:800;font-size:10.5px;">+' + bt.totalPcs + ' PCS</span>' +
+                    '</div>' +
+                    ((perms.canSeeFinance && !sj.isLunas)
+                      ? '<button type="button" class="btn btn-secondary btn-sm" style="color:#dc2626;font-size:10.5px;padding:2px 8px;" onclick="deleteSJReturnBatch(this, ' + i + ', ' + bIdx + ')">🗑️ Batalkan Gelombang</button>'
+                      : '') +
+                  '</div>' +
+                  '<div style="display:flex;flex-wrap:wrap;gap:4px;">' + itemTags + '</div>' +
+                  (bt.catatan && bt.catatan !== '-' ? '<div style="font-size:10.5px;color:var(--text-muted);margin-top:4px;">Catatan: ' + bt.catatan + '</div>' : '') +
+                '</div>';
+              }).join('') +
+            '</div>';
+          })() +
         '</div>' +
       '</div>';
   }
@@ -11992,50 +12029,175 @@ function handleSaveSuratJalanBatch(e) {
   });
 }
 
-// MODAL PACKING CEK & TERIMA JAHITAN DARI KONVEKSI
+// MODAL PACKING CEK & TERIMA JAHITAN DARI KONVEKSI (DEFAULT 0 - CENTANG ITEM DATANG)
 function openTerimaSuratJalanModal(noSJ) {
   var sj = (window.cachedSJData && window.cachedSJData.suratJalanList || []).find(function(x) { return x.noSuratJalan === noSJ; });
   if (!sj) return;
+  window._activeTerimaSJData = sj;
+  var todayStr = new Date().toISOString().split('T')[0];
+  var pendingLinesCount = 0;
 
   var rowsHtml = sj.lines.map(function(ln, idx) {
+    var specParts = [ln.material || '-', ln.lengan || '-', 'Size ' + (ln.ukuran || '-'), ln.warnaAuto && ln.warnaAuto !== '-' ? ln.warnaAuto : ''].filter(Boolean);
+    var specStr = specParts.join(' • ');
+    var searchHay = [ln.nomorOrder, ln.namaPelanggan, ln.namaModel, ln.material, ln.lengan, ln.ukuran, ln.warnaAuto].join(' ').toLowerCase();
+
     if (ln.sisaBelum <= 0) {
-      return '<div style="padding:8px 10px;border-bottom:1px solid #f1f5f9;font-size:12px;color:#16a34a;">' +
-        '<strong>' + ln.nomorOrder + '</strong> — ' + ln.namaModel + ' (Sudah Lengkap ' + ln.jmlKirim + '/' + ln.jmlKirim + ' PCS ✓)' +
+      return '<div class="sj-terima-row" data-search="' + searchHay.replace(/"/g, '&quot;') + '" style="padding:8px 10px;border-bottom:1px solid #f1f5f9;font-size:12px;color:#15803d;background:#f0fdf4;display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+        '<div><strong>' + ln.nomorOrder + '</strong> (' + ln.namaPelanggan + ') — <strong>' + ln.namaModel + '</strong><div style="font-size:10.5px;color:#166534;">' + specStr + '</div></div>' +
+        '<span style="font-weight:800;white-space:nowrap;">✓ Lengkap (' + ln.jmlKirim + '/' + ln.jmlKirim + ' PCS)</span>' +
       '</div>';
     }
-    return '<div style="display:grid;grid-template-columns:1.5fr 1fr 90px;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #f1f5f9;font-size:12px;">' +
-      '<div><strong>' + ln.nomorOrder + '</strong> (' + ln.namaPelanggan + ')<br><small style="color:var(--text-muted);">' + ln.namaModel + '</small></div>' +
-      '<div>Kirim: ' + ln.jmlKirim + ' | Sisa: <strong style="color:#dc2626;">' + ln.sisaBelum + ' PCS</strong></div>' +
-      '<div><input type="number" id="terimaPcs_' + idx + '" class="input-control" style="width:100%;padding:4px 6px;" min="0" max="' + ln.sisaBelum + '" value="' + ln.sisaBelum + '"></div>' +
+    pendingLinesCount++;
+    return '<div class="sj-terima-row" data-search="' + searchHay.replace(/"/g, '&quot;') + '" style="display:grid;grid-template-columns:28px 1.7fr 1fr 78px;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #f1f5f9;font-size:12px;">' +
+      '<input type="checkbox" class="sj-terima-chk" id="chkTerima_' + idx + '" data-idx="' + idx + '" data-sisa="' + ln.sisaBelum + '" onchange="toggleTerimaRowCheck(' + idx + ', this.checked)" style="width:18px;height:18px;cursor:pointer;">' +
+      '<label for="chkTerima_' + idx + '" style="cursor:pointer;margin:0;">' +
+        '<div><strong>' + ln.nomorOrder + '</strong> <span style="color:var(--text-muted);">(' + ln.namaPelanggan + ')</span></div>' +
+        '<div style="font-weight:700;color:var(--primary);">' + ln.namaModel + '</div>' +
+        '<div style="font-size:10.5px;color:var(--text-muted);">' + specStr + '</div>' +
+      '</label>' +
+      '<div style="font-size:11px;line-height:1.4;">' +
+        'Kirim: <strong>' + ln.jmlKirim + '</strong><br>' +
+        'Masuk: <strong style="color:#16a34a;">' + (ln.jmlKembali || 0) + '</strong> • Sisa: <strong style="color:#dc2626;">' + ln.sisaBelum + '</strong>' +
+      '</div>' +
+      '<div>' +
+        '<input type="number" id="terimaPcs_' + idx + '" class="input-control sj-terima-inp" data-idx="' + idx + '" data-sisa="' + ln.sisaBelum + '" oninput="onTerimaPcsInput(' + idx + ', this.value)" style="width:100%;padding:4px 6px;font-weight:700;text-align:center;" min="0" max="' + ln.sisaBelum + '" value="0">' +
+      '</div>' +
     '</div>';
   }).join('');
 
   var content =
-    '<div class="modal-card" style="max-width:650px;">' +
+    '<div class="modal-card" style="max-width:760px;width:96vw;">' +
       '<div class="modal-header">' +
         '<div>' +
-          '<h3 style="margin:0;">Cek & Terima Jahitan: ' + sj.noSuratJalan + '</h3>' +
-          '<small style="color:var(--text-muted);">Dari Konveksi: ' + sj.namaKonveksi + ' • Cocokkan jumlah fisik yang datang</small>' +
+          '<h3 style="margin:0;">Cek &amp; Terima Jahitan: ' + sj.noSuratJalan + '</h3>' +
+          '<small style="color:var(--text-muted);">Dari Konveksi: <strong>' + sj.namaKonveksi + '</strong> • Centang item yang baru datang hari ini (default 0)</small>' +
         '</div>' +
         '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
       '</div>' +
       '<div class="modal-body">' +
         '<form onsubmit="handleSaveTerimaSuratJalan(event, \'' + sj.noSuratJalan + '\')">' +
-          '<div style="border:1px solid var(--border-color);border-radius:10px;max-height:280px;overflow-y:auto;margin-bottom:12px;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">' +
+            '<input type="text" id="terimaSJSearch" class="input-control" style="flex:1;min-width:190px;font-size:12px;padding:6px 10px;" placeholder="🔍 Cari No. Order / Model / Bahan / Size / Warna..." oninput="filterTerimaSJRows(this.value)">' +
+            (pendingLinesCount > 0 ?
+              '<div style="display:flex;gap:6px;">' +
+                '<button type="button" class="btn btn-secondary btn-sm" onclick="toggleAllTerimaRows(true)">☑️ Pilih Semua (Lengkap)</button>' +
+                '<button type="button" class="btn btn-secondary btn-sm" onclick="toggleAllTerimaRows(false)">⬜ Kosongkan Semua</button>' +
+              '</div>' : '') +
+          '</div>' +
+          '<div style="border:1px solid var(--border-color);border-radius:10px;max-height:290px;overflow-y:auto;margin-bottom:10px;background:#fff;">' +
             rowsHtml +
           '</div>' +
-          '<div style="margin-bottom:12px;">' +
-            '<label style="font-size:12px;font-weight:600;">Catatan Penerimaan Packing</label>' +
-            '<input type="text" id="terimaSJCat" class="input-control" style="width:100%;" placeholder="Contoh: Jahitan rapi lengkap / kurang 2 pcs menyusul">' +
+          '<div id="terimaSJSummaryBar" style="background:#f8fafc;border:1px solid var(--border-color);border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;"></div>' +
+          '<div style="display:grid;grid-template-columns:170px 1fr;gap:10px;margin-bottom:10px;">' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Tanggal Terima *</label>' +
+              '<input type="date" id="terimaSJTanggal" class="input-control" style="width:100%;" value="' + todayStr + '" required>' +
+            '</div>' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Catatan Gelombang Penerimaan</label>' +
+              '<input type="text" id="terimaSJCat" class="input-control" style="width:100%;" placeholder="Contoh: Gelombang 1 datang dulu, sisa size XXL menyusul besok">' +
+            '</div>' +
           '</div>' +
           '<div class="modal-footer" style="padding:12px 0 0 0;background:transparent;">' +
             '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
-            '<button type="submit" class="btn btn-primary" id="btnTerimaSJ">Simpan Penerimaan Jahitan</button>' +
+            '<button type="submit" class="btn btn-primary" id="btnTerimaSJ" ' + (pendingLinesCount === 0 ? 'disabled' : '') + '>Simpan Penerimaan Gelombang</button>' +
           '</div>' +
         '</form>' +
       '</div>' +
     '</div>';
   openModal(content);
+  updateTerimaSJSummary();
+}
+
+function toggleTerimaRowCheck(idx, isChecked) {
+  var inp = document.getElementById('terimaPcs_' + idx);
+  if (!inp) return;
+  var maxSisa = parseInt(inp.getAttribute('data-sisa'), 10) || 0;
+  inp.value = isChecked ? String(maxSisa) : '0';
+  updateTerimaSJSummary();
+}
+
+function onTerimaPcsInput(idx, rawVal) {
+  var inp = document.getElementById('terimaPcs_' + idx);
+  var chk = document.getElementById('chkTerima_' + idx);
+  if (!inp) return;
+  var maxSisa = parseInt(inp.getAttribute('data-sisa'), 10) || 0;
+  var val = parseInt(rawVal, 10);
+  if (isNaN(val) || val < 0) val = 0;
+  if (val > maxSisa) {
+    val = maxSisa;
+    inp.value = String(maxSisa);
+  }
+  if (chk) chk.checked = (val > 0);
+  updateTerimaSJSummary();
+}
+
+function toggleAllTerimaRows(selectAll) {
+  var chks = document.querySelectorAll('.sj-terima-chk');
+  for (var i = 0; i < chks.length; i++) {
+    var idx = parseInt(chks[i].getAttribute('data-idx'), 10);
+    chks[i].checked = !!selectAll;
+    var inp = document.getElementById('terimaPcs_' + idx);
+    if (inp) {
+      var maxSisa = parseInt(inp.getAttribute('data-sisa'), 10) || 0;
+      inp.value = selectAll ? String(maxSisa) : '0';
+    }
+  }
+  updateTerimaSJSummary();
+}
+
+function filterTerimaSJRows(q) {
+  var term = String(q || '').toLowerCase().trim();
+  var rows = document.querySelectorAll('.sj-terima-row');
+  for (var i = 0; i < rows.length; i++) {
+    var hay = rows[i].getAttribute('data-search') || '';
+    var match = (!term || hay.indexOf(term) !== -1);
+    if (match) {
+      rows[i].style.display = rows[i].querySelector('.sj-terima-chk') ? 'grid' : 'flex';
+    } else {
+      rows[i].style.display = 'none';
+    }
+  }
+}
+
+function updateTerimaSJSummary() {
+  var sumBar = document.getElementById('terimaSJSummaryBar');
+  var inps = document.querySelectorAll('.sj-terima-inp');
+  var totalSisa = 0;
+  var totalNow = 0;
+  var checkedItems = 0;
+  for (var i = 0; i < inps.length; i++) {
+    var maxSisa = parseInt(inps[i].getAttribute('data-sisa'), 10) || 0;
+    var val = Math.min(maxSisa, Math.max(0, parseInt(inps[i].value, 10) || 0));
+    totalSisa += maxSisa;
+    totalNow += val;
+    if (val > 0) checkedItems++;
+  }
+  var menyusul = Math.max(0, totalSisa - totalNow);
+  if (sumBar) {
+    sumBar.innerHTML =
+      '<span>Item dicentang: <strong>' + checkedItems + ' baris</strong></span>' +
+      '<span>Diterima Sekarang: <strong style="color:#16a34a;">' + totalNow + ' PCS</strong> &nbsp;|&nbsp; Menyusul Besok: <strong style="color:' + (menyusul > 0 ? '#d97706' : '#16a34a') + ';">' + menyusul + ' PCS</strong></span>';
+  }
+  var btn = document.getElementById('btnTerimaSJ');
+  if (btn) btn.disabled = (totalNow <= 0);
+}
+
+function deleteSJReturnBatch(btn, sjIdx, batchIdx) {
+  var sjList = (window.cachedSJData && window.cachedSJData.suratJalanList) || [];
+  var sj = sjList[sjIdx];
+  if (!sj || !sj.returnBatches || !sj.returnBatches[batchIdx]) return;
+  var bt = sj.returnBatches[batchIdx];
+  if (!confirm('Batalkan Gelombang #' + (batchIdx + 1) + ' (' + bt.tanggal + ' • ' + bt.totalPcs + ' PCS) pada ' + sj.noSuratJalan + '?\nSisa barang di konveksi dan status Surat Jalan akan dihitung ulang otomatis.')) return;
+
+  callBackend('apiDeleteKonveksiReturnBatch', {
+    noSuratJalan: sj.noSuratJalan,
+    returnIds: bt.returnIds || []
+  }, btn).then(function(res) {
+    showToast(res.message, 'success');
+    loadSuratJalanView(document.getElementById('viewContainer'));
+  });
 }
 
 function handleSaveTerimaSuratJalan(e, noSJ) {
@@ -12053,8 +12215,19 @@ function handleSaveTerimaSuratJalan(e, noSJ) {
     }
   });
 
+  if (lines.length === 0) {
+    showToast('Centang atau isi minimal 1 PCS barang yang diterima hari ini!', 'error');
+    return;
+  }
+
   var btn = document.getElementById('btnTerimaSJ');
-  callBackend('apiTerimaSuratJalan', { noSuratJalan: noSJ, lines: lines, catatan: document.getElementById('terimaSJCat').value.trim() }, btn).then(function(res) {
+  var tglTerima = document.getElementById('terimaSJTanggal') ? document.getElementById('terimaSJTanggal').value : '';
+  callBackend('apiTerimaSuratJalan', {
+    noSuratJalan: noSJ,
+    tanggalTerima: tglTerima,
+    lines: lines,
+    catatan: document.getElementById('terimaSJCat').value.trim()
+  }, btn).then(function(res) {
     showToast(res.message, 'success');
     closeModal();
     loadSuratJalanView(document.getElementById('viewContainer'));

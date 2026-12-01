@@ -61,6 +61,7 @@ import {
   handleUpdateSuratJalanBatch,
   handleDeleteSuratJalanBatch,
   handleTerimaSuratJalan,
+  handleDeleteKonveksiReturnBatch,
   handleBayarInvoiceJahit,
   handleGetMakloonSuratJalan,
   handleCreateMakloonSuratJalan,
@@ -159,6 +160,7 @@ const MUTATION_DOMAIN_MAP: Record<string, SyncDomainKey[]> = {
   apiUpdateSuratJalanBatch: ['stage', 'finance', 'dashboard'],
   apiDeleteSuratJalanBatch: ['stage', 'finance', 'dashboard'],
   apiTerimaSuratJalan: ['stage', 'finance', 'dashboard'],
+  apiDeleteKonveksiReturnBatch: ['stage', 'finance', 'dashboard'],
   apiBayarInvoiceJahit: ['stage', 'finance', 'dashboard'],
   apiCreateMakloonSuratJalan: ['stage', 'order', 'dashboard'],
   apiDeleteMakloonSuratJalan: ['stage', 'order', 'dashboard'],
@@ -417,6 +419,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         break;
       case 'apiTerimaSuratJalan':
         result = await handleTerimaSuratJalan(param, token, cookieUser);
+        break;
+      case 'apiDeleteKonveksiReturnBatch':
+        result = await handleDeleteKonveksiReturnBatch(param, token, cookieUser);
         break;
       case 'apiBayarInvoiceJahit':
         result = await handleBayarInvoiceJahit(param, token, cookieUser);

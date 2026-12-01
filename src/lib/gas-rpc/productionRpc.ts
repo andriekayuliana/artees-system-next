@@ -1269,10 +1269,24 @@ export async function handleGetSuratJalanData(token?: string | null, cookieUser?
   }
 
   const kembaliByKirimId: Record<string, number> = {};
+  const returnsByKirimId: Record<string, any[]> = {};
   const lastReturnByKirimId: Record<string, any> = {};
   for (const b of kembaliRows) {
     kembaliByKirimId[b.kirimId] = (kembaliByKirimId[b.kirimId] || 0) + (b.jmlKembali || 0);
-    lastReturnByKirimId[b.kirimId] = { tanggal: b.tanggal, jam: b.jam || '', petugas: b.penerima || '' };
+    if (!returnsByKirimId[b.kirimId]) returnsByKirimId[b.kirimId] = [];
+    returnsByKirimId[b.kirimId].push({
+      returnId: b.id,
+      kirimId: b.kirimId,
+      tanggal: b.tanggal || '-',
+      jam: b.jam || '',
+      jmlKembali: b.jmlKembali || 0,
+      penerima: b.penerima || '-',
+      catatan: b.catatan || '-',
+    });
+    const prev = lastReturnByKirimId[b.kirimId];
+    if (!prev || `${b.tanggal} ${b.jam || ''}` >= `${prev.tanggal} ${prev.jam || ''}`) {
+      lastReturnByKirimId[b.kirimId] = { tanggal: b.tanggal, jam: b.jam || '', petugas: b.penerima || '' };
+    }
   }
 
   const terkirimByOrderId: Record<string, number> = {};
@@ -1321,6 +1335,7 @@ export async function handleGetSuratJalanData(token?: string | null, cookieUser?
       subtotal: canSeePrice ? jmlKembali * (tarifRow || 0) : null,
       isLunas,
       invoiceNo,
+      returns: returnsByKirimId[kr.id] || [],
     });
   }
 
@@ -1428,6 +1443,40 @@ export async function handleGetSuratJalanData(token?: string | null, cookieUser?
     sj.sisaBelum = Math.max(0, (sj.totalKirim || 0) - (sj.totalKembali || 0));
     sj.lastReturnInfo = lastRet;
     sj.statusPenerimaan = sj.totalKembali >= sj.totalKirim && sj.totalKirim > 0 ? 'LENGKAP' : sj.totalKembali > 0 ? 'PARSIAL' : 'DI KONVEKSI';
+
+    const batchMap: Record<string, any> = {};
+    for (const line of sj.lines) {
+      const lineReturns = Array.isArray(line.returns) ? line.returns : [];
+      for (const ret of lineReturns) {
+        const bKey = `${ret.tanggal}|${ret.jam || ''}|${ret.penerima || ''}|${ret.catatan || ''}`;
+        if (!batchMap[bKey]) {
+          batchMap[bKey] = {
+            tanggal: ret.tanggal || '-',
+            jam: ret.jam || '',
+            penerima: ret.penerima || '-',
+            catatan: ret.catatan || '-',
+            totalPcs: 0,
+            returnIds: [],
+            items: [],
+          };
+        }
+        batchMap[bKey].totalPcs += Number(ret.jmlKembali) || 0;
+        batchMap[bKey].returnIds.push(ret.returnId);
+        batchMap[bKey].items.push({
+          nomorOrder: line.nomorOrder,
+          namaPelanggan: line.namaPelanggan,
+          namaModel: line.namaModel,
+          material: line.material,
+          lengan: line.lengan,
+          ukuran: line.ukuran,
+          warna: line.warnaAuto,
+          jmlKembali: Number(ret.jmlKembali) || 0,
+        });
+      }
+    }
+    sj.returnBatches = Object.values(batchMap).sort((a: any, b: any) =>
+      `${a.tanggal} ${a.jam}`.localeCompare(`${b.tanggal} ${b.jam}`)
+    );
     return sj;
   });
 
@@ -1495,23 +1544,33 @@ export async function handleTerimaSuratJalan(payload: any, token?: string | null
   if (!isOwnerOrAdminRole(user.role) && user.role !== 'PACKING') {
     throw new Error('Akses ditolak: Hanya Bagian Packing, Admin, atau Owner yang berhak mengecek penerimaan dari konveksi.');
   }
-  const tgl = formatWibDateOnly();
+  const rawTgl = payload?.tanggalTerima ? String(payload.tanggalTerima).trim().slice(0, 10) : '';
+  const tgl = /^\d{4}-\d{2}-\d{2}$/.test(rawTgl) ? rawTgl : formatWibDateOnly();
   const jam = formatWibTimeOnly().slice(0, 5);
   const compactDate = formatWibCompactDate();
   const lines = Array.isArray(payload?.lines) ? payload.lines : [];
+  const catatanVal = String(payload?.catatan || '').trim() || ('Dicek oleh ' + user.namaLengkap);
   let totalDiterimaNow = 0;
 
   for (let i = 0; i < lines.length; i++) {
     const ln = lines[i];
-    const jmlTerima = parseInt(ln.jmlTerimaBaru, 10) || 0;
-    if (jmlTerima <= 0) continue;
-    totalDiterimaNow += jmlTerima;
+    const reqTerima = parseInt(ln.jmlTerimaBaru, 10) || 0;
+    if (reqTerima <= 0) continue;
+
     const kirim = await prisma.konveksiKirim.findUnique({ where: { id: ln.kirimId } });
-    const tarif = kirim?.tarifPcs || 0;
-    const sisa = Math.max(0, (parseInt(ln.sisaSebelum, 10) || jmlTerima) - jmlTerima);
+    if (!kirim) continue;
+    const prevReturns = await prisma.konveksiKembali.findMany({ where: { kirimId: ln.kirimId } });
+    const prevSum = prevReturns.reduce((s, r) => s + (r.jmlKembali || 0), 0);
+    const actualSisa = Math.max(0, (kirim.jmlKirim || 0) - prevSum);
+    const jmlTerima = Math.min(reqTerima, actualSisa);
+    if (jmlTerima <= 0) continue;
+
+    totalDiterimaNow += jmlTerima;
+    const tarif = kirim.tarifPcs || 0;
+    const sisa = Math.max(0, actualSisa - jmlTerima);
     await prisma.konveksiKembali.create({
       data: {
-        id: `KMB-${compactDate}-${Math.floor(1000 + Math.random() * 9000)}-${i}`,
+        id: `KMB-${compactDate}-${Date.now().toString().slice(-4)}-${makeRand3()}-${i}`,
         kirimId: ln.kirimId,
         orderId: ln.orderId,
         tanggal: tgl,
@@ -1520,13 +1579,55 @@ export async function handleTerimaSuratJalan(payload: any, token?: string | null
         biayaAktual: jmlTerima * tarif,
         sisaBelum: sisa,
         penerima: user.namaLengkap,
-        catatan: payload.catatan || 'Dicek oleh ' + user.namaLengkap,
+        catatan: catatanVal,
       },
     });
   }
-  if (totalDiterimaNow <= 0) throw new Error('Masukkan jumlah PCS diterima minimal 1 PCS.');
+  if (totalDiterimaNow <= 0) throw new Error('Centang dan masukkan jumlah PCS diterima minimal 1 PCS (atau seluruh sisa item sudah lengkap).');
   await logGasActivity(user.userId, user.username, 'Terima Jahitan Konveksi', 'Konveksi', payload.noSuratJalan, '-', `${totalDiterimaNow} PCS`, 'Packing audit penerimaan Surat Jalan');
-  return { success: true, message: `Penerimaan ${totalDiterimaNow} PCS untuk Surat Jalan ${payload.noSuratJalan} berhasil dicatat!` };
+  return { success: true, message: `Penerimaan ${totalDiterimaNow} PCS untuk Surat Jalan ${payload.noSuratJalan} (${tgl}) berhasil dicatat!` };
+}
+
+export async function handleDeleteKonveksiReturnBatch(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang berhak membatalkan gelombang penerimaan.');
+  }
+  const returnIds: string[] = Array.isArray(payload?.returnIds)
+    ? payload.returnIds.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+    : [];
+  const noSuratJalan = String(payload?.noSuratJalan || '-').trim();
+  if (returnIds.length === 0) throw new Error('Daftar ID penerimaan yang dibatalkan kosong.');
+
+  const targetRows = await prisma.konveksiKembali.findMany({ where: { id: { in: returnIds } } });
+  if (targetRows.length === 0) throw new Error('Data penerimaan tidak ditemukan atau sudah dihapus.');
+
+  const kirimIds = Array.from(new Set(targetRows.map((r) => r.kirimId)));
+  const kirimRows = await prisma.konveksiKirim.findMany({ where: { id: { in: kirimIds } } });
+  const hasPaid = kirimRows.some((k) => (k.catatan || '').includes('[LUNAS:'));
+  if (hasPaid) {
+    throw new Error('Tidak dapat membatalkan gelombang penerimaan karena Surat Jalan ini sudah masuk Invoice Lunas.');
+  }
+
+  const totalRemovedPcs = targetRows.reduce((s, r) => s + (r.jmlKembali || 0), 0);
+  await prisma.$transaction([
+    prisma.konveksiKembali.deleteMany({ where: { id: { in: returnIds } } }),
+  ]);
+
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Batalkan Penerimaan Konveksi',
+    'Konveksi',
+    noSuratJalan,
+    `${totalRemovedPcs} PCS`,
+    'DIBATALKAN',
+    `Pembatalan gelombang penerimaan Surat Jalan ${noSuratJalan}`
+  );
+  return {
+    success: true,
+    message: `Gelombang penerimaan (${totalRemovedPcs} PCS) pada ${noSuratJalan} berhasil dibatalkan!`,
+  };
 }
 
 export async function handleBayarInvoiceJahit(payload: any, token?: string | null, cookieUser?: GasUser | null) {
