@@ -4791,10 +4791,17 @@ function renderOfflineWorksheetContent(res) {
   body.innerHTML = html;
 }
 
-function updateOfflineMetricsStrip_() {
+function getOfflineWorksheetPlayers_() {
   var d = window._offlineWorksheetData;
-  if (!d || !d.players) return;
-  var players = d.players;
+  if (!d) return [];
+  if (d.selectedPO && Array.isArray(d.selectedPO.players)) return d.selectedPO.players;
+  if (Array.isArray(d.players)) return d.players;
+  return [];
+}
+
+function updateOfflineMetricsStrip_() {
+  var players = getOfflineWorksheetPlayers_();
+  if (!window._offlineWorksheetData) return;
   var total = players.length;
   var sDone = 0, qDone = 0, pDone = 0;
   for (var i = 0; i < players.length; i++) {
@@ -4832,7 +4839,7 @@ function togglePlayerChecklist(btn, namesetId, stepKey) {
     if (nowDone) { btn.classList.add(cls); btn.textContent = okText; }
     else { btn.classList.remove(cls); btn.textContent = offText; }
   }
-  var ply = (window._offlineWorksheetData && window._offlineWorksheetData.players || []).find(function(x) {
+  var ply = getOfflineWorksheetPlayers_().find(function(x) {
     return x.namesetId === namesetId;
   });
   if (ply) ply[propKey] = nowDone;
@@ -4891,7 +4898,7 @@ function handleBulkOfflineStep(btnEl, stepKey) {
   }
 
   var chks = document.querySelectorAll('.ws-off-chk:checked');
-  var players = (window._offlineWorksheetData && window._offlineWorksheetData.players) || [];
+  var players = getOfflineWorksheetPlayers_();
   var propKey = stepKey === 'sublim' ? 'stepSublim' : (stepKey === 'qc' ? 'stepQC' : 'stepPacking');
   var cls = stepKey === 'sublim' ? 'done-sublim' : (stepKey === 'qc' ? 'done-qc' : 'done-pack');
   var okText = stepKey === 'sublim' ? '✔ SUBLIM OK' : (stepKey === 'qc' ? '✔ QC OK' : '✔ PACKING OK');
