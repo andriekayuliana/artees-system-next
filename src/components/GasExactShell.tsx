@@ -1,4 +1,4 @@
-import { GAS_ASSET_VERSION } from './GasBootLoader';
+import { GAS_ASSET_VERSION } from '@/lib/assetVersion';
 import {
   GAS_LOGIN_HTML,
   GAS_SIDEBAR_HTML,

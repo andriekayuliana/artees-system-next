@@ -2,8 +2,7 @@
 
 import { useEffect } from 'react';
 import { createClient, type ClientOptions, type PubSubClient } from '@ably/pubsub-device';
-
-export const GAS_ASSET_VERSION = '20261203-01';
+import { GAS_ASSET_VERSION } from '@/lib/assetVersion';
 
 declare global {
   interface Window {
