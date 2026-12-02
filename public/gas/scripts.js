@@ -13459,6 +13459,8 @@ function printSuratJalan(noSJ) {
 }
 
 // TAB 2: REKAP & INVOICE JAHIT MINGGUAN (SABTU) - KHUSUS OWNER & ADMIN
+window.sjRekapChartMetric = window.sjRekapChartMetric || 'pcs';
+
 function renderRekapInvoiceSabtuTab() {
   var box = document.getElementById('suratJalanContentBox');
   if (!box || !window.cachedSJData) return;
@@ -13472,21 +13474,33 @@ function renderRekapInvoiceSabtuTab() {
       konveksiNames.push(sj.namaKonveksi);
     }
   });
+  konveksiNames.sort(function(a, b) { return a.localeCompare(b, 'id'); });
 
   box.innerHTML =
-    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid var(--border-color);">' +
-      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">' +
-        '<div><label style="font-size:11px;font-weight:700;display:block;">Mitra Konveksi</label>' +
-          '<select id="invFilterKonveksi" class="select-control" style="font-size:12px;padding:4px 8px;" onchange="computeRekapInvoiceSabtu()">' +
+    '<div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:10px;margin-bottom:16px;background:#f8fafc;padding:12px 14px;border-radius:10px;border:1px solid var(--border-color);">' +
+      '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">' +
+        '<div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Mitra Konveksi</label>' +
+          '<select id="invFilterKonveksi" class="select-control" style="font-size:12px;padding:5px 10px;" onchange="computeRekapInvoiceSabtu()">' +
             '<option value="all">Semua Mitra Konveksi</option>' +
-            konveksiNames.map(function(k) { return '<option value="' + k + '">' + k + '</option>'; }).join('') +
+            konveksiNames.map(function(k) { return '<option value="' + escExcelHtml_(k) + '">' + escExcelHtml_(k) + '</option>'; }).join('') +
           '</select>' +
         '</div>' +
-        '<div><label style="font-size:11px;font-weight:700;display:block;">Status Tagihan</label>' +
-          '<select id="invFilterStatus" class="select-control" style="font-size:12px;padding:4px 8px;" onchange="computeRekapInvoiceSabtu()">' +
+        '<div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Status Tagihan</label>' +
+          '<select id="invFilterStatus" class="select-control" style="font-size:12px;padding:5px 10px;" onchange="computeRekapInvoiceSabtu()">' +
             '<option value="unpaid" selected>Belum Dibayar (Rekap Sabtu)</option>' +
             '<option value="paid">Sudah Lunas</option>' +
           '</select>' +
+        '</div>' +
+        '<div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Periode Surat Jalan</label>' +
+          '<select id="invFilterPeriode" class="select-control" style="font-size:12px;padding:5px 10px;" onchange="computeRekapInvoiceSabtu()">' +
+            '<option value="all" selected>Semua Periode</option>' +
+            '<option value="week">Minggu Ini (Sen–Min)</option>' +
+            '<option value="7days">7 Hari Terakhir</option>' +
+            '<option value="month">Bulan Ini</option>' +
+          '</select>' +
+        '</div>' +
+        '<div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Cari Model / Mitra</label>' +
+          '<input type="text" id="invSearchInput" class="input-control" style="font-size:12px;padding:5px 10px;min-width:185px;" placeholder="Ketik nama model / konveksi..." oninput="computeRekapInvoiceSabtu()">' +
         '</div>' +
       '</div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
@@ -13494,12 +13508,326 @@ function renderRekapInvoiceSabtuTab() {
         '<button class="btn btn-primary btn-sm" id="btnBayarInvoiceSabtu" onclick="handleBayarInvoiceSabtu()">✅ Bayar & Masuk Buku Kas</button>' +
       '</div>' +
     '</div>' +
+    '<div id="invRekapDashboardBox"></div>' +
     '<div id="invRekapTableBox"></div>';
 
   computeRekapInvoiceSabtu();
 }
 
 window.sjRekapPageState = window.sjRekapPageState || { page: 1, pageSize: 25 };
+
+function normalizeSjIsoDate_(rawDate) {
+  var s = String(rawDate || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  var m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (m) return m[3] + '-' + m[2] + '-' + m[1];
+  return s.slice(0, 10);
+}
+
+function matchesRekapPeriode_(rawDate, periode) {
+  if (!periode || periode === 'all') return true;
+  var iso = normalizeSjIsoDate_(rawDate);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return true;
+
+  var now = new Date();
+  var fmt = function(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  };
+  var todayIso = fmt(now);
+
+  if (periode === 'month') {
+    return iso.slice(0, 7) === todayIso.slice(0, 7);
+  }
+  if (periode === '7days') {
+    var d7 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+    return iso >= fmt(d7) && iso <= todayIso;
+  }
+  if (periode === 'week') {
+    var dow = now.getDay(); // 0=Min, 1=Sen, ...
+    var diffToMon = dow === 0 ? 6 : (dow - 1);
+    var mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMon);
+    var sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+    return iso >= fmt(mon) && iso <= fmt(sun);
+  }
+  return true;
+}
+
+function formatCompactRp_(val) {
+  var n = Number(val) || 0;
+  if (n >= 1000000) return 'Rp ' + (Math.round((n / 1000000) * 10) / 10).toString().replace('.', ',') + 'jt';
+  if (n >= 1000) return 'Rp ' + Math.round(n / 1000) + 'rb';
+  return 'Rp ' + n.toLocaleString('id-ID');
+}
+
+function switchRekapChartMetric(metric) {
+  window.sjRekapChartMetric = (metric === 'rp') ? 'rp' : 'pcs';
+  if (window.currentRekapGroupedLines) {
+    renderRekapJahitDashboard_(window.currentRekapGroupedLines);
+  }
+}
+
+function filterRekapByKonveksi(konvName) {
+  var sel = document.getElementById('invFilterKonveksi');
+  if (!sel) return;
+  sel.value = (sel.value === konvName) ? 'all' : konvName;
+  computeRekapInvoiceSabtu();
+}
+
+function renderRekapJahitDashboard_(groupedLines) {
+  var dashBox = document.getElementById('invRekapDashboardBox');
+  if (!dashBox) return;
+
+  if (!groupedLines || groupedLines.length === 0) {
+    dashBox.innerHTML = '';
+    return;
+  }
+
+  var metric = window.sjRekapChartMetric === 'rp' ? 'rp' : 'pcs';
+  var isRp = metric === 'rp';
+
+  var totalPcs = 0;
+  var grandTotal = 0;
+  var onlinePcs = 0;
+  var offlinePcs = 0;
+  var unpricedCount = 0;
+  var pricedCount = 0;
+  var uniqueSjAll = {};
+  var konvMap = {};
+  var dateMap = {};
+  var allLunas = true;
+
+  groupedLines.forEach(function(g) {
+    if (!g.isLunas) allLunas = false;
+    totalPcs += g.jmlKembali;
+    grandTotal += g.subtotal;
+    if ((parseFloat(g.tarifPcs) || 0) <= 0) unpricedCount++;
+    else pricedCount++;
+
+    var kName = g.namaKonveksi || '-';
+    if (!konvMap[kName]) konvMap[kName] = { nama: kName, pcs: 0, rp: 0, models: 0, sjSet: {} };
+    konvMap[kName].pcs += g.jmlKembali;
+    konvMap[kName].rp += g.subtotal;
+    konvMap[kName].models += 1;
+
+    (g.sjDetails || []).forEach(function(d) {
+      uniqueSjAll[d.noSuratJalan] = true;
+      konvMap[kName].sjSet[d.noSuratJalan] = true;
+    });
+
+    (g.rawLines || []).forEach(function(raw) {
+      var q = parseInt(raw.jmlKembali, 10) || 0;
+      var t = parseFloat(raw.tarifPcs) || 0;
+      if (String(raw.tipeOrder || 'Online').toLowerCase() === 'offline') offlinePcs += q;
+      else onlinePcs += q;
+
+      var iso = normalizeSjIsoDate_(raw.tanggal);
+      if (iso) {
+        if (!dateMap[iso]) dateMap[iso] = { iso: iso, label: iso.slice(8, 10) + '/' + iso.slice(5, 7), pcs: 0, rp: 0 };
+        dateMap[iso].pcs += q;
+        dateMap[iso].rp += (q * t);
+      }
+    });
+  });
+
+  var sjTotalCount = Object.keys(uniqueSjAll).length;
+  var avgTarif = totalPcs > 0 ? Math.round(grandTotal / totalPcs) : 0;
+
+  var konvArr = Object.keys(konvMap).map(function(k) {
+    var x = konvMap[k];
+    return {
+      nama: x.nama,
+      pcs: x.pcs,
+      rp: x.rp,
+      models: x.models,
+      sjCount: Object.keys(x.sjSet).length,
+      pctPcs: totalPcs > 0 ? Math.round((x.pcs / totalPcs) * 100) : 0
+    };
+  }).sort(function(a, b) {
+    return isRp ? (b.rp - a.rp || b.pcs - a.pcs) : (b.pcs - a.pcs || b.rp - a.rp);
+  });
+
+  var topKonv = konvArr[0] || null;
+  var konvSel = document.getElementById('invFilterKonveksi');
+  var selectedKonv = konvSel ? konvSel.value : 'all';
+
+  // 1. 4 KARTU KPI RINGKASAN
+  var kpiHtml =
+    '<div class="metrics-grid" style="margin-bottom:16px;">' +
+      '<div class="metric-card">' +
+        '<div class="metric-card-header">' +
+          '<div class="metric-icon-box purple">🧵</div>' +
+          '<span class="badge-trend">' + sjTotalCount + ' Surat Jalan</span>' +
+        '</div>' +
+        '<div class="metric-title">Total PCS Selesai (Akumulasi)</div>' +
+        '<div class="metric-value">' + totalPcs.toLocaleString('id-ID') + ' <span style="font-size:14px;font-weight:600;">PCS</span></div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">' + groupedLines.length + ' Model • Online: <strong>' + onlinePcs + '</strong> | Offline: <strong>' + offlinePcs + '</strong></div>' +
+      '</div>' +
+
+      '<div class="metric-card">' +
+        '<div class="metric-card-header">' +
+          '<div class="metric-icon-box ' + (allLunas ? 'green' : 'orange') + '">💰</div>' +
+          '<span class="badge-trend" style="background:' + (allLunas ? '#dcfce7;color:#15803d;' : '#ffedd5;color:#c2410c;') + '">' + (allLunas ? 'Sudah Lunas' : 'Rekap Sabtu') + '</span>' +
+        '</div>' +
+        '<div class="metric-title">' + (allLunas ? 'Total Sudah Dibayar' : 'Estimasi Tagihan Jahit') + '</div>' +
+        '<div class="metric-value" style="color:' + (allLunas ? '#16a34a' : 'var(--primary)') + ';">Rp ' + grandTotal.toLocaleString('id-ID') + '</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Rata-rata tarif: <strong>Rp ' + avgTarif.toLocaleString('id-ID') + ' / PCS</strong></div>' +
+      '</div>' +
+
+      '<div class="metric-card">' +
+        '<div class="metric-card-header">' +
+          '<div class="metric-icon-box blue">🏭</div>' +
+          '<span class="badge-trend" style="background:#dbeafe;color:#1d4ed8;">' + (topKonv ? (topKonv.pctPcs + '% Porsi') : '0%') + '</span>' +
+        '</div>' +
+        '<div class="metric-title">' + (selectedKonv !== 'all' ? 'Mitra Konveksi Terpilih' : 'Mitra Konveksi Terlibat') + '</div>' +
+        '<div class="metric-value" style="font-size:18px;line-height:1.3;">' + (selectedKonv !== 'all' ? escExcelHtml_(selectedKonv) : (konvArr.length + ' Mitra')) + '</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">' + (topKonv ? ('Terbanyak: <strong>' + escExcelHtml_(topKonv.nama) + '</strong> (' + topKonv.pcs + ' PCS)') : 'Belum ada data') + '</div>' +
+      '</div>' +
+
+      '<div class="metric-card" onclick="openMasterModelModal()" style="cursor:pointer;' + (unpricedCount > 0 ? 'border:1.5px solid #fbbf24;background:linear-gradient(135deg,#fffbeb,#ffffff);' : '') + '" title="Klik untuk atur Tarif Jahit di Master Model">' +
+        '<div class="metric-card-header">' +
+          '<div class="metric-icon-box ' + (unpricedCount > 0 ? 'red' : 'green') + '">🏷️</div>' +
+          '<span class="badge-trend" style="background:' + (unpricedCount > 0 ? '#fee2e2;color:#dc2626;' : '#dcfce7;color:#15803d;') + '">' + (unpricedCount > 0 ? 'Perlu Diisi' : '100% Siap') + '</span>' +
+        '</div>' +
+        '<div class="metric-title">Kelengkapan Tarif Model</div>' +
+        '<div class="metric-value" style="color:' + (unpricedCount > 0 ? '#dc2626' : '#16a34a') + ';">' + (unpricedCount > 0 ? (unpricedCount + ' Model Rp 0') : (pricedCount + ' / ' + groupedLines.length + ' Siap')) + '</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">' + (unpricedCount > 0 ? 'Klik kartu ini untuk atur Master Tarif Model' : 'Semua tarif model terisi lengkap') + '</div>' +
+      '</div>' +
+    '</div>';
+
+  // 2. GRAFIK BAR KIRI: PER MITRA KONVEKSI (JIKA >1 MITRA) ATAU TREN SETORAN HARIAN (JIKA 1 MITRA)
+  var palette = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
+  var showDailyMode = (selectedKonv !== 'all' || konvArr.length <= 1);
+  var leftTitle = showDailyMode
+    ? ('📅 Setoran Harian ' + (selectedKonv !== 'all' ? ('— ' + escExcelHtml_(selectedKonv)) : (topKonv ? ('— ' + escExcelHtml_(topKonv.nama)) : '')))
+    : '📊 Beban & Tagihan per Mitra Konveksi';
+  var leftHint = showDailyMode ? 'Urut Tanggal Surat Jalan' : 'Klik bar untuk filter mitra';
+
+  var barItems = [];
+  if (showDailyMode) {
+    barItems = Object.keys(dateMap).sort().slice(-10).map(function(k, i) {
+      var d = dateMap[k];
+      return {
+        key: d.iso,
+        label: d.label,
+        val: isRp ? d.rp : d.pcs,
+        pcs: d.pcs,
+        rp: d.rp,
+        color: '#6366f1',
+        clickable: false,
+        title: d.iso + ': ' + d.pcs + ' PCS • Rp ' + d.rp.toLocaleString('id-ID')
+      };
+    });
+  } else {
+    barItems = konvArr.slice(0, 8).map(function(c, i) {
+      return {
+        key: c.nama,
+        label: c.nama.length > 12 ? (c.nama.slice(0, 11) + '…') : c.nama,
+        val: isRp ? c.rp : c.pcs,
+        pcs: c.pcs,
+        rp: c.rp,
+        color: palette[i % palette.length],
+        clickable: true,
+        title: c.nama + ': ' + c.pcs + ' PCS (' + c.sjCount + ' SJ) • Rp ' + c.rp.toLocaleString('id-ID')
+      };
+    });
+  }
+
+  var leftChartHtml = '';
+  if (barItems.length === 0) {
+    leftChartHtml = '<p style="color:var(--text-muted);font-size:12px;text-align:center;padding:48px 0;">Belum ada data grafik.</p>';
+  } else {
+    var w = 480, h = 182, padL = 16, padR = 16, padT = 26, padB = 30;
+    var plotW = w - padL - padR;
+    var plotH = h - padT - padB;
+    var maxBarVal = 1;
+    barItems.forEach(function(it) { if (it.val > maxBarVal) maxBarVal = it.val; });
+
+    var slotW = plotW / barItems.length;
+    var barW = Math.min(46, Math.max(18, slotW * 0.56));
+    var barsSvg = barItems.map(function(it, i) {
+      var cx = padL + i * slotW + slotW / 2;
+      var x = cx - barW / 2;
+      var barH = maxBarVal > 0 ? Math.max(it.val > 0 ? 6 : 2, (it.val / maxBarVal) * plotH) : 2;
+      var y = padT + plotH - barH;
+      var valText = isRp ? formatCompactRp_(it.rp) : (it.pcs + ' PCS');
+      var clickAttr = it.clickable ? (' style="cursor:pointer;" onclick="filterRekapByKonveksi(\'' + it.key.replace(/'/g, "\\'") + '\')"') : '';
+      return '<g' + clickAttr + '>' +
+        '<title>' + escExcelHtml_(it.title) + '</title>' +
+        '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + barH.toFixed(1) + '" rx="5" fill="' + it.color + '" opacity="' + (it.val > 0 ? '0.92' : '0.35') + '"/>' +
+        '<text x="' + cx.toFixed(1) + '" y="' + Math.max(12, y - 6).toFixed(1) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#334155">' + escExcelHtml_(valText) + '</text>' +
+        '<text x="' + cx.toFixed(1) + '" y="' + (h - 8) + '" text-anchor="middle" font-size="10.5" font-weight="600" fill="#475569">' + escExcelHtml_(it.label) + '</text>' +
+      '</g>';
+    }).join('');
+
+    leftChartHtml =
+      '<svg viewBox="0 0 ' + w + ' ' + h + '" style="width:100%;height:auto;display:block;">' +
+        '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="#e2e8f0" stroke-width="1.2"/>' +
+        barsSvg +
+      '</svg>' +
+      '<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);margin-top:6px;flex-wrap:wrap;gap:6px;">' +
+        '<span>' + escExcelHtml_(leftHint) + '</span>' +
+        '<span>Online: <strong>' + onlinePcs + ' PCS</strong> • Offline: <strong>' + offlinePcs + ' PCS</strong></span>' +
+      '</div>';
+  }
+
+  // 3. GRAFIK BAR KANAN: PERINGKAT MODEL TERBANYAK (HORIZONTAL PROGRESS BAR)
+  var sortedModels = groupedLines.slice().sort(function(a, b) {
+    return isRp ? (b.subtotal - a.subtotal || b.jmlKembali - a.jmlKembali) : (b.jmlKembali - a.jmlKembali || b.subtotal - a.subtotal);
+  });
+  var topModels = sortedModels.slice(0, 12);
+  var maxModelMetric = 1;
+  topModels.forEach(function(m) {
+    var mv = isRp ? m.subtotal : m.jmlKembali;
+    if (mv > maxModelMetric) maxModelMetric = mv;
+  });
+
+  var modelBarsHtml = topModels.map(function(m) {
+    var mv = isRp ? m.subtotal : m.jmlKembali;
+    var barPct = maxModelMetric > 0 ? Math.min(100, Math.round((mv / maxModelMetric) * 100)) : 0;
+    if (mv > 0 && barPct < 4) barPct = 4;
+    var sharePct = totalPcs > 0 ? Math.round((m.jmlKembali / totalPcs) * 100) : 0;
+    var noTarif = (parseFloat(m.tarifPcs) || 0) <= 0;
+    var barFill = noTarif ? 'linear-gradient(90deg,#f59e0b,#ef4444)' : 'linear-gradient(90deg,#6366f1,#8b5cf6)';
+    return '<div style="margin-bottom:10px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12px;margin-bottom:4px;gap:8px;">' +
+        '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' +
+          '<strong>' + escExcelHtml_(m.namaModel) + '</strong>' +
+          (selectedKonv === 'all' && konvArr.length > 1 ? ' <small style="color:var(--text-muted);">(' + escExcelHtml_(m.namaKonveksi) + ')</small>' : '') +
+        '</div>' +
+        '<span style="font-size:11px;white-space:nowrap;flex-shrink:0;">' +
+          '<strong style="color:#4f46e5;">' + m.jmlKembali + ' PCS</strong> (' + sharePct + '%) • ' +
+          (noTarif ? '<span style="color:#dc2626;font-weight:700;">Tarif Rp 0</span>' : ('<strong>Rp ' + m.subtotal.toLocaleString('id-ID') + '</strong>')) +
+        '</span>' +
+      '</div>' +
+      '<div style="height:8px;background:#f1f5f9;border-radius:999px;overflow:hidden;">' +
+        '<div style="width:' + barPct + '%;height:100%;background:' + barFill + ';border-radius:999px;transition:width 0.25s ease;"></div>' +
+      '</div>' +
+    '</div>';
+  }).join('');
+
+  var chartsHtml =
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px;">' +
+      '<div class="content-card" style="padding:16px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">' +
+          '<h4 style="margin:0;font-size:14px;">' + leftTitle + '</h4>' +
+          '<div style="display:flex;gap:4px;">' +
+            '<button type="button" class="btn btn-sm ' + (!isRp ? 'btn-primary' : 'btn-secondary') + '" style="font-size:11px;padding:3px 9px;" onclick="switchRekapChartMetric(\'pcs\')">Jumlah PCS</button>' +
+            '<button type="button" class="btn btn-sm ' + (isRp ? 'btn-primary' : 'btn-secondary') + '" style="font-size:11px;padding:3px 9px;" onclick="switchRekapChartMetric(\'rp\')">Tagihan (Rp)</button>' +
+          '</div>' +
+        '</div>' +
+        leftChartHtml +
+      '</div>' +
+      '<div class="content-card" style="padding:16px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;">' +
+          '<h4 style="margin:0;font-size:14px;">🏆 Peringkat Model Terbanyak</h4>' +
+          '<span style="font-size:11px;color:var(--text-muted);">Top ' + topModels.length + ' dari ' + groupedLines.length + ' Model</span>' +
+        '</div>' +
+        '<div style="max-height:205px;overflow-y:auto;padding-right:4px;">' + modelBarsHtml + '</div>' +
+      '</div>' +
+    '</div>';
+
+  dashBox.innerHTML = kpiHtml + chartsHtml;
+}
 
 function buildGroupedRekapJahitLines_(rekapLines) {
   var gMap = {};
@@ -13610,15 +13938,24 @@ function computeRekapInvoiceSabtu(keepPage) {
 
   var konv = document.getElementById('invFilterKonveksi').value;
   var stat = document.getElementById('invFilterStatus').value;
+  var periodeEl = document.getElementById('invFilterPeriode');
+  var periode = periodeEl ? periodeEl.value : 'all';
+  var searchEl = document.getElementById('invSearchInput');
+  var query = searchEl ? String(searchEl.value || '').trim().toLowerCase() : '';
   var list = window.cachedSJData.suratJalanList || [];
 
   var rekapLines = [];
   list.forEach(function(sj) {
     if (konv !== 'all' && sj.namaKonveksi !== konv) return;
+    if (!matchesRekapPeriode_(sj.tanggal, periode)) return;
     sj.lines.forEach(function(ln) {
       if (ln.jmlKembali <= 0) return; // Hanya tagihkan baju yg sudah diterima Packing!
       if (stat === 'unpaid' && ln.isLunas) return;
       if (stat === 'paid' && !ln.isLunas) return;
+      if (query) {
+        var hay = (String(sj.namaKonveksi || '') + ' ' + String(ln.namaModel || '') + ' ' + String(sj.noSuratJalan || '')).toLowerCase();
+        if (hay.indexOf(query) === -1) return;
+      }
       rekapLines.push({
         kirimId: ln.kirimId,
         noSuratJalan: sj.noSuratJalan,
@@ -13639,6 +13976,8 @@ function computeRekapInvoiceSabtu(keepPage) {
   window.currentRekapInvoiceLines = rekapLines;
   var groupedLines = buildGroupedRekapJahitLines_(rekapLines);
   window.currentRekapGroupedLines = groupedLines;
+
+  renderRekapJahitDashboard_(groupedLines);
 
   if (groupedLines.length === 0) {
     box.innerHTML = '<p style="text-align:center;color:var(--text-muted);padding:32px;">Tidak ada tagihan jasa jahit untuk filter ini (Pastikan Packing sudah klik Cek & Terima Jahitan).</p>';
@@ -13761,6 +14100,8 @@ function updateRekapTarif(idx, val) {
   (window.currentRekapGroupedLines || []).forEach(function(g) { grand += g.subtotal; });
   var gEl = document.getElementById('rekGrandTotal');
   if (gEl) gEl.innerText = 'Rp ' + grand.toLocaleString('id-ID');
+
+  renderRekapJahitDashboard_(window.currentRekapGroupedLines);
 }
 
 function handleBayarInvoiceSabtu() {
