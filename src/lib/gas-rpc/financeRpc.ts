@@ -9,7 +9,7 @@ import {
   makeRand3,
   logGasActivity,
 } from './context';
-import { getWorksheetKpiSummary } from './productionRpc';
+import { getWorksheetKpiSummary, getTodayDailyChecklistSummary } from './productionRpc';
 import { withServerMicroCache } from './mediaCache';
 
 export async function handleGetFinanceSummary(filters: any, token?: string | null, cookieUser?: GasUser | null) {
@@ -35,7 +35,7 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
     ['finance', 'order', 'inventory', 'hrd'],
     60000,
     async () => {
-  const [biayaRows, orderRows, poRows, hppRows] = await Promise.all([
+  const [biayaRows, orderRows, poRows, hppRows, poItemRows, supRows, invRows] = await Promise.all([
     prisma.financeBiaya.findMany({ orderBy: { id: 'desc' } }),
     prisma.order.findMany({
       select: {
@@ -54,8 +54,11 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
       },
       orderBy: { id: 'desc' },
     }),
-    prisma.purchasingPO.findMany(),
+    prisma.purchasingPO.findMany({ orderBy: { id: 'desc' } }),
     isOwner ? prisma.financeHPP.findMany() : Promise.resolve([]),
+    prisma.purchasingItem.findMany(),
+    prisma.supplier.findMany(),
+    prisma.inventoryItem.findMany({ select: { id: true, kode: true, nama: true, satuan: true } }),
   ]);
 
   const orderBukuMap: Record<string, string> = {};
@@ -152,13 +155,52 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
     }
   }
 
+  const supNameMap: Record<string, string> = {};
+  for (const s of supRows) supNameMap[s.id] = s.namaToko;
+  const invInfoMap: Record<string, { kode: string; nama: string; satuan: string }> = {};
+  for (const ir of invRows) invInfoMap[ir.id] = { kode: ir.kode, nama: ir.nama, satuan: ir.satuan };
+  const poItemsMap: Record<string, any[]> = {};
+  for (const pi of poItemRows) {
+    if (!poItemsMap[pi.poId]) poItemsMap[pi.poId] = [];
+    const bi = invInfoMap[pi.barangId];
+    poItemsMap[pi.poId].push({
+      itemId: pi.id,
+      barangId: pi.barangId,
+      kodeBarang: bi?.kode || pi.barangId,
+      namaBarang: bi?.nama || pi.barangId,
+      jumlah: pi.jumlah,
+      satuan: pi.satuan || bi?.satuan || '',
+      hargaSatuan: pi.hargaSatuan || 0,
+      subtotal: pi.subtotal || 0,
+    });
+  }
+
   let utangSupplier = 0;
   let utangSupplierCount = 0;
+  let menungguHargaPoCount = 0;
+  const poSupplierList: any[] = [];
   for (const po of poRows) {
+    if (po.totalNilai <= 0 || po.statusBayar === 'Menunggu Harga') menungguHargaPoCount++;
     if (po.statusBayar !== 'Lunas') {
       utangSupplier += po.totalNilai || 0;
       utangSupplierCount++;
     }
+    poSupplierList.push({
+      poId: po.id,
+      nomorPO: po.noPo,
+      tanggalPO: (po.tanggal || '').slice(0, 10),
+      supplierId: po.supplierId,
+      supplierNama: supNameMap[po.supplierId] || po.supplierId || '-',
+      totalNilai: Math.round(po.totalNilai || 0),
+      metodeBayar: po.metodeBayar || '-',
+      jatuhTempo: po.jatuhTempo || '-',
+      statusBayar: po.statusBayar,
+      statusTerima: po.statusTerima,
+      tanggalTerima: (po.tglTerima || '').slice(0, 10),
+      penerima: po.penerima || '-',
+      catatan: po.catatan || '-',
+      items: poItemsMap[po.id] || [],
+    });
   }
 
   const dailyCashflow = Object.keys(dailyMap)
@@ -192,6 +234,8 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
     piutangList,
     utangSupplier: Math.round(utangSupplier),
     utangSupplierCount,
+    menungguHargaPoCount,
+    poSupplierList,
     totalOmzet: Math.round(totalOmzet),
     totalPcsTerjual,
     dailyCashflow,
@@ -571,7 +615,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     ['dashboard', 'order', 'stage', 'finance', 'inventory'],
     60000,
     async () => {
-  const [orderRows, biayaRows, hppRows, masterModels, invRows, makloonRows, wsKpi] = await Promise.all([
+  const [orderRows, biayaRows, hppRows, masterModels, invRows, makloonRows, wsKpi, todayChecklistSummary] = await Promise.all([
     prisma.order.findMany({
       where: { isDeleted: false, NOT: { statusOrder: { in: ['Dibatalkan', 'Retur'] } } },
       select: {
@@ -597,6 +641,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     prisma.inventoryItem.findMany(),
     prisma.makloonInvoice.findMany({ where: { isDeleted: false } }),
     getWorksheetKpiSummary().catch(() => null),
+    getTodayDailyChecklistSummary().catch(() => null),
   ]);
 
   const hppMap: Record<string, number> = {};
@@ -986,6 +1031,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
       .sort((a, b) => a.stok - b.stok)
       .slice(0, 5)
       .map((r) => ({ nama: r.nama, stok: r.stok, satuan: r.satuan || 'Kg' })),
+    todayChecklistSummary,
   };
     }
   );

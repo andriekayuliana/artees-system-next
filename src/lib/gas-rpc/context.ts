@@ -8,6 +8,7 @@ export const ROLES = {
   OWNER: 'OWNER',
   ADMIN: 'ADMIN',
   ADMIN_ORDER: 'ADMIN_ORDER',
+  KEPALA_PRODUKSI: 'KEPALA_PRODUKSI',
   SUBLIM: 'SUBLIM',
   CUTTING: 'CUTTING',
   QC: 'QC',
@@ -117,6 +118,24 @@ export function isOwnerOrAdminRole(role?: string): boolean {
     r === ROLES.ADMIN_ORDER ||
     r === 'OPERASIONAL'
   );
+}
+
+export function isKepalaProduksiRole(role?: string): boolean {
+  const r = String(role || '').toUpperCase();
+  return (
+    r === ROLES.KEPALA_PRODUKSI ||
+    r === 'HEAD_OF_PRODUCTION' ||
+    r === 'KADIV_PRODUKSI' ||
+    r === 'PRODUCTION_LEAD'
+  );
+}
+
+export function isProductionSupervisorOrAdminRole(role?: string): boolean {
+  return isOwnerOrAdminRole(role) || isKepalaProduksiRole(role);
+}
+
+export function canEditInventoryMutasiRole(role?: string): boolean {
+  return isOwnerRole(role) || isKepalaProduksiRole(role);
 }
 
 export function formatWibDateTime(d = new Date()): string {

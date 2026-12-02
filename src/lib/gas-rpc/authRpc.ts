@@ -10,6 +10,7 @@ import {
   requireGasUser,
   isOwnerRole,
   isOwnerOrAdminRole,
+  isKepalaProduksiRole,
   logGasActivity,
   getSettingJson,
   setSettingJson,
@@ -366,9 +367,16 @@ export async function handleSaveAppLogo(payload: any, token?: string | null, coo
 
 export async function handleGetActivityLogs(limitOrOpts: unknown, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
-  if (!isOwnerOrAdminRole(user.role)) {
-    throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat melihat riwayat aktivitas.');
+  const isKpOnly = isKepalaProduksiRole(user.role) && !isOwnerOrAdminRole(user.role);
+  if (!isOwnerOrAdminRole(user.role) && !isKpOnly) {
+    throw new Error('Akses ditolak: Anda tidak berwenang melihat riwayat aktivitas.');
   }
+
+  const prodModules = ['Produksi', 'QC', 'Konveksi', 'Pengiriman', 'Inventory', 'Purchasing', 'Checklist Harian'];
+  const redactRp = (s: unknown) => {
+    const txt = String(s || '-');
+    return isKpOnly ? txt.replace(/Rp\s*[\d.,]+/gi, 'Rp [Rahasia]') : txt;
+  };
 
   const mapLogRow = (r: any) => ({
     logId: r.id,
@@ -378,9 +386,9 @@ export async function handleGetActivityLogs(limitOrOpts: unknown, token?: string
     aktivitas: r.aktivitas,
     modul: r.modul,
     dataTerkaitId: r.refId || '-',
-    nilaiSebelum: r.nilaiSebelum || '-',
-    nilaiSesudah: r.nilaiSesudah || '-',
-    alasan: r.alasan || '-',
+    nilaiSebelum: redactRp(r.nilaiSebelum),
+    nilaiSesudah: redactRp(r.nilaiSesudah),
+    alasan: redactRp(r.alasan),
   });
 
   if (limitOrOpts && typeof limitOrOpts === 'object' && !Array.isArray(limitOrOpts)) {
@@ -389,17 +397,21 @@ export async function handleGetActivityLogs(limitOrOpts: unknown, token?: string
     const parsedSize = Number(opts.pageSize) || 25;
     const pageSize = allowedSizes.includes(parsedSize) ? parsedSize : 25;
     const q = opts.search ? String(opts.search).trim() : '';
-    const where = q
+    const searchWhere = q
       ? {
-          OR: [
-            { username: { contains: q, mode: 'insensitive' as const } },
-            { aktivitas: { contains: q, mode: 'insensitive' as const } },
-            { modul: { contains: q, mode: 'insensitive' as const } },
-            { alasan: { contains: q, mode: 'insensitive' as const } },
-            { refId: { contains: q, mode: 'insensitive' as const } },
-          ],
-        }
+        OR: [
+          { username: { contains: q, mode: 'insensitive' as const } },
+          { aktivitas: { contains: q, mode: 'insensitive' as const } },
+          { modul: { contains: q, mode: 'insensitive' as const } },
+          { alasan: { contains: q, mode: 'insensitive' as const } },
+          { refId: { contains: q, mode: 'insensitive' as const } },
+        ],
+      }
       : undefined;
+    const kpWhere = isKpOnly ? { modul: { in: prodModules } } : undefined;
+    const where = searchWhere && kpWhere
+      ? { AND: [kpWhere, searchWhere] }
+      : (kpWhere || searchWhere);
 
     const totalItems = await prisma.activityLog.count({ where });
     const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
@@ -419,6 +431,7 @@ export async function handleGetActivityLogs(limitOrOpts: unknown, token?: string
 
   const maxRows = typeof limitOrOpts === 'number' && limitOrOpts > 0 ? Math.min(limitOrOpts, 500) : 150;
   const rows = await prisma.activityLog.findMany({
+    where: isKpOnly ? { modul: { in: prodModules } } : undefined,
     orderBy: { waktu: 'desc' },
     take: maxRows,
   });

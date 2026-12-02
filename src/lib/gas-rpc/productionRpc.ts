@@ -2,7 +2,10 @@ import { prisma } from '@/lib/prisma';
 import {
   GasUser,
   requireGasUser,
+  isOwnerRole,
   isOwnerOrAdminRole,
+  isKepalaProduksiRole,
+  isProductionSupervisorOrAdminRole,
   formatWibDateTime,
   formatWibDateOnly,
   formatWibCompactDate,
@@ -43,7 +46,7 @@ const ORDER_ITEM_LIGHT_SELECT = {
 
 function assertStageRolePermission(user: GasUser, allowedRole: string, stageLabel: string) {
   const r = (user.role || '').toUpperCase();
-  if (isOwnerOrAdminRole(r)) return;
+  if (isProductionSupervisorOrAdminRole(r)) return;
   if (r !== allowedRole) {
     throw new Error(`Akses ditolak: Anda tidak berwenang mengubah status bagian ${stageLabel}.`);
   }
@@ -184,8 +187,8 @@ export function buildItemUnitStates(
 export async function handleToggleDesainSent(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   const r = (user.role || '').toUpperCase();
-  if (!isOwnerOrAdminRole(r) && r !== 'SUBLIM') {
-    throw new Error('Akses ditolak: Hanya Owner, Admin, atau Operator Printing/Sublim yang dapat mengubah status desain.');
+  if (!isProductionSupervisorOrAdminRole(r) && r !== 'SUBLIM') {
+    throw new Error('Akses ditolak: Hanya Owner, Admin, Kepala Produksi, atau Operator Printing/Sublim yang dapat mengubah status desain.');
   }
   const orderId = String(payload?.orderId || '').trim();
   if (!orderId) throw new Error('Order ID tidak valid.');
@@ -225,7 +228,7 @@ export async function handleToggleDesainSent(payload: any, token?: string | null
 export async function handleToggleCuttingFlag(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   const r = (user.role || '').toUpperCase();
-  if (!isOwnerOrAdminRole(r) && !['CUTTING', 'SUBLIM', 'QC'].includes(r)) {
+  if (!isProductionSupervisorOrAdminRole(r) && !['CUTTING', 'SUBLIM', 'QC'].includes(r)) {
     throw new Error('Akses ditolak: Anda tidak berwenang mengubah status Cutting.');
   }
   const orderId = String(payload?.orderId || '').trim();
@@ -257,7 +260,7 @@ export async function handleToggleCuttingFlag(payload: any, token?: string | nul
 export async function handleToggleMakloonPartFlag(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   const r = (user.role || '').toUpperCase();
-  if (!isOwnerOrAdminRole(r) && !['SUBLIM', 'QC', 'CUTTING'].includes(r)) {
+  if (!isProductionSupervisorOrAdminRole(r) && !['SUBLIM', 'QC', 'CUTTING'].includes(r)) {
     throw new Error('Akses ditolak: Anda tidak berwenang mengubah penanda komponen Makloon.');
   }
   const orderId = String(payload?.orderId || '').trim();
@@ -2013,8 +2016,8 @@ function getNextKloterNumberForPrefix(rows: Array<{ noSuratJalan: string }>): nu
 
 export async function handleCreateSuratJalanBatch(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
-  if (!isOwnerOrAdminRole(user.role) && user.role !== 'QC') {
-    throw new Error('Akses ditolak: Hanya Bagian QC, Admin, atau Owner yang dapat membuat Surat Jalan Konveksi.');
+  if (!isProductionSupervisorOrAdminRole(user.role) && user.role !== 'QC') {
+    throw new Error('Akses ditolak: Hanya Bagian QC, Kepala Produksi, Admin, atau Owner yang dapat membuat Surat Jalan Konveksi.');
   }
   const lines = Array.isArray(payload?.lines) ? payload.lines : [];
   if (lines.length === 0) throw new Error('Pilih minimal 1 pesanan untuk dibuatkan Surat Jalan.');
@@ -2077,8 +2080,8 @@ export async function handleCreateSuratJalanBatch(payload: any, token?: string |
 
 export async function handleTerimaSuratJalan(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
-  if (!isOwnerOrAdminRole(user.role) && user.role !== 'PACKING') {
-    throw new Error('Akses ditolak: Hanya Bagian Packing, Admin, atau Owner yang berhak mengecek penerimaan dari konveksi.');
+  if (!isProductionSupervisorOrAdminRole(user.role) && user.role !== 'PACKING') {
+    throw new Error('Akses ditolak: Hanya Bagian Packing, Kepala Produksi, Admin, atau Owner yang berhak mengecek penerimaan dari konveksi.');
   }
   const rawTgl = payload?.tanggalTerima ? String(payload.tanggalTerima).trim().slice(0, 10) : '';
   const tgl = /^\d{4}-\d{2}-\d{2}$/.test(rawTgl) ? rawTgl : formatWibDateOnly();
@@ -2216,7 +2219,7 @@ export async function handleBayarInvoiceJahit(payload: any, token?: string | nul
 
 export async function handleUpdateSuratJalanBatch(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
-  if (!isOwnerOrAdminRole(user.role) && user.role !== 'QC') {
+  if (!isProductionSupervisorOrAdminRole(user.role) && user.role !== 'QC') {
     throw new Error('Akses ditolak: Anda tidak berwenang mengedit Surat Jalan Konveksi.');
   }
   const noSJ = payload?.noSuratJalan;
@@ -2229,7 +2232,7 @@ export async function handleUpdateSuratJalanBatch(payload: any, token?: string |
   if (user.role === 'QC') {
     const returns = await prisma.konveksiKembali.findMany({ where: { kirimId: { in: rows.map((r) => r.id) } } });
     if (returns.some((r) => r.jmlKembali > 0)) {
-      throw new Error('Akses ditolak: Barang pada Surat Jalan ini sudah diterima Packing. Hanya Admin/Owner yang dapat mengedit.');
+      throw new Error('Akses ditolak: Barang pada Surat Jalan ini sudah diterima Packing. Hanya Admin/Owner/Kepala Produksi yang dapat mengedit.');
     }
   }
 
@@ -2419,7 +2422,7 @@ export async function handleGetMakloonSuratJalan(token?: string | null, cookieUs
 export async function handleCreateMakloonSuratJalan(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   const r = (user.role || '').toUpperCase();
-  if (!isOwnerOrAdminRole(r) && !['QC', 'SUBLIM', 'CUTTING'].includes(r)) {
+  if (!isProductionSupervisorOrAdminRole(r) && !['QC', 'SUBLIM', 'CUTTING'].includes(r)) {
     throw new Error('Akses ditolak: Anda tidak berwenang membuat Surat Jalan Makloon.');
   }
   const items = Array.isArray(payload?.items) ? payload.items : [];
@@ -2460,7 +2463,8 @@ export async function handleDeleteMakloonSuratJalan(sjId: string, token?: string
 }
 
 export async function handleGetRejectDashboard(filters: any, token?: string | null, cookieUser?: GasUser | null) {
-  await requireGasUser(token, cookieUser);
+  const user = await requireGasUser(token, cookieUser);
+  const canSeeFinance = isOwnerOrAdminRole(user.role);
   const periode = filters?.periode ? String(filters.periode) : 'all';
   const tzDateStr = formatWibDateOnly();
   const [y, m, d] = tzDateStr.split('-').map(Number);
@@ -2602,8 +2606,8 @@ export async function handleGetRejectDashboard(filters: any, token?: string | nu
       noOrder: r.noOrder || '-',
       bahan: r.bahan || '-',
       jumlahLembar: lembar,
-      hargaPerLembar: Math.round(r.hargaPerLembar || 0),
-      totalKerugian: Math.round(kerugian),
+      hargaPerLembar: canSeeFinance ? Math.round(r.hargaPerLembar || 0) : 0,
+      totalKerugian: canSeeFinance ? Math.round(kerugian) : 0,
       penyebab: r.penyebab || '-',
       statusTindakan: r.statusTindakan || 'Evaluasi / Ditanggung Usaha',
       dicatatOleh: r.dicatatOleh || '-',
@@ -2613,7 +2617,7 @@ export async function handleGetRejectDashboard(filters: any, token?: string | nu
   const byBagian = Object.values(bagianMap)
     .map((b: any) => ({
       ...b,
-      totalKerugian: Math.round(b.totalKerugian),
+      totalKerugian: canSeeFinance ? Math.round(b.totalKerugian) : 0,
       pct: periodLembar > 0 ? Math.round((b.totalLembar / periodLembar) * 1000) / 10 : 0,
     }))
     .sort((a: any, b: any) => b.totalLembar - a.totalLembar);
@@ -2638,31 +2642,32 @@ export async function handleGetRejectDashboard(filters: any, token?: string | nu
         isLastWeek: w.isLastWeek,
         kasusCount: w.kasusCount,
         totalLembar: w.totalLembar,
-        totalKerugian: Math.round(w.totalKerugian),
+        totalKerugian: canSeeFinance ? Math.round(w.totalKerugian) : 0,
         topBagian: topB,
       };
     });
 
   const operatorRecap = Object.values(operatorMap)
-    .map((o: any) => ({ ...o, totalKerugian: Math.round(o.totalKerugian) }))
-    .sort((a: any, b: any) => b.totalKerugian - a.totalKerugian);
+    .map((o: any) => ({ ...o, totalKerugian: canSeeFinance ? Math.round(o.totalKerugian) : 0 }))
+    .sort((a: any, b: any) => b.totalLembar - a.totalLembar);
 
   return {
+    hidePrices: !canSeeFinance,
     todayStr: tzDateStr,
     thisWeekRange: formatShortRange(thisMonStr),
     lastWeekRange: formatShortRange(lastMonStr),
     kpi: {
       thisWeekLembar,
-      thisWeekKerugian: Math.round(thisWeekKerugian),
+      thisWeekKerugian: canSeeFinance ? Math.round(thisWeekKerugian) : 0,
       lastWeekLembar,
-      lastWeekKerugian: Math.round(lastWeekKerugian),
+      lastWeekKerugian: canSeeFinance ? Math.round(lastWeekKerugian) : 0,
       diffLembarPct: lastWeekLembar > 0 ? Math.round(((thisWeekLembar - lastWeekLembar) / lastWeekLembar) * 100) : thisWeekLembar > 0 ? 100 : 0,
-      diffKerugianPct: lastWeekKerugian > 0 ? Math.round(((thisWeekKerugian - lastWeekKerugian) / lastWeekKerugian) * 100) : thisWeekKerugian > 0 ? 100 : 0,
+      diffKerugianPct: canSeeFinance ? (lastWeekKerugian > 0 ? Math.round(((thisWeekKerugian - lastWeekKerugian) / lastWeekKerugian) * 100) : thisWeekKerugian > 0 ? 100 : 0) : 0,
       periodLembar,
-      periodKerugian: Math.round(periodKerugian),
+      periodKerugian: canSeeFinance ? Math.round(periodKerugian) : 0,
       topBagian: byBagian[0] || null,
     },
-    dailyCompare,
+    dailyCompare: dailyCompare.map((dc) => canSeeFinance ? dc : { ...dc, thisWeekRp: 0, lastWeekRp: 0 }),
     byBagian,
     weeklyRecap,
     operatorRecap,
@@ -2674,19 +2679,23 @@ export async function handleGetRejectDashboard(filters: any, token?: string | nu
 
 export async function handleSaveRejectReport(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
-  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat mencatat Laporan Reject.');
+  const canSeeFinance = isOwnerOrAdminRole(user.role);
+  if (!isProductionSupervisorOrAdminRole(user.role)) throw new Error('Akses ditolak: Hanya Owner, Admin, dan Kepala Produksi yang dapat mencatat Laporan Reject.');
   const tgl = String(payload.tanggal || formatWibDateOnly()).slice(0, 10);
   const bagian = String(payload.bagian || '').trim();
   const nama = String(payload.namaOperator || '').trim();
   const bahan = String(payload.bahan || '').trim();
   const lembar = parseInt(payload.jumlahLembar, 10) || 0;
-  const harga = parseFloat(payload.hargaPerLembar) || 0;
+  const harga = canSeeFinance ? (parseFloat(payload.hargaPerLembar) || 0) : 0;
   const totalKerugian = Math.round(lembar * harga);
   if (!bagian || !nama || !bahan || lembar <= 0) {
     throw new Error('Bagian, Nama Operator, Bahan, dan Jumlah Lembar (> 0) wajib diisi.');
   }
 
   if (payload.rejectId) {
+    const existing = await prisma.rejectReport.findUnique({ where: { id: payload.rejectId } });
+    const nextHarga = canSeeFinance ? Math.round(harga) : (existing?.hargaPerLembar || 0);
+    const nextKerugian = canSeeFinance ? totalKerugian : Math.round(lembar * nextHarga);
     await prisma.rejectReport.update({
       where: { id: payload.rejectId },
       data: {
@@ -2696,14 +2705,14 @@ export async function handleSaveRejectReport(payload: any, token?: string | null
         noOrder: payload.noOrder || '-',
         bahan,
         jumlahLembar: lembar,
-        hargaPerLembar: Math.round(harga),
-        totalKerugian,
+        hargaPerLembar: nextHarga,
+        totalKerugian: nextKerugian,
         penyebab: payload.penyebab || '-',
         statusTindakan: payload.statusTindakan || 'Evaluasi / Ditanggung Usaha',
         dicatatOleh: user.namaLengkap,
       },
     });
-    await logGasActivity(user.userId, user.username, 'Edit Laporan Reject', 'Produksi', payload.rejectId, '-', `${lembar} Lbr (Rp ${totalKerugian})`, `${bagian} - ${nama}`);
+    await logGasActivity(user.userId, user.username, 'Edit Laporan Reject', 'Produksi', payload.rejectId, '-', `${lembar} Lbr` + (canSeeFinance ? ` (Rp ${nextKerugian})` : ''), `${bagian} - ${nama}`);
     return { success: true, message: 'Laporan Reject berhasil diperbarui!' };
   }
 
@@ -2725,14 +2734,462 @@ export async function handleSaveRejectReport(payload: any, token?: string | null
       isDeleted: false,
     },
   });
-  await logGasActivity(user.userId, user.username, 'Catat Laporan Reject', 'Produksi', rejectId, '-', `${lembar} Lbr (Rp ${totalKerugian})`, `${bagian} - ${nama}`);
-  return { success: true, message: `Laporan Reject (${lembar} lembar • Rp ${totalKerugian.toLocaleString('id-ID')}) berhasil dicatat!` };
+  await logGasActivity(user.userId, user.username, 'Catat Laporan Reject', 'Produksi', rejectId, '-', `${lembar} Lbr` + (canSeeFinance ? ` (Rp ${totalKerugian})` : ''), `${bagian} - ${nama}`);
+  return { success: true, message: canSeeFinance ? `Laporan Reject (${lembar} lembar • Rp ${totalKerugian.toLocaleString('id-ID')}) berhasil dicatat!` : `Laporan Reject (${lembar} lembar) berhasil dicatat!` };
 }
 
 export async function handleDeleteRejectReport(rejectId: string, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
-  if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak.');
+  if (!isProductionSupervisorOrAdminRole(user.role)) throw new Error('Akses ditolak.');
   await prisma.rejectReport.update({ where: { id: rejectId }, data: { isDeleted: true } });
   await logGasActivity(user.userId, user.username, 'Hapus Laporan Reject', 'Produksi', rejectId, 'Aktif', 'Dihapus', 'Hapus laporan reject');
   return { success: true, message: 'Laporan Reject berhasil dihapus.' };
+}
+
+// ============================================================================
+// PRODUCTION COMMAND CENTER & DAILY CHECKLIST KEPALA PRODUKSI
+// ============================================================================
+
+export type DailyChecklistTemplateItem = {
+  id: string;
+  sesi: 'Pagi' | 'Siang' | 'Sore';
+  judul: string;
+  deskripsi?: string;
+};
+
+export type DailyChecklistDayLog = {
+  date: string;
+  checkedIds: string[];
+  notesPerItem?: Record<string, string>;
+  catatanShift?: string;
+  kendalaUrgent?: string;
+  urgentResolved?: boolean;
+  urgentResolvedBy?: string;
+  urgentResolvedAt?: string;
+  totalCount: number;
+  doneCount: number;
+  updatedAt: string;
+  updatedBy: string;
+  updatedByRole?: string;
+};
+
+const DEFAULT_DAILY_CHECKLIST_TEMPLATES: DailyChecklistTemplateItem[] = [
+  { id: 'sop_pagi_order', sesi: 'Pagi', judul: 'Cek order masuk baru (Online, Offline, Makloon) & kesiapan file desain cetak' },
+  { id: 'sop_pagi_deadline', sesi: 'Pagi', judul: 'Cek daftar order Deadline Hari Ini / Terlambat & atur prioritas antrean ke operator' },
+  { id: 'sop_pagi_stok', sesi: 'Pagi', judul: 'Cek stok fisik harian (Kain, Tinta Sublim, Kertas Sublim, Polybag & Kerah)' },
+  { id: 'sop_siang_flow', sesi: 'Siang', judul: 'Pantau bottleneck antrean Sublim -> Cutting -> QC -> Konveksi -> Packing agar tidak macet' },
+  { id: 'sop_siang_po', sesi: 'Siang', judul: 'Verifikasi penerimaan fisik barang bahan baku (PO datang) & mutasi timbangan kain' },
+  { id: 'sop_sore_sync', sesi: 'Sore', judul: 'Audit kesesuaian fisik barang selesai hari ini dengan status klik operator di sistem' },
+  { id: 'sop_sore_reject', sesi: 'Sore', judul: 'Input seluruh Laporan Reject / kesalahan produksi hari ini & briefing evaluasi ke tim' },
+  { id: 'sop_sore_handover', sesi: 'Sore', judul: 'Isi catatan kendala & serah terima rencana kerja besok sebelum tutup shift' },
+];
+
+async function getDailyChecklistTemplates_(): Promise<DailyChecklistTemplateItem[]> {
+  const saved = await getSettingJson<DailyChecklistTemplateItem[]>('DAILY_CHECKLIST_TEMPLATES_JSON', []);
+  if (Array.isArray(saved) && saved.length > 0) return saved;
+  return DEFAULT_DAILY_CHECKLIST_TEMPLATES;
+}
+
+async function computeTodayFloorStats_(dateStr: string) {
+  const [logsToday, cuttingToday, rejectToday] = await Promise.all([
+    prisma.activityLog.findMany({
+      where: { waktu: { startsWith: dateStr } },
+      select: { aktivitas: true, modul: true, nilaiSesudah: true, alasan: true },
+    }),
+    prisma.inventoryMutasi.findMany({
+      where: { tanggal: dateStr },
+      select: { jenis: true, jumlah: true },
+    }),
+    prisma.rejectReport.findMany({
+      where: { isDeleted: false, tanggal: dateStr },
+      select: { jumlahLembar: true },
+    }),
+  ]);
+
+  let sublimCount = 0;
+  let qcCount = 0;
+  let packingCount = 0;
+  let sjKirimCount = 0;
+  let sjTerimaCount = 0;
+  let poTerimaCount = 0;
+  for (const lg of logsToday) {
+    const act = (lg.aktivitas || '').toLowerCase();
+    if (act.includes('sublim')) sublimCount++;
+    else if (act.includes('simpan qc') || act.includes('checklist offline (qc)')) qcCount++;
+    else if (act.includes('packing') || act.includes('pengiriman')) packingCount++;
+    else if (act.includes('terbit surat jalan')) sjKirimCount++;
+    else if (act.includes('terima jahitan konveksi')) sjTerimaCount++;
+    else if (act.includes('terima po')) poTerimaCount++;
+  }
+
+  let cuttingKg = 0;
+  for (const m of cuttingToday) {
+    if ((m.jenis || '').toLowerCase().includes('cutting')) cuttingKg += Number(m.jumlah) || 0;
+  }
+  const rejectTodayLembar = rejectToday.reduce((s, r) => s + (Number(r.jumlahLembar) || 0), 0);
+
+  return {
+    date: dateStr,
+    sublimCount,
+    cuttingKg: Math.round(cuttingKg * 100) / 100,
+    qcCount,
+    packingCount,
+    sjKirimCount,
+    sjTerimaCount,
+    poTerimaCount,
+    rejectTodayLembar,
+  };
+}
+
+export async function getTodayDailyChecklistSummary() {
+  const todayStr = formatWibDateOnly();
+  const [templates, logsMap] = await Promise.all([
+    getDailyChecklistTemplates_(),
+    getSettingJson<Record<string, DailyChecklistDayLog>>('DAILY_CHECKLIST_LOGS_JSON', {}),
+  ]);
+  const todayLog = logsMap[todayStr] || null;
+  const totalCount = templates.length;
+  const doneCount = todayLog ? Math.min(totalCount, (todayLog.checkedIds || []).length) : 0;
+  const kendalaUrgent = todayLog?.kendalaUrgent ? String(todayLog.kendalaUrgent).trim() : '';
+  return {
+    date: todayStr,
+    totalCount,
+    doneCount,
+    isCompleted: totalCount > 0 && doneCount >= totalCount,
+    hasUrgent: Boolean(kendalaUrgent && kendalaUrgent !== '-' && !todayLog?.urgentResolved),
+    urgentResolved: Boolean(todayLog?.urgentResolved),
+    kendalaUrgent,
+    catatanShift: todayLog?.catatanShift || '',
+    updatedBy: todayLog?.updatedBy || '',
+    updatedAt: todayLog?.updatedAt || '',
+  };
+}
+
+export async function handleGetProductionDashboard(_filters: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isProductionSupervisorOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Halaman ini khusus Kepala Produksi, Admin, atau Owner.');
+  }
+
+  const todayStr = formatWibDateOnly();
+  const soonCutoff = formatWibDateOnly(new Date(Date.now() + 2 * 86400000));
+
+  const [wsRes, invRows, todayFloorStats, todayChecklistSummary] = await Promise.all([
+    handleGetProductionWorksheet(token, cookieUser),
+    prisma.inventoryItem.findMany({ where: { NOT: { status: 'Dihapus' } }, orderBy: { stok: 'asc' } }),
+    computeTodayFloorStats_(todayStr),
+    getTodayDailyChecklistSummary(),
+  ]);
+
+  const wsOrders: any[] = Array.isArray((wsRes as any)?.orders) ? (wsRes as any).orders : [];
+  let aktifOrders = 0;
+  let aktifPcs = 0;
+  let terlambatCount = 0;
+  let hariIniDeadlineCount = 0;
+  let besokH2DeadlineCount = 0;
+  let belumDesainPcs = 0;
+  let belumSublimPcs = 0;
+  let belumCuttingOrderCount = 0;
+  let belumQcPcs = 0;
+  let belumPackingPcs = 0;
+
+  const priorityQueue: any[] = [];
+  for (const ord of wsOrders) {
+    const st = String(ord.statusOrder || '').toLowerCase();
+    if (st === 'selesai' || st === 'dibatalkan' || st === 'retur' || st === 'terkirim') continue;
+    aktifOrders++;
+    const pcs = Number(ord.totalPcs) || 0;
+    aktifPcs += pcs;
+
+    const dlRaw = String(ord.deadline || '').trim().slice(0, 10);
+    const hasDl = /^\d{4}-\d{2}-\d{2}$/.test(dlRaw);
+    let dlStatus: 'late' | 'today' | 'soon' | 'normal' = 'normal';
+    if (hasDl) {
+      if (dlRaw < todayStr) {
+        dlStatus = 'late';
+        terlambatCount++;
+      } else if (dlRaw === todayStr) {
+        dlStatus = 'today';
+        hariIniDeadlineCount++;
+      } else if (dlRaw <= soonCutoff) {
+        dlStatus = 'soon';
+        besokH2DeadlineCount++;
+      }
+    }
+
+    const items: any[] = Array.isArray(ord.items) ? ord.items : [];
+    let sublimDone = 0;
+    let qcDone = 0;
+    let packingDone = 0;
+    let desainOkCount = 0;
+    for (const it of items) {
+      const itPcs = Number(it.totalPcs) || 1;
+      if (it.desainSent || ord.desainSent) desainOkCount += itPcs;
+      const units = Array.isArray(it.unitStates) ? it.unitStates : [];
+      if (units.length > 0) {
+        for (const u of units) {
+          if (u?.stageProgress?.sublim) sublimDone++;
+          if (u?.stageProgress?.qc) qcDone++;
+          if (u?.stageProgress?.packing) packingDone++;
+        }
+      } else {
+        if (it?.stageProgress?.sublim) sublimDone += itPcs;
+        if (it?.stageProgress?.qc) qcDone += itPcs;
+        if (it?.stageProgress?.packing) packingDone += itPcs;
+      }
+    }
+    const isDesainOk = Boolean(ord.desainSent || (pcs > 0 && desainOkCount >= pcs));
+    const isCuttingOk = Boolean(ord.cuttingDone);
+    if (!isDesainOk) belumDesainPcs += pcs;
+    const remSublim = Math.max(0, pcs - sublimDone);
+    const remQc = Math.max(0, pcs - qcDone);
+    const remPack = Math.max(0, pcs - packingDone);
+    belumSublimPcs += remSublim;
+    if (!isCuttingOk) belumCuttingOrderCount++;
+    belumQcPcs += remQc;
+    belumPackingPcs += remPack;
+
+    let currentStage = 'packing';
+    if (!isDesainOk && String(ord.tipeOrder || '').toLowerCase() !== 'offline') currentStage = 'desain';
+    else if (remSublim > 0) currentStage = 'sublim';
+    else if (!isCuttingOk && String(ord.tipeOrder || '').toLowerCase() !== 'makloon') currentStage = 'cutting';
+    else if (remQc > 0) currentStage = 'qc';
+    else if (remPack > 0) currentStage = 'packing';
+
+    priorityQueue.push({
+      orderId: ord.orderId,
+      nomorOrder: ord.nomorOrder,
+      tipeOrder: ord.tipeOrder || 'Online',
+      namaPelanggan: ord.namaPelanggan || '-',
+      akunToko: ord.akunToko || '-',
+      totalPcs: pcs,
+      deadline: hasDl ? dlRaw : '-',
+      deadlineStatus: dlStatus,
+      statusOrder: ord.statusOrder || 'Diproses',
+      desainOk: isDesainOk,
+      cuttingOk: isCuttingOk,
+      sublimDone,
+      qcDone,
+      packingDone,
+      currentStage,
+      catatan: ord.catatan || '-',
+    });
+  }
+
+  const dlRank: Record<string, number> = { late: 0, today: 1, soon: 2, normal: 3 };
+  priorityQueue.sort((a, b) => {
+    const rDiff = dlRank[a.deadlineStatus] - dlRank[b.deadlineStatus];
+    if (rDiff !== 0) return rDiff;
+    if (a.deadline !== '-' && b.deadline !== '-') return a.deadline.localeCompare(b.deadline);
+    if (a.deadline !== '-') return -1;
+    if (b.deadline !== '-') return 1;
+    return String(a.nomorOrder || '').localeCompare(String(b.nomorOrder || ''));
+  });
+
+  const lowStockItems: any[] = [];
+  for (const ir of invRows) {
+    const satL = (ir.satuan || '').toLowerCase();
+    const minThresh = satL === 'kg' ? 20 : satL === 'roll' ? 5 : satL === 'liter' ? 4 : 10;
+    if (ir.stok <= minThresh) {
+      lowStockItems.push({
+        barangId: ir.id,
+        kodeBarang: ir.kode,
+        namaBarang: ir.nama,
+        kategori: ir.kategori,
+        stok: Math.round(ir.stok * 100) / 100,
+        satuan: ir.satuan,
+        isKritis: ir.stok <= minThresh * 0.5,
+      });
+    }
+  }
+
+  return {
+    todayStr,
+    kpi: {
+      aktifOrders,
+      aktifPcs,
+      terlambatCount,
+      hariIniDeadlineCount,
+      besokH2DeadlineCount,
+      belumDesainPcs,
+      belumSublimPcs,
+      belumCuttingOrderCount,
+      belumQcPcs,
+      belumPackingPcs,
+      lowStockCount: lowStockItems.length,
+    },
+    todayFloorStats,
+    todayChecklistSummary,
+    lowStockItems,
+    priorityQueue: priorityQueue.slice(0, 120),
+  };
+}
+
+export async function handleGetDailyChecklistDashboard(filters: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isProductionSupervisorOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Anda tidak berwenang membuka Checklist Harian Produksi.');
+  }
+  const todayStr = formatWibDateOnly();
+  const targetDate = filters?.date && /^\d{4}-\d{2}-\d{2}$/.test(String(filters.date)) ? String(filters.date) : todayStr;
+  const [templates, logsMap, todayFloorStats] = await Promise.all([
+    getDailyChecklistTemplates_(),
+    getSettingJson<Record<string, DailyChecklistDayLog>>('DAILY_CHECKLIST_LOGS_JSON', {}),
+    computeTodayFloorStats_(targetDate),
+  ]);
+
+  const savedLog = logsMap[targetDate] || null;
+  const currentLog: DailyChecklistDayLog = savedLog
+    ? {
+        ...savedLog,
+        totalCount: templates.length,
+        doneCount: (savedLog.checkedIds || []).filter((id) => templates.some((t) => t.id === id)).length,
+      }
+    : {
+        date: targetDate,
+        checkedIds: [],
+        notesPerItem: {},
+        catatanShift: '',
+        kendalaUrgent: '',
+        urgentResolved: false,
+        totalCount: templates.length,
+        doneCount: 0,
+        updatedAt: '',
+        updatedBy: '',
+      };
+
+  const recentLogs = Object.keys(logsMap)
+    .sort()
+    .reverse()
+    .slice(0, 21)
+    .map((dt) => logsMap[dt]);
+
+  return {
+    todayStr,
+    targetDate,
+    templates,
+    currentLog,
+    todayFloorStats,
+    recentLogs,
+    canFillChecklist: isKepalaProduksiRole(user.role) || isOwnerRole(user.role),
+    canEditTemplates: isOwnerRole(user.role),
+    canResolveUrgent: isOwnerOrAdminRole(user.role),
+  };
+}
+
+export async function handleSaveDailyChecklist(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const isOwner = isOwnerRole(user.role);
+  const isAdmin = isOwnerOrAdminRole(user.role);
+  const isKp = isKepalaProduksiRole(user.role);
+  if (!isOwner && !isKp && !(isAdmin && payload?.action === 'resolveUrgent')) {
+    throw new Error('Akses ditolak: Hanya Kepala Produksi atau Owner yang dapat mengisi Checklist Harian.');
+  }
+
+  const todayStr = formatWibDateOnly();
+  const targetDate = payload?.date && /^\d{4}-\d{2}-\d{2}$/.test(String(payload.date)) ? String(payload.date) : todayStr;
+  const [templates, logsMap] = await Promise.all([
+    getDailyChecklistTemplates_(),
+    getSettingJson<Record<string, DailyChecklistDayLog>>('DAILY_CHECKLIST_LOGS_JSON', {}),
+  ]);
+
+  const existing = logsMap[targetDate] || {
+    date: targetDate,
+    checkedIds: [],
+    notesPerItem: {},
+    catatanShift: '',
+    kendalaUrgent: '',
+    urgentResolved: false,
+    totalCount: templates.length,
+    doneCount: 0,
+    updatedAt: '',
+    updatedBy: '',
+  };
+
+  if (payload?.action === 'resolveUrgent') {
+    const nextResolved = payload?.resolved !== undefined ? !!payload.resolved : !existing.urgentResolved;
+    logsMap[targetDate] = {
+      ...existing,
+      urgentResolved: nextResolved,
+      urgentResolvedBy: nextResolved ? user.namaLengkap : '',
+      urgentResolvedAt: nextResolved ? formatWibDateTime() : '',
+    };
+    await setSettingJson('DAILY_CHECKLIST_LOGS_JSON', logsMap);
+    await logGasActivity(user.userId, user.username, 'Tindak Lanjut Kendala Produksi', 'Checklist Harian', targetDate, '-', nextResolved ? 'Ditangani' : 'Dibuka Kembali', existing.kendalaUrgent || '-');
+    return { success: true, message: nextResolved ? 'Status kendala ditandai sudah ditangani!' : 'Status kendala dibuka kembali.', log: logsMap[targetDate] };
+  }
+
+  const validSet = new Set(templates.map((t) => t.id));
+  const checkedIds: string[] = Array.isArray(payload?.checkedIds)
+    ? Array.from(new Set(payload.checkedIds.map((x: unknown) => String(x)).filter((id: string) => validSet.has(id))))
+    : [];
+  const kendalaUrgent = String(payload?.kendalaUrgent || '').trim();
+  const catatanShift = String(payload?.catatanShift || '').trim();
+  const nowStr = formatWibDateTime();
+
+  const updatedLog: DailyChecklistDayLog = {
+    date: targetDate,
+    checkedIds,
+    notesPerItem: payload?.notesPerItem && typeof payload.notesPerItem === 'object' ? payload.notesPerItem : (existing.notesPerItem || {}),
+    catatanShift,
+    kendalaUrgent,
+    urgentResolved: kendalaUrgent && kendalaUrgent !== existing.kendalaUrgent ? false : Boolean(existing.urgentResolved),
+    urgentResolvedBy: kendalaUrgent && kendalaUrgent !== existing.kendalaUrgent ? '' : (existing.urgentResolvedBy || ''),
+    urgentResolvedAt: kendalaUrgent && kendalaUrgent !== existing.kendalaUrgent ? '' : (existing.urgentResolvedAt || ''),
+    totalCount: templates.length,
+    doneCount: checkedIds.length,
+    updatedAt: nowStr,
+    updatedBy: user.namaLengkap || user.username,
+    updatedByRole: user.role,
+  };
+
+  // Prune older than 90 days to keep AppSetting compact
+  const keepKeys = Object.keys({ ...logsMap, [targetDate]: updatedLog }).sort().reverse().slice(0, 90);
+  const prunedMap: Record<string, DailyChecklistDayLog> = {};
+  for (const k of keepKeys) {
+    prunedMap[k] = k === targetDate ? updatedLog : logsMap[k];
+  }
+  await setSettingJson('DAILY_CHECKLIST_LOGS_JSON', prunedMap);
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Simpan Checklist Harian Produksi',
+    'Checklist Harian',
+    targetDate,
+    `${existing.doneCount || 0}/${templates.length}`,
+    `${checkedIds.length}/${templates.length}`,
+    kendalaUrgent ? `Kendala: ${kendalaUrgent.slice(0, 120)}` : (catatanShift || 'Checklist shift diperbarui')
+  );
+  return {
+    success: true,
+    message: `Laporan harian ${targetDate} tersimpan (${checkedIds.length}/${templates.length} selesai)!`,
+    log: updatedLog,
+  };
+}
+
+export async function handleSaveDailyChecklistTemplates(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner yang dapat mengubah daftar SOP Checklist Harian.');
+  }
+  const rawList = Array.isArray(payload?.templates) ? payload.templates : [];
+  const cleaned: DailyChecklistTemplateItem[] = rawList
+    .map((it: any, idx: number) => {
+      const judul = String(it?.judul || '').trim();
+      if (!judul) return null;
+      const rawSesi = String(it?.sesi || 'Pagi');
+      const sesi: 'Pagi' | 'Siang' | 'Sore' = rawSesi === 'Siang' ? 'Siang' : rawSesi === 'Sore' ? 'Sore' : 'Pagi';
+      return {
+        id: String(it?.id || `sop_${Date.now()}_${idx}`).trim(),
+        sesi,
+        judul,
+        deskripsi: String(it?.deskripsi || '').trim() || undefined,
+      };
+    })
+    .filter(Boolean) as DailyChecklistTemplateItem[];
+
+  if (cleaned.length === 0) throw new Error('Minimal harus ada 1 poin SOP Checklist Harian.');
+  await setSettingJson('DAILY_CHECKLIST_TEMPLATES_JSON', cleaned);
+  await logGasActivity(user.userId, user.username, 'Update SOP Checklist Harian', 'Settings', 'DAILY_CHECKLIST', '-', `${cleaned.length} Poin SOP`, 'Pembaruan daftar SOP Kepala Produksi');
+  return { success: true, message: `Daftar SOP Checklist Harian (${cleaned.length} poin) berhasil disimpan!`, templates: cleaned };
 }

@@ -554,6 +554,7 @@ function filterNavByRole(role) {
   var r = (role || '').toUpperCase();
   var isOwner = (r === 'OWNER' || r === 'SUPERADMIN');
   var isAdmin = (r === 'ADMIN' || r === 'ADMIN_OPERASIONAL' || r === 'ADMIN_ORDER' || r === 'OPERASIONAL');
+  var isKepalaProduksi = (r === 'KEPALA_PRODUKSI' || r === 'HEAD_OF_PRODUCTION' || r === 'KADIV_PRODUKSI' || r === 'PRODUCTION_LEAD');
   var isSublim = (r === 'SUBLIM' || r === 'OPERATOR_SUBLIM');
   var isCutting = (r === 'CUTTING' || r === 'OPERATOR_CUTTING');
   var isQC = (r === 'QC' || r === 'PETUGAS_QC' || r === 'PRESS');
@@ -563,12 +564,16 @@ function filterNavByRole(role) {
   var initialTab = 'dashboard';
 
   if (isOwner) {
-    allowedTabs = ['dashboard', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing', 'finance', 'invoices', 'hpp', 'hrd', 'rejectReport', 'report', 'activityLog', 'settings'];
+    allowedTabs = ['dashboard', 'productionDashboard', 'dailyChecklist', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing', 'finance', 'invoices', 'hpp', 'hrd', 'rejectReport', 'report', 'activityLog', 'settings'];
     initialTab = 'dashboard';
   } else if (isAdmin) {
-    // Admin Operasional: Tampilan & akses penuh sama seperti Owner kecuali HPP Rahasia
-    allowedTabs = ['dashboard', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing', 'finance', 'invoices', 'hrd', 'rejectReport', 'report', 'activityLog'];
+    // Admin Operasional & Finance: Fokus Order, Customer, Keuangan (+ Pembayaran PO Supplier), Invoice, HRD & Cutting (tanpa Inventory & Purchasing fisik & HPP Rahasia)
+    allowedTabs = ['dashboard', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'finance', 'invoices', 'hrd', 'rejectReport', 'report', 'activityLog'];
     initialTab = 'dashboard';
+  } else if (isKepalaProduksi) {
+    // Kepala Produksi: Dashboard Produksi, Checklist Harian SOP, Order (tanpa harga), Lembar Kerja Full, SJ Fisik, Cutting, Stok & PO Restock (tanpa harga), Reject & Log Produksi
+    allowedTabs = ['productionDashboard', 'dailyChecklist', 'orderOnline', 'orderOffline', 'orderMakloon', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing', 'rejectReport', 'activityLog'];
+    initialTab = 'productionDashboard';
   } else if (isSublim) {
     // Operator Sublim: Lembar kerja produksi (status ON/OFF sublim), Order Makloon & pantau Laporan Reject
     allowedTabs = ['orderMakloon', 'worksheet', 'rejectReport'];
@@ -604,7 +609,7 @@ function filterNavByRole(role) {
     if (allowedTabs.indexOf(tab) !== -1) {
       item.style.display = 'flex';
       if (['dashboard', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist'].indexOf(tab) !== -1) visibleBySection.secMenuUtama++;
-      if (['worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing'].indexOf(tab) !== -1) visibleBySection.secProduksi++;
+      if (['productionDashboard', 'dailyChecklist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing'].indexOf(tab) !== -1) visibleBySection.secProduksi++;
       if (['finance', 'invoices', 'hpp', 'hrd'].indexOf(tab) !== -1) visibleBySection.secKeuangan++;
       if (['rejectReport', 'report', 'activityLog', 'settings'].indexOf(tab) !== -1) visibleBySection.secLaporan++;
     } else {
@@ -622,6 +627,7 @@ function filterNavByRole(role) {
   });
 
   window.__arteesAllowedTabs = allowedTabs.slice();
+  window.__arteesHomeTab = initialTab;
   if (typeof renderMobileBottomNav_ === 'function') {
     renderMobileBottomNav_(allowedTabs, appState.currentTab || initialTab);
   }
@@ -633,13 +639,20 @@ function filterNavByRole(role) {
 
 function getStagePermissions() {
   var r = (appState.user && appState.user.role ? appState.user.role : '').toUpperCase();
-  var isAdminOrOwner = (r === 'OWNER' || r === 'ADMIN' || r === 'SUPERADMIN' || r === 'ADMIN_OPERASIONAL');
+  var isOwner = (r === 'OWNER' || r === 'SUPERADMIN');
+  var isAdminOrOwner = (isOwner || r === 'ADMIN' || r === 'ADMIN_OPERASIONAL' || r === 'ADMIN_ORDER' || r === 'OPERASIONAL');
+  var isKepalaProduksi = (r === 'KEPALA_PRODUKSI' || r === 'HEAD_OF_PRODUCTION' || r === 'KADIV_PRODUKSI' || r === 'PRODUCTION_LEAD');
+  var isProdSupervisor = isAdminOrOwner || isKepalaProduksi;
   return {
+    isOwner: isOwner,
+    isKepalaProduksi: isKepalaProduksi,
     canSeeFinance: isAdminOrOwner,
-    canCutting: isAdminOrOwner || r === 'CUTTING' || r === 'OPERATOR_CUTTING',
-    canSublim: isAdminOrOwner || r === 'SUBLIM' || r === 'OPERATOR_SUBLIM',
-    canQc: isAdminOrOwner || r === 'QC' || r === 'PETUGAS_QC' || r === 'PRESS',
-    canPacking: isAdminOrOwner || r === 'PACKING' || r === 'PETUGAS_PACKING' || r === 'PENGIRIMAN'
+    canManageReject: isProdSupervisor,
+    canEditInventoryMutasi: isOwner || isKepalaProduksi,
+    canCutting: isProdSupervisor || r === 'CUTTING' || r === 'OPERATOR_CUTTING',
+    canSublim: isProdSupervisor || r === 'SUBLIM' || r === 'OPERATOR_SUBLIM',
+    canQc: isProdSupervisor || r === 'QC' || r === 'PETUGAS_QC' || r === 'PRESS',
+    canPacking: isProdSupervisor || r === 'PACKING' || r === 'PETUGAS_PACKING' || r === 'PENGIRIMAN'
   };
 }
 
@@ -648,6 +661,8 @@ function getStagePermissions() {
 // ============================================================================
 var TAB_ROUTE_MAP = {
   dashboard: '/dashboard',
+  productionDashboard: '/production-dashboard',
+  dailyChecklist: '/daily-checklist',
   orderOnline: '/orders/online',
   orderOffline: '/orders/offline',
   orderMakloon: '/orders/makloon',
@@ -750,6 +765,8 @@ function switchTab(tabId, opts) {
   // Ganti judul halaman di Topbar (untuk Lembar Kerja disembunyikan karena sudah ada header khusus)
   var titleMap = {
     'dashboard': 'Dashboard & Ringkasan Bisnis',
+    'productionDashboard': 'Dashboard Produksi & Antrean Harian',
+    'dailyChecklist': 'Checklist & Laporan Harian Produksi',
     'orderOnline': 'Order Management – Online (Marketplace)',
     'orderOffline': 'Order Management – Offline (Direct & Komunitas)',
     'orderMakloon': 'Order Makloon – Sublim (Print & Press)',
@@ -795,6 +812,12 @@ function renderActiveView(tabId) {
   switch (tabId) {
     case 'dashboard':
       loadDashboardView(container);
+      break;
+    case 'productionDashboard':
+      loadProductionDashboardView(container);
+      break;
+    case 'dailyChecklist':
+      loadDailyChecklistView(container);
       break;
     case 'orderOnline':
       loadOrdersView(container, 'Online');
@@ -1012,17 +1035,20 @@ function exportRejectCsv() {
 
 function loadRejectReportView(container, silent) {
   if (!container) return Promise.resolve();
-  var canManageReject = getStagePermissions().canSeeFinance;
+  var perms = getStagePermissions();
+  var canManageReject = perms.canManageReject;
+  var canSeeFinance = perms.canSeeFinance;
   var isSilent = !!(silent && document.getElementById('rejectTableBox'));
 
   var st = window.rejectFilterState || { periode: 'all', bagian: 'all', search: '', tab: 'detail', chartMetric: 'lembar' };
+  if (!canSeeFinance && st.chartMetric === 'rp') st.chartMetric = 'lembar';
   if (!isSilent) {
     container.innerHTML =
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
         '<div>' +
-          '<h3 style="margin:0;">⚠️ Laporan Reject &amp; Kerugian Human Error</h3>' +
-          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">Pantau reject per bagian, perbandingan minggu ini vs minggu sebelumnya, dan akumulasi kerugian bahan.</p>' +
+          '<h3 style="margin:0;">⚠️ Laporan Reject' + (canSeeFinance ? ' &amp; Kerugian Human Error' : ' Produksi') + '</h3>' +
+          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">Pantau reject per bagian, perbandingan minggu ini vs minggu sebelumnya' + (canSeeFinance ? ', dan akumulasi kerugian bahan.' : ', serta evaluasi kualitas tim.') + '</p>' +
         '</div>' +
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
           '<select class="select-control" onchange="onRejectPeriodeChange(this.value)" style="min-width:140px;">' +
@@ -1044,7 +1070,7 @@ function loadRejectReportView(container, silent) {
           '</select>' +
           '<input type="text" class="input-control" placeholder="Cari nama / bahan / order..." value="' + (st.search || '').replace(/"/g, '&quot;') + '" oninput="onRejectFilterChange(\'search\', this.value)" style="width:185px;">' +
           '<button type="button" class="btn btn-secondary" onclick="loadRejectReportView(document.getElementById(\'viewContainer\'))" style="color:var(--primary);font-weight:700;">Muat Ulang Data ↺</button>' +
-          (canManageReject ? '<button class="btn btn-secondary" onclick="exportRejectCsv()">📥 Export Excel</button>' : '') +
+          (canSeeFinance && canManageReject ? '<button class="btn btn-secondary" onclick="exportRejectCsv()">📥 Export Excel</button>' : '') +
           (canManageReject ? '<button class="btn btn-primary" onclick="openRejectModal()">+ Catat Laporan Reject</button>' : '<span class="status-pill neutral" style="font-size:11px;">👁️ Mode Pantau (View Only)</span>') +
         '</div>' +
       '</div>' +
@@ -1081,6 +1107,7 @@ function renderRejectKPIAndCharts(res) {
   var kpiGrid = document.getElementById('rejectKpiGrid');
   var chartsGrid = document.getElementById('rejectChartsGrid');
   var st = window.rejectFilterState || { chartMetric: 'lembar' };
+  var hidePrices = !!res.hidePrices || !getStagePermissions().canSeeFinance;
 
   function makeDiffBadge(pct, prevLabel) {
     if (pct === 0) return '<span class="badge-trend" style="background:#f1f5f9;color:#475569;">Sama vs ' + prevLabel + '</span>';
@@ -1101,15 +1128,22 @@ function renderRejectKPIAndCharts(res) {
         '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Minggu lalu: <strong>' + (k.lastWeekLembar || 0) + ' Lembar</strong> (' + (res.lastWeekRange || '') + ')</div>' +
       '</div>' +
 
-      '<div class="metric-card">' +
-        '<div class="metric-card-header">' +
-          '<div class="metric-icon-box orange">💸</div>' +
-          makeDiffBadge(k.diffKerugianPct || 0, 'Minggu Lalu') +
-        '</div>' +
-        '<div class="metric-title">Kerugian Minggu Ini</div>' +
-        '<div class="metric-value" style="color:#ea580c;">Rp ' + (k.thisWeekKerugian || 0).toLocaleString('id-ID') + '</div>' +
-        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Minggu lalu: <strong>Rp ' + (k.lastWeekKerugian || 0).toLocaleString('id-ID') + '</strong></div>' +
-      '</div>' +
+      (hidePrices
+        ? '<div class="metric-card">' +
+            '<div class="metric-card-header"><div class="metric-icon-box orange">📆</div><span class="badge-trend">Periode</span></div>' +
+            '<div class="metric-title">Total Reject Periode</div>' +
+            '<div class="metric-value" style="color:#ea580c;">' + (k.periodLembar || 0) + ' <span style="font-size:14px;font-weight:600;">Lembar</span></div>' +
+            '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Akumulasi lembar cacat terfilter</div>' +
+          '</div>'
+        : '<div class="metric-card">' +
+            '<div class="metric-card-header">' +
+              '<div class="metric-icon-box orange">💸</div>' +
+              makeDiffBadge(k.diffKerugianPct || 0, 'Minggu Lalu') +
+            '</div>' +
+            '<div class="metric-title">Kerugian Minggu Ini</div>' +
+            '<div class="metric-value" style="color:#ea580c;">Rp ' + (k.thisWeekKerugian || 0).toLocaleString('id-ID') + '</div>' +
+            '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Minggu lalu: <strong>Rp ' + (k.lastWeekKerugian || 0).toLocaleString('id-ID') + '</strong></div>' +
+          '</div>') +
 
       '<div class="metric-card">' +
         '<div class="metric-card-header">' +
@@ -1118,24 +1152,31 @@ function renderRejectKPIAndCharts(res) {
         '</div>' +
         '<div class="metric-title">Bagian Terbanyak Reject</div>' +
         '<div class="metric-value" style="font-size:18px;line-height:1.3;">' + (topB ? topB.bagian : 'Belum ada data') + '</div>' +
-        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">' + (topB ? (topB.totalLembar + ' Lembar • Rp ' + topB.totalKerugian.toLocaleString('id-ID')) : '0 kasus pada periode ini') + '</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">' + (topB ? (topB.totalLembar + ' Lembar' + (hidePrices ? '' : ' • Rp ' + topB.totalKerugian.toLocaleString('id-ID'))) : '0 kasus pada periode ini') + '</div>' +
       '</div>' +
 
-      '<div class="metric-card">' +
-        '<div class="metric-card-header">' +
-          '<div class="metric-icon-box green">📊</div>' +
-          '<span class="badge-trend">' + (k.periodLembar || 0) + ' Lembar</span>' +
-        '</div>' +
-        '<div class="metric-title">Total Akumulasi (Periode)</div>' +
-        '<div class="metric-value">Rp ' + (k.periodKerugian || 0).toLocaleString('id-ID') + '</div>' +
-        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Total kerugian human error terfilter</div>' +
-      '</div>';
+      (hidePrices
+        ? '<div class="metric-card">' +
+            '<div class="metric-card-header"><div class="metric-icon-box green">🧾</div><span class="badge-trend">' + ((res.list || []).length) + ' Kasus</span></div>' +
+            '<div class="metric-title">Total Catatan Kejadian</div>' +
+            '<div class="metric-value">' + ((res.list || []).length) + ' <span style="font-size:14px;font-weight:600;">Kejadian</span></div>' +
+            '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Untuk evaluasi kualitas operator</div>' +
+          '</div>'
+        : '<div class="metric-card">' +
+            '<div class="metric-card-header">' +
+              '<div class="metric-icon-box green">📊</div>' +
+              '<span class="badge-trend">' + (k.periodLembar || 0) + ' Lembar</span>' +
+            '</div>' +
+            '<div class="metric-title">Total Akumulasi (Periode)</div>' +
+            '<div class="metric-value">Rp ' + (k.periodKerugian || 0).toLocaleString('id-ID') + '</div>' +
+            '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Total kerugian human error terfilter</div>' +
+          '</div>');
   }
 
   if (chartsGrid) {
     // Chart 1: Minggu Ini vs Minggu Sebelumnya (Grouped Paired Bar Chart Sen-Min)
     var cmp = res.dailyCompare || [];
-    var isRpMode = st.chartMetric === 'rp';
+    var isRpMode = !hidePrices && st.chartMetric === 'rp';
     var maxVal = 1;
     cmp.forEach(function(d) {
       var v1 = isRpMode ? d.thisWeekRp : d.thisWeekLembar;
@@ -1187,7 +1228,7 @@ function renderRejectKPIAndCharts(res) {
           return '<div style="margin-bottom:10px;">' +
             '<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">' +
               '<strong>' + b.bagian + ' <small style="color:var(--text-muted);font-weight:400;">(' + b.kasusCount + ' kasus)</small></strong>' +
-              '<span style="font-size:11px;"><strong style="color:#dc2626;">' + b.totalLembar + ' Lbr</strong> • Rp ' + b.totalKerugian.toLocaleString('id-ID') + ' (' + b.pct + '%)</span>' +
+              '<span style="font-size:11px;"><strong style="color:#dc2626;">' + b.totalLembar + ' Lbr</strong>' + (hidePrices ? '' : ' • Rp ' + b.totalKerugian.toLocaleString('id-ID')) + ' (' + b.pct + '%)</span>' +
             '</div>' +
             '<div style="height:8px;background:#f1f5f9;border-radius:999px;overflow:hidden;">' +
               '<div style="width:' + pct + '%;height:100%;background:linear-gradient(90deg,#f97316,#ef4444);border-radius:999px;"></div>' +
@@ -1201,7 +1242,7 @@ function renderRejectKPIAndCharts(res) {
           '<h4 style="margin:0;font-size:14px;">📊 Minggu Ini vs Minggu Sebelumnya</h4>' +
           '<div style="display:flex;gap:4px;">' +
             '<button class="btn btn-sm ' + (!isRpMode ? 'btn-primary' : 'btn-secondary') + '" style="font-size:11px;padding:3px 8px;" onclick="switchRejectChartMetric(\'lembar\')">Lembar</button>' +
-            '<button class="btn btn-sm ' + (isRpMode ? 'btn-primary' : 'btn-secondary') + '" style="font-size:11px;padding:3px 8px;" onclick="switchRejectChartMetric(\'rp\')">Kerugian (Rp)</button>' +
+            (!hidePrices ? '<button class="btn btn-sm ' + (isRpMode ? 'btn-primary' : 'btn-secondary') + '" style="font-size:11px;padding:3px 8px;" onclick="switchRejectChartMetric(\'rp\')">Kerugian (Rp)</button>' : '') +
           '</div>' +
         '</div>' +
         compareChartHtml +
@@ -1224,6 +1265,7 @@ function renderRejectTablesFromCache() {
 
   var st = window.rejectFilterState || { tab: 'detail', bagian: 'all', search: '' };
   var q = (st.search || '').toLowerCase().trim();
+  var hidePrices = !!res.hidePrices || !getStagePermissions().canSeeFinance;
 
   var b1 = document.getElementById('rejTabDetail');
   var b2 = document.getElementById('rejTabWeekly');
@@ -1240,10 +1282,10 @@ function renderRejectTablesFromCache() {
       return;
     }
     var wSlice = getClientPageSlice(weeks, st);
-    box.innerHTML = '<table class="data-table"><thead><tr><th>Periode Minggu (Sen–Min)</th><th>Jumlah Kasus</th><th>Total Lembar Reject</th><th>Total Kerugian (Rp)</th><th>Bagian Terbanyak</th></tr></thead><tbody>' +
+    box.innerHTML = '<table class="data-table"><thead><tr><th>Periode Minggu (Sen–Min)</th><th>Jumlah Kasus</th><th>Total Lembar Reject</th>' + (!hidePrices ? '<th>Total Kerugian (Rp)</th>' : '') + '<th>Bagian Terbanyak</th></tr></thead><tbody>' +
       wSlice.pageItems.map(function(w) {
         var tag = w.isCurrentWeek ? ' <span class="status-pill" style="background:#fee2e2;color:#dc2626;font-size:10px;">Minggu Ini</span>' : (w.isLastWeek ? ' <span class="status-pill neutral" style="font-size:10px;">Minggu Lalu</span>' : '');
-        return '<tr><td><strong>' + w.rangeLabel + '</strong>' + tag + '</td><td>' + w.kasusCount + ' kasus</td><td><strong style="color:#dc2626;">' + w.totalLembar + ' Lembar</strong></td><td><strong>Rp ' + w.totalKerugian.toLocaleString('id-ID') + '</strong></td><td><span class="status-pill sublim">' + w.topBagian + '</span></td></tr>';
+        return '<tr><td><strong>' + w.rangeLabel + '</strong>' + tag + '</td><td>' + w.kasusCount + ' kasus</td><td><strong style="color:#dc2626;">' + w.totalLembar + ' Lembar</strong></td>' + (!hidePrices ? '<td><strong>Rp ' + w.totalKerugian.toLocaleString('id-ID') + '</strong></td>' : '') + '<td><span class="status-pill sublim">' + w.topBagian + '</span></td></tr>';
       }).join('') + '</tbody></table>' +
       buildArteesPaginationHtml({
         key: 'rejectReport',
@@ -1272,9 +1314,9 @@ function renderRejectTablesFromCache() {
       return;
     }
     var oSlice = getClientPageSlice(ops, st);
-    box.innerHTML = '<table class="data-table"><thead><tr><th>Nama Operator / PIC</th><th>Bagian Terakhir</th><th>Jumlah Kasus</th><th>Total Lembar Reject</th><th>Total Kerugian (Rp)</th></tr></thead><tbody>' +
+    box.innerHTML = '<table class="data-table"><thead><tr><th>Nama Operator / PIC</th><th>Bagian Terakhir</th><th>Jumlah Kasus</th><th>Total Lembar Reject</th>' + (!hidePrices ? '<th>Total Kerugian (Rp)</th>' : '') + '</tr></thead><tbody>' +
       oSlice.pageItems.map(function(o) {
-        return '<tr><td><strong>' + o.nama + '</strong></td><td>' + o.bagian + '</td><td>' + o.kasusCount + ' kali</td><td><strong style="color:#dc2626;">' + o.totalLembar + ' Lembar</strong></td><td><strong style="color:#ea580c;">Rp ' + o.totalKerugian.toLocaleString('id-ID') + '</strong></td></tr>';
+        return '<tr><td><strong>' + o.nama + '</strong></td><td>' + o.bagian + '</td><td>' + o.kasusCount + ' kali</td><td><strong style="color:#dc2626;">' + o.totalLembar + ' Lembar</strong></td>' + (!hidePrices ? '<td><strong style="color:#ea580c;">Rp ' + o.totalKerugian.toLocaleString('id-ID') + '</strong></td>' : '') + '</tr>';
       }).join('') + '</tbody></table>' +
       buildArteesPaginationHtml({
         key: 'rejectReport',
@@ -1302,7 +1344,7 @@ function renderRejectTablesFromCache() {
   });
   if (countInfo) countInfo.textContent = list.length + ' catatan ditampilkan';
 
-  var canManageReject = getStagePermissions().canSeeFinance;
+  var canManageReject = getStagePermissions().canManageReject;
   if (list.length === 0) {
     box.innerHTML = '<div style="padding:28px;text-align:center;"><p style="color:var(--text-muted);margin-bottom:12px;">Belum ada laporan reject pada filter ini.</p>' +
       (canManageReject ? '<button class="btn btn-primary btn-sm" onclick="openRejectModal()">+ Catat Laporan Reject</button>' : '') +
@@ -1312,7 +1354,7 @@ function renderRejectTablesFromCache() {
 
   var dSlice = getClientPageSlice(list, st);
   box.innerHTML = '<table class="data-table"><thead><tr>' +
-    '<th>Tanggal</th><th>Bagian</th><th>Nama Operator</th><th>Bahan / Kain</th><th>Lembar</th><th>Harga / Lembar</th><th>Total Kerugian</th><th>Penyebab &amp; Tindak Lanjut</th>' + (canManageReject ? '<th>Aksi</th>' : '') +
+    '<th>Tanggal</th><th>Bagian</th><th>Nama Operator</th><th>Bahan / Kain</th><th>Lembar</th>' + (!hidePrices ? '<th>Harga / Lembar</th><th>Total Kerugian</th>' : '') + '<th>Penyebab &amp; Tindak Lanjut</th>' + (canManageReject ? '<th>Aksi</th>' : '') +
   '</tr></thead><tbody>' +
     dSlice.pageItems.map(function(r) {
       return '<tr>' +
@@ -1321,8 +1363,7 @@ function renderRejectTablesFromCache() {
         '<td><strong>' + r.namaOperator + '</strong></td>' +
         '<td>' + r.bahan + '</td>' +
         '<td><strong style="color:#dc2626;">' + r.jumlahLembar + ' Lbr</strong></td>' +
-        '<td>Rp ' + r.hargaPerLembar.toLocaleString('id-ID') + '</td>' +
-        '<td><strong style="color:#ea580c;">Rp ' + r.totalKerugian.toLocaleString('id-ID') + '</strong></td>' +
+        (!hidePrices ? '<td>Rp ' + r.hargaPerLembar.toLocaleString('id-ID') + '</td><td><strong style="color:#ea580c;">Rp ' + r.totalKerugian.toLocaleString('id-ID') + '</strong></td>' : '') +
         '<td style="font-size:12px;">' + r.penyebab + '<div style="font-size:10px;color:var(--text-muted);margin-top:2px;">Status: ' + r.statusTindakan + '</div></td>' +
         (canManageReject ? '<td><div style="display:flex;gap:4px;">' +
           '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openRejectModal(\'' + r.rejectId + '\')">Edit</button>' +
@@ -1373,6 +1414,7 @@ function openRejectModal(rejectId) {
     return '<option value="' + t + '"' + (existing && existing.statusTindakan === t ? ' selected' : '') + '>' + t + '</option>';
   }).join('');
 
+  var canSeeFinance = getStagePermissions().canSeeFinance;
   var html =
     '<div class="modal-card" style="max-width:560px;width:96vw;">' +
       '<div class="modal-header">' +
@@ -1389,14 +1431,15 @@ function openRejectModal(rejectId) {
             '<div><label style="font-size:12px;font-weight:600;">Nama Operator / PIC *</label><input type="text" id="rejNama" list="rejEmpDatalist" class="input-control" style="width:100%;" required value="' + (existing ? String(existing.namaOperator).replace(/"/g, '&quot;') : '') + '" placeholder="Pilih / ketik nama"><datalist id="rejEmpDatalist">' + empListHtml + '</datalist></div>' +
             '<div><label style="font-size:12px;font-weight:600;">Jenis Bahan / Kain *</label><input type="text" id="rejBahan" list="rejFabDatalist" class="input-control" style="width:100%;" required value="' + (existing ? String(existing.bahan).replace(/"/g, '&quot;') : '') + '" placeholder="Pilih / ketik bahan"><datalist id="rejFabDatalist">' + fabListHtml + '</datalist></div>' +
           '</div>' +
-          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">' +
+          '<div style="display:grid;grid-template-columns:' + (canSeeFinance ? '1fr 1fr' : '1fr') + ';gap:10px;margin-bottom:10px;">' +
             '<div><label style="font-size:12px;font-weight:600;">Jumlah Reject (Lembar) *</label><input type="number" id="rejLembar" class="input-control" style="width:100%;" min="0.5" step="0.5" required value="' + (existing ? existing.jumlahLembar : 1) + '" oninput="updateRejectModalTotalPreview()"></div>' +
-            '<div><label style="font-size:12px;font-weight:600;">Harga Kerugian / Lembar (Rp) *</label><input type="number" id="rejHarga" class="input-control" style="width:100%;" min="0" step="500" required value="' + (existing ? existing.hargaPerLembar : 25000) + '" oninput="updateRejectModalTotalPreview()"></div>' +
+            (canSeeFinance ? '<div><label style="font-size:12px;font-weight:600;">Harga Kerugian / Lembar (Rp) *</label><input type="number" id="rejHarga" class="input-control" style="width:100%;" min="0" step="500" required value="' + (existing ? existing.hargaPerLembar : 25000) + '" oninput="updateRejectModalTotalPreview()"></div>' : '') +
           '</div>' +
-          '<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px 14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">' +
-            '<span style="font-size:12px;font-weight:700;color:#991b1b;">Estimasi Total Kerugian:</span>' +
-            '<strong id="rejTotalPreview" style="font-size:18px;color:#dc2626;">Rp 0</strong>' +
-          '</div>' +
+          (canSeeFinance ?
+            '<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px 14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">' +
+              '<span style="font-size:12px;font-weight:700;color:#991b1b;">Estimasi Total Kerugian:</span>' +
+              '<strong id="rejTotalPreview" style="font-size:18px;color:#dc2626;">Rp 0</strong>' +
+            '</div>' : '') +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">' +
             '<div><label style="font-size:12px;font-weight:600;">No. Order Terkait (Opsional)</label><input type="text" id="rejOrder" class="input-control" style="width:100%;" value="' + (existing && existing.noOrder !== '-' ? String(existing.noOrder).replace(/"/g, '&quot;') : '') + '" placeholder="Contoh: ORD-202611-001"></div>' +
             '<div><label style="font-size:12px;font-weight:600;">Status Tindak Lanjut</label><select id="rejTindakan" class="select-control" style="width:100%;">' + tindOpts + '</select></div>' +
@@ -1426,7 +1469,7 @@ function handleSaveReject(e, rejectId) {
     namaOperator: document.getElementById('rejNama').value,
     bahan: document.getElementById('rejBahan').value,
     jumlahLembar: document.getElementById('rejLembar').value,
-    hargaPerLembar: document.getElementById('rejHarga').value,
+    hargaPerLembar: document.getElementById('rejHarga') ? document.getElementById('rejHarga').value : 0,
     noOrder: document.getElementById('rejOrder').value || '-',
     statusTindakan: document.getElementById('rejTindakan').value,
     penyebab: document.getElementById('rejPenyebab').value
@@ -2149,12 +2192,41 @@ function renderDashboardAnalytics(data) {
     }
   }
 
-  // RENDER ACTION ALERTS: DEADLINE & STOK MENIPIS
+  // RENDER ACTION ALERTS: CHECKLIST KEPALA PRODUKSI, DEADLINE & STOK MENIPIS
   if (alertsArea) {
     var dlList = data.deadlineAlerts || [];
     var lowList = data.lowStockItems || [];
+    var chkSum = data.todayChecklistSummary || null;
+    var chkBannerHtml = '';
+    if (chkSum) {
+      var chkBorder = chkSum.hasUrgent ? '#dc2626' : (chkSum.isCompleted ? '#16a34a' : '#6366f1');
+      var chkBg = chkSum.hasUrgent ? 'linear-gradient(90deg,#fef2f2,#ffffff)' : (chkSum.isCompleted ? 'linear-gradient(90deg,#f0fdf4,#ffffff)' : 'linear-gradient(90deg,#eef2ff,#ffffff)');
+      var canOpenChkPage = getStagePermissions().isOwner;
+      chkBannerHtml =
+        '<div class="content-card" style="padding:13px 16px;border-left:4px solid ' + chkBorder + ';background:' + chkBg + ';margin-bottom:14px;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">' +
+            '<div>' +
+              '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                '<strong style="font-size:13px;color:#0f172a;">' + (chkSum.hasUrgent ? '🚨 Kendala Urgent dari Kepala Produksi' : '📋 Laporan Harian Kepala Produksi (' + (chkSum.date || '') + ')') + '</strong>' +
+                '<span class="status-pill" style="background:' + (chkSum.isCompleted ? '#dcfce7;color:#15803d' : '#e0e7ff;color:#4338ca') + ';font-weight:700;">' + (chkSum.doneCount || 0) + ' / ' + (chkSum.totalCount || 0) + ' SOP Selesai</span>' +
+              '</div>' +
+              (chkSum.hasUrgent
+                ? '<div style="margin-top:6px;padding:7px 10px;background:#fee2e2;border:1px solid #fecaca;border-radius:8px;color:#991b1b;font-size:12px;font-weight:700;">⚠️ KENDALA: ' + escExcelHtml_(chkSum.kendalaUrgent) + '</div>'
+                : (chkSum.catatanShift ? '<div style="margin-top:4px;font-size:11.5px;color:var(--text-muted);">Catatan Shift: ' + escExcelHtml_(chkSum.catatanShift) + '</div>' : '')) +
+              '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">' +
+                (chkSum.updatedBy ? ('Terakhir update oleh <strong>' + escExcelHtml_(chkSum.updatedBy) + '</strong> pada ' + escExcelHtml_(chkSum.updatedAt)) : 'Kepala Produksi belum mengisi checklist hari ini.') +
+              '</div>' +
+            '</div>' +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+              (chkSum.hasUrgent ? '<button type="button" class="btn btn-primary btn-sm" onclick="resolveDashChecklistUrgent(\'' + escExcelHtml_(chkSum.date) + '\')">✔ Tandai Kendala Ditangani</button>' : '') +
+              (canOpenChkPage ? '<button type="button" class="btn btn-secondary btn-sm" onclick="switchTab(\'dailyChecklist\')">Buka Checklist Harian</button>' : '') +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
+
     if (dlList.length === 0 && lowList.length === 0) {
-      alertsArea.innerHTML = '';
+      alertsArea.innerHTML = chkBannerHtml;
     } else {
       var dlHtml = dlList.length === 0
         ? '<p style="font-size:12px;color:#16a34a;margin:0;">✅ Semua deadline order aman.</p>'
@@ -2176,6 +2248,7 @@ function renderDashboardAnalytics(data) {
           }).join('');
 
       alertsArea.innerHTML =
+        chkBannerHtml +
         '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;">' +
           '<div class="content-card" style="padding:14px;border-left:4px solid #f59e0b;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
@@ -2187,13 +2260,20 @@ function renderDashboardAnalytics(data) {
           '<div class="content-card" style="padding:14px;border-left:4px solid #dc2626;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
               '<h4 style="margin:0;font-size:13px;font-weight:700;color:#b91c1c;">📦 Stok Bahan Menipis (≤ 5)</h4>' +
-              '<button class="btn btn-secondary btn-sm" style="font-size:10px;" onclick="switchTab(\'inventory\')">Cek Inventory</button>' +
+              (getStagePermissions().isOwner ? '<button class="btn btn-secondary btn-sm" style="font-size:10px;" onclick="switchTab(\'inventory\')">Cek Inventory</button>' : '<button class="btn btn-secondary btn-sm" style="font-size:10px;" onclick="switchTab(\'cutting\')">Cek Cutting</button>') +
             '</div>' +
             lowHtml +
           '</div>' +
         '</div>';
     }
   }
+}
+
+function resolveDashChecklistUrgent(dateStr) {
+  callBackend('apiSaveDailyChecklist', { action: 'resolveUrgent', date: dateStr, resolved: true }).then(function(res) {
+    showToast((res && res.message) || 'Kendala ditandai sudah ditangani.', 'success');
+    fetchDashboardAnalytics(window.currentDashPeriod || '30days');
+  });
 }
 
 function openInvoicesForCustomer(customerQuery, statusVal) {
@@ -2407,7 +2487,7 @@ function loadOrdersView(container, tipeOrder) {
                 '<option value="">Semua Status</option>' +
               '</select>' +
             '</div>' +
-            (!isMakloonView ?
+            (!isMakloonView && perms.canSeeFinance ?
               '<div>' +
                 '<label style="font-size:10px;font-weight:700;color:var(--text-muted);display:block;margin-bottom:2px;">💳 Status Bayar</label>' +
                 '<select id="ordFilterBayar" class="select-control" style="width:100%;font-size:12px;padding:5px 8px;" onchange="onOrderFilterChange(\'' + tipeOrder + '\')">' +
@@ -2902,6 +2982,7 @@ function fetchOrdersTable(tipeOrder, search) {
     }
 
     // Mini Summary Bar
+    var canSeeOrdFin = getStagePermissions().canSeeFinance;
     var sumBar = document.getElementById('ordersSummaryBar');
     if (sumBar && res && res.summary) {
       var sm = res.summary;
@@ -2914,7 +2995,7 @@ function fetchOrdersTable(tipeOrder, search) {
           '<div style="font-size:10px;color:var(--text-muted);font-weight:700;">TOTAL KUANTITAS</div>' +
           '<div style="font-size:15px;font-weight:800;color:#4338ca;">' + (sm.totalPcs || 0) + ' PCS</div>' +
         '</div>' +
-        (!isMakloonList ?
+        (!isMakloonList && canSeeOrdFin ?
           '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:6px 10px;">' +
             '<div style="font-size:10px;color:var(--text-muted);font-weight:700;">TOTAL TAGIHAN</div>' +
             '<div style="font-size:15px;font-weight:800;color:#059669;">Rp ' + (sm.totalTagihan || 0).toLocaleString('id-ID') + '</div>' +
@@ -2953,19 +3034,19 @@ function fetchOrdersTable(tipeOrder, search) {
       return;
     }
 
+    var isAdminOrOwner = getStagePermissions().canSeeFinance;
     var html = '<table class="data-table" style="font-size:12px;"><thead><tr>' +
       '<th>No. Order</th>' +
       '<th>Tgl & Deadline</th>' +
       '<th>' + (isMakloonList ? 'Klien / Brand' : 'Pelanggan') + '</th>' +
       (tipeOrder === 'Online' ? '<th>Platform / Penerima</th>' : (isMakloonList ? '<th>Layanan Makloon</th>' : '<th>Sumber Pesanan</th>')) +
       '<th>Jumlah</th>' +
-      (isMakloonList ? '<th>Tagihan Meteran</th>' : '<th>Tagihan / Sisa</th><th>Status Bayar</th>') +
+      (isAdminOrOwner ? (isMakloonList ? '<th>Tagihan Meteran</th>' : '<th>Tagihan / Sisa</th><th>Status Bayar</th>') : '') +
       '<th>Status Order</th>' +
       '<th>Aksi</th>' +
       '</tr></thead><tbody>';
 
     window.cachedOrdersList = res.items;
-    var isAdminOrOwner = getStagePermissions().canSeeFinance;
 
     for (var i = 0; i < res.items.length; i++) {
       var it = res.items[i];
@@ -2975,17 +3056,19 @@ function fetchOrdersTable(tipeOrder, search) {
           ((tipeOrder === 'Offline' || isMakloonList) && it.akunToko && it.akunToko !== '-' ? '<br><small style="color:#4338ca;font-weight:700;">PO: ' + it.akunToko + '</small>' : '') +
         '</td>' +
         '<td style="padding:7px 10px;">' + it.tanggalOrder + '<br><small style="color:#dc2626;">DL: ' + it.deadline + '</small></td>' +
-        '<td style="padding:7px 10px;"><strong>' + it.namaPelanggan + '</strong><br><small>' + it.nomorWa + '</small></td>' +
+        '<td style="padding:7px 10px;"><strong>' + it.namaPelanggan + '</strong>' + (isAdminOrOwner ? ('<br><small>' + it.nomorWa + '</small>') : '') + '</td>' +
         '<td style="padding:7px 10px;">' + (tipeOrder === 'Online' ? (it.platform + ' - ' + it.akunToko) : (isMakloonList ? '<span class="status-pill" style="background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;font-weight:700;">' + (it.jenisPesanan || it.sumberPesanan || 'Print + Press') + '</span>' : it.sumberPesanan)) + '</td>' +
         '<td style="padding:7px 10px;"><strong>' + it.totalPcs + ' PCS</strong></td>' +
-        (isMakloonList
-          ? '<td style="padding:7px 10px;"><span style="font-size:11px;color:var(--text-muted);">Diinput di Invoice Makloon</span></td>'
-          : ('<td style="padding:7px 10px;">Rp ' + it.totalTagihan.toLocaleString('id-ID') + '<br><small style="color:' + (it.sisaTagihan > 0 ? '#dc2626' : '#16a34a') + '">Sisa: Rp ' + it.sisaTagihan.toLocaleString('id-ID') + '</small></td>' +
-             '<td style="padding:7px 10px;"><span class="status-pill ' + (it.statusBayar === 'Lunas' ? 'success' : 'neutral') + '">' + it.statusBayar + '</span></td>')) +
+        (isAdminOrOwner
+          ? (isMakloonList
+              ? '<td style="padding:7px 10px;"><span style="font-size:11px;color:var(--text-muted);">Diinput di Invoice Makloon</span></td>'
+              : ('<td style="padding:7px 10px;">Rp ' + it.totalTagihan.toLocaleString('id-ID') + '<br><small style="color:' + (it.sisaTagihan > 0 ? '#dc2626' : '#16a34a') + '">Sisa: Rp ' + it.sisaTagihan.toLocaleString('id-ID') + '</small></td>' +
+                 '<td style="padding:7px 10px;"><span class="status-pill ' + (it.statusBayar === 'Lunas' ? 'success' : 'neutral') + '">' + it.statusBayar + '</span></td>'))
+          : '') +
         '<td style="padding:7px 10px;"><span class="status-pill sublim">' + it.statusOrder + '</span></td>' +
         '<td style="padding:7px 10px;">' +
           '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
-            (!isMakloonList ? '<button class="btn btn-secondary btn-sm" onclick="openPaymentModal(\'' + it.orderId + '\', \'' + it.nomorOrder + '\', ' + it.sisaTagihan + ')">Bayar</button>' : '') +
+            (!isMakloonList && isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" onclick="openPaymentModal(\'' + it.orderId + '\', \'' + it.nomorOrder + '\', ' + it.sisaTagihan + ')">Bayar</button>' : '') +
             (!isMakloonList ? '<button class="btn btn-secondary btn-sm" onclick="openOrderDetailModal(\'' + it.orderId + '\', \'' + it.nomorOrder + '\')">Detail</button>' : '') +
             ((tipeOrder === 'Offline' || isMakloonList) ? '<button class="btn btn-secondary btn-sm" style="color:#0f766e;border-color:#99f6e4;background:#f0fdfa;font-weight:700;" onclick="openOrderJobsheetPDF(\'' + it.orderId + '\')">📄 Jobsheet PDF</button>' : '') +
             (isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openEditOrderModal(\'' + it.orderId + '\')">Edit</button>' : '') +
@@ -5337,6 +5420,8 @@ function toggleInvLowStockFilter() {
 function loadInventoryView(container, silent) {
   if (!container) return Promise.resolve();
   var st = window.invFilterState || { kategori: 'all', status: 'all', search: '' };
+  var canSeeInvFin = getStagePermissions().canSeeFinance;
+  if (!canSeeInvFin) window.invSubTab = 'master';
   var isSilent = !!(silent && document.getElementById('inventoryFullBox'));
 
   if (!isSilent) {
@@ -5345,7 +5430,7 @@ function loadInventoryView(container, silent) {
       '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
         '<div>' +
           '<h3 style="margin:0;">Master Persediaan &amp; Gudang Bahan</h3>' +
-          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">Pantau total nilai aset gudang, komposisi kategori, status stok aman/kritis, dan riwayat mutasi barang.</p>' +
+          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">' + (canSeeInvFin ? 'Pantau total nilai aset gudang, komposisi kategori, status stok aman/kritis, dan riwayat mutasi barang.' : 'Pantau stok fisik gudang, status stok aman/kritis, barang menipis, dan riwayat mutasi keluar-masuk.') + '</p>' +
         '</div>' +
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
           '<select id="invKategoriFilter" class="select-control" onchange="onInvFilterChange(\'kategori\', this.value)" style="min-width:145px;">' +
@@ -5371,7 +5456,7 @@ function loadInventoryView(container, silent) {
       '<div class="card-header" style="padding-bottom:12px;flex-wrap:wrap;gap:8px;">' +
         '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
           '<button id="invSubBtnMaster" class="btn btn-sm btn-primary" onclick="switchInvSubTab(\'master\')">📦 Master Bahan Baku</button>' +
-          '<button id="invSubBtnRetur" class="btn btn-sm btn-secondary" onclick="switchInvSubTab(\'retur\')">↩️ Stok Barang Jadi (Ex-Retur)</button>' +
+          (canSeeInvFin ? '<button id="invSubBtnRetur" class="btn btn-sm btn-secondary" onclick="switchInvSubTab(\'retur\')">↩️ Stok Barang Jadi (Ex-Retur)</button>' : '') +
         '</div>' +
         '<span id="invTableCountInfo" style="font-size:11px;color:var(--text-muted);"></span>' +
       '</div>' +
@@ -5392,7 +5477,7 @@ function loadInventoryView(container, silent) {
 
   return Promise.all([
     callBackend('apiGetInventoryDashboard', {}),
-    callBackend('apiGetReturStock', '')
+    canSeeInvFin ? callBackend('apiGetReturStock', '') : Promise.resolve({ kpi: {}, items: [] })
   ]).then(function(results) {
     var res = results[0];
     var retRes = results[1] || { kpi: {}, items: [] };
@@ -5588,18 +5673,26 @@ function renderInventoryKPIAndCharts(res) {
   var k = res.kpi || {};
   var kpiGrid = document.getElementById('invKpiGrid');
   var chartsGrid = document.getElementById('invChartsGrid');
+  var hidePrices = !!res.hidePrices || !getStagePermissions().canSeeFinance;
 
   if (kpiGrid) {
     kpiGrid.innerHTML =
-      '<div class="metric-card">' +
-        '<div class="metric-card-header">' +
-          '<div class="metric-icon-box purple">💰</div>' +
-          '<span class="badge-trend">' + (k.totalSku || 0) + ' SKU Aktif</span>' +
-        '</div>' +
-        '<div class="metric-title">Total Nilai Persediaan</div>' +
-        '<div class="metric-value">Rp ' + (k.totalNilaiPersediaan || 0).toLocaleString('id-ID') + '</div>' +
-        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Total valuasi aset bahan baku gudang</div>' +
-      '</div>' +
+      (hidePrices
+        ? '<div class="metric-card">' +
+            '<div class="metric-card-header"><div class="metric-icon-box purple">📦</div><span class="badge-trend">Gudang</span></div>' +
+            '<div class="metric-title">Total SKU Aktif</div>' +
+            '<div class="metric-value">' + (k.totalSku || 0) + ' <span style="font-size:14px;font-weight:600;">Item</span></div>' +
+            '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Jenis bahan baku &amp; consumable terdaftar</div>' +
+          '</div>'
+        : '<div class="metric-card">' +
+            '<div class="metric-card-header">' +
+              '<div class="metric-icon-box purple">💰</div>' +
+              '<span class="badge-trend">' + (k.totalSku || 0) + ' SKU Aktif</span>' +
+            '</div>' +
+            '<div class="metric-title">Total Nilai Persediaan</div>' +
+            '<div class="metric-value">Rp ' + (k.totalNilaiPersediaan || 0).toLocaleString('id-ID') + '</div>' +
+            '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Total valuasi aset bahan baku gudang</div>' +
+          '</div>') +
 
       '<div class="metric-card" onclick="toggleInvLowStockFilter()" style="cursor:pointer;" title="Klik untuk filter barang stok menipis/kritis">' +
         '<div class="metric-card-header">' +
@@ -5611,15 +5704,22 @@ function renderInventoryKPIAndCharts(res) {
         '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Klik untuk filter item perlu PO</div>' +
       '</div>' +
 
-      '<div class="metric-card">' +
-        '<div class="metric-card-header">' +
-          '<div class="metric-icon-box green">🧵</div>' +
-          '<span class="badge-trend" style="background:#dcfce7;color:#15803d;">' + (k.kainKg || 0) + ' Kg</span>' +
-        '</div>' +
-        '<div class="metric-title">Aset Bahan Kain</div>' +
-        '<div class="metric-value">Rp ' + (k.kainNilai || 0).toLocaleString('id-ID') + '</div>' +
-        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Stok fisik kain siap cutting</div>' +
-      '</div>' +
+      (hidePrices
+        ? '<div class="metric-card">' +
+            '<div class="metric-card-header"><div class="metric-icon-box green">🧵</div><span class="badge-trend" style="background:#dcfce7;color:#15803d;">Fisik</span></div>' +
+            '<div class="metric-title">Total Stok Bahan Kain</div>' +
+            '<div class="metric-value" style="color:#059669;">' + (k.kainKg || 0) + ' <span style="font-size:14px;font-weight:600;">Kg</span></div>' +
+            '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Stok fisik kain siap cutting</div>' +
+          '</div>'
+        : '<div class="metric-card">' +
+            '<div class="metric-card-header">' +
+              '<div class="metric-icon-box green">🧵</div>' +
+              '<span class="badge-trend" style="background:#dcfce7;color:#15803d;">' + (k.kainKg || 0) + ' Kg</span>' +
+            '</div>' +
+            '<div class="metric-title">Aset Bahan Kain</div>' +
+            '<div class="metric-value">Rp ' + (k.kainNilai || 0).toLocaleString('id-ID') + '</div>' +
+            '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Stok fisik kain siap cutting</div>' +
+          '</div>') +
 
       '<div class="metric-card">' +
         '<div class="metric-card-header">' +
@@ -5633,22 +5733,23 @@ function renderInventoryKPIAndCharts(res) {
   }
 
   if (chartsGrid) {
-    // Chart 1: Donut Komposisi Nilai Persediaan per Kategori
+    // Chart 1: Donut Komposisi per Kategori (Nilai Rp untuk Admin/Owner, Jumlah Item untuk Non-Finance)
     var cats = res.categoryBreakdown || [];
     var palette = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6'];
-    var totalVal = (res.kpi && res.kpi.totalNilaiPersediaan) || 0;
+    var totalVal = hidePrices ? (k.totalSku || 0) : ((res.kpi && res.kpi.totalNilaiPersediaan) || 0);
     var donutHtml = '';
 
     if (cats.length === 0 || totalVal <= 0) {
-      donutHtml = '<p style="color:var(--text-muted);font-size:12px;text-align:center;padding:48px 0;">Belum ada data nilai persediaan.</p>';
+      donutHtml = '<p style="color:var(--text-muted);font-size:12px;text-align:center;padding:48px 0;">Belum ada data persediaan.</p>';
     } else {
       var r = 46, cx = 60, cy = 60, circ = 2 * Math.PI * r;
       var offset = 0;
       var segs = cats.map(function(c, idx) {
-        var frac = c.nilai / totalVal;
+        var frac = (hidePrices ? c.count : c.nilai) / totalVal;
         var dash = frac * circ;
         var col = palette[idx % palette.length];
-        var svgSeg = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="transparent" stroke="' + col + '" stroke-width="18" stroke-dasharray="' + dash.toFixed(2) + ' ' + circ.toFixed(2) + '" stroke-dashoffset="-' + offset.toFixed(2) + '"><title>' + c.kategori + ': Rp ' + c.nilai.toLocaleString('id-ID') + ' (' + c.pct + '%)</title></circle>';
+        var tipVal = hidePrices ? (c.count + ' item') : ('Rp ' + c.nilai.toLocaleString('id-ID'));
+        var svgSeg = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="transparent" stroke="' + col + '" stroke-width="18" stroke-dasharray="' + dash.toFixed(2) + ' ' + circ.toFixed(2) + '" stroke-dashoffset="-' + offset.toFixed(2) + '"><title>' + c.kategori + ': ' + tipVal + ' (' + c.pct + '%)</title></circle>';
         offset += dash;
         return svgSeg;
       }).join('');
@@ -5657,7 +5758,7 @@ function renderInventoryKPIAndCharts(res) {
         var col = palette[idx % palette.length];
         return '<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:6px;gap:8px;">' +
           '<span style="display:flex;align-items:center;gap:6px;"><span style="width:10px;height:10px;border-radius:3px;background:' + col + ';display:inline-block;"></span><strong>' + c.kategori + '</strong> (' + c.count + ')</span>' +
-          '<span style="font-size:11px;color:var(--text-muted);">Rp ' + c.nilai.toLocaleString('id-ID') + ' <strong>(' + c.pct + '%)</strong></span>' +
+          '<span style="font-size:11px;color:var(--text-muted);">' + (hidePrices ? (c.count + ' SKU') : ('Rp ' + c.nilai.toLocaleString('id-ID'))) + ' <strong>(' + c.pct + '%)</strong></span>' +
         '</div>';
       }).join('');
 
@@ -5671,18 +5772,24 @@ function renderInventoryKPIAndCharts(res) {
         '</div>';
     }
 
-    // Chart 2: Top Nilai Persediaan & Status Stok
-    var topItems = (res.items || []).slice().sort(function(a, b) { return (b.nilaiPersediaan || 0) - (a.nilaiPersediaan || 0); }).slice(0, 6);
-    var maxItemVal = topItems.length > 0 ? Math.max(1, topItems[0].nilaiPersediaan || 1) : 1;
+    // Chart 2: Top Nilai Persediaan (Owner) ATAU Pantauan Stok Terendah (Kepala Produksi)
+    var topItems = hidePrices
+      ? (res.items || []).slice().sort(function(a, b) { return (a.stok || 0) - (b.stok || 0); }).slice(0, 6)
+      : (res.items || []).slice().sort(function(a, b) { return (b.nilaiPersediaan || 0) - (a.nilaiPersediaan || 0); }).slice(0, 6);
+    var maxItemVal = hidePrices
+      ? (topItems.length > 0 ? Math.max(1, topItems[topItems.length - 1].stok || 1) : 1)
+      : (topItems.length > 0 ? Math.max(1, topItems[0].nilaiPersediaan || 1) : 1);
     var topBarHtml = topItems.length === 0
       ? '<p style="color:var(--text-muted);font-size:12px;text-align:center;padding:48px 0;">Belum ada data barang.</p>'
       : topItems.map(function(it) {
-          var pct = Math.min(100, Math.round(((it.nilaiPersediaan || 0) / maxItemVal) * 100));
+          var pct = hidePrices
+            ? Math.min(100, Math.max(8, Math.round(((it.stok || 0) / maxItemVal) * 100)))
+            : Math.min(100, Math.round(((it.nilaiPersediaan || 0) / maxItemVal) * 100));
           var barCol = it.stockStatus === 'Kritis' ? '#ef4444' : (it.stockStatus === 'Menipis' ? '#f59e0b' : '#6366f1');
           return '<div style="margin-bottom:10px;">' +
             '<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">' +
-              '<span><strong>' + it.namaBarang + '</strong> <small style="color:var(--text-muted);">(' + it.stok + ' ' + it.satuan + ')</small></span>' +
-              '<span style="font-weight:600;font-size:11px;">Rp ' + (it.nilaiPersediaan || 0).toLocaleString('id-ID') + '</span>' +
+              '<span><strong>' + it.namaBarang + '</strong>' + (hidePrices ? (' <small style="color:var(--text-muted);">(' + it.kategori + ')</small>') : (' <small style="color:var(--text-muted);">(' + it.stok + ' ' + it.satuan + ')</small>')) + '</span>' +
+              '<span style="font-weight:600;font-size:11px;">' + (hidePrices ? (it.stok + ' ' + it.satuan + ' • ' + it.stockStatus) : ('Rp ' + (it.nilaiPersediaan || 0).toLocaleString('id-ID'))) + '</span>' +
             '</div>' +
             '<div style="height:8px;background:#f1f5f9;border-radius:999px;overflow:hidden;">' +
               '<div style="width:' + pct + '%;height:100%;background:' + barCol + ';border-radius:999px;"></div>' +
@@ -5693,15 +5800,15 @@ function renderInventoryKPIAndCharts(res) {
     chartsGrid.innerHTML =
       '<div class="content-card" style="padding:16px;">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
-          '<h4 style="margin:0;font-size:14px;">🍩 Komposisi Nilai Persediaan per Kategori</h4>' +
-          '<span style="font-size:11px;color:var(--text-muted);">Valuasi Aset</span>' +
+          '<h4 style="margin:0;font-size:14px;">' + (hidePrices ? '🍩 Komposisi SKU Gudang per Kategori' : '🍩 Komposisi Nilai Persediaan per Kategori') + '</h4>' +
+          '<span style="font-size:11px;color:var(--text-muted);">' + (hidePrices ? 'Jumlah SKU' : 'Valuasi Aset') + '</span>' +
         '</div>' +
         donutHtml +
       '</div>' +
       '<div class="content-card" style="padding:16px;">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
-          '<h4 style="margin:0;font-size:14px;">📊 Top 6 Nilai Aset Barang &amp; Status Stok</h4>' +
-          '<span style="font-size:11px;color:var(--text-muted);">Berdasarkan Nilai (Rp)</span>' +
+          '<h4 style="margin:0;font-size:14px;">' + (hidePrices ? '📉 6 Item dengan Sisa Stok Paling Rendah' : '📊 Top 6 Nilai Aset Barang &amp; Status Stok') + '</h4>' +
+          '<span style="font-size:11px;color:var(--text-muted);">' + (hidePrices ? 'Prioritas Cek Fisik' : 'Berdasarkan Nilai (Rp)') + '</span>' +
         '</div>' +
         topBarHtml +
       '</div>';
@@ -5711,6 +5818,7 @@ function renderInventoryKPIAndCharts(res) {
 function renderInventoryTablesFromCache() {
   var res = window.cachedInventoryDashboard;
   if (!res) return;
+  var hidePrices = !!res.hidePrices || !getStagePermissions().canSeeFinance;
   var st = window.invFilterState || { kategori: 'all', status: 'all', search: '' };
   var q = (st.search || '').toLowerCase().trim();
 
@@ -5741,8 +5849,7 @@ function renderInventoryTablesFromCache() {
         '<th>Kategori</th>' +
         '<th>Stok Fisik</th>' +
         '<th>Status</th>' +
-        '<th>Harga Beli Terakhir</th>' +
-        '<th>Nilai Persediaan</th>' +
+        (!hidePrices ? '<th>Harga Beli Terakhir</th><th>Nilai Persediaan</th>' : '') +
         '<th>Aksi</th>' +
         '</tr></thead><tbody>';
 
@@ -5763,8 +5870,7 @@ function renderInventoryTablesFromCache() {
           '<td>' + it.kategori + '</td>' +
           '<td><strong>' + it.stok + '</strong> <small style="color:var(--text-muted);">' + it.satuan + '</small></td>' +
           '<td>' + stBadge + '</td>' +
-          '<td>Rp ' + (it.hargaBeli || 0).toLocaleString('id-ID') + '</td>' +
-          '<td>Rp ' + (it.nilaiPersediaan || 0).toLocaleString('id-ID') + '</td>' +
+          (!hidePrices ? ('<td>Rp ' + (it.hargaBeli || 0).toLocaleString('id-ID') + '</td><td>Rp ' + (it.nilaiPersediaan || 0).toLocaleString('id-ID') + '</td>') : '') +
           '<td>' +
             '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
               '<button class="btn btn-secondary btn-sm" style="color:#059669;" onclick="openInventoryAdjustModal(\'' + it.barangId + '\')" title="Catat Stok Masuk / Keluar / Opname">± Stok</button>' +
@@ -5810,7 +5916,7 @@ function renderInventoryTablesFromCache() {
       st.mutasiPage = invMutSlice.page;
       st.mutasiPageSize = invMutSlice.pageSize;
 
-      var canEditInvMutasi = getStagePermissions().canSeeFinance;
+      var canEditInvMutasi = getStagePermissions().canEditInventoryMutasi;
       var mHtml = '<table class="data-table"><thead><tr>' +
         '<th>Tanggal</th>' +
         '<th>Barang</th>' +
@@ -6090,6 +6196,7 @@ function filterPurchasingQuick(key, val) {
 function loadPurchasingView(container, silent) {
   if (!container) return Promise.resolve();
   var st = window.purchasingFilterState || { periode: 'all', statusBayar: 'all', statusTerima: 'all', search: '' };
+  var canSeePoFin = getStagePermissions().canSeeFinance;
   var isSilent = !!(silent && document.getElementById('purchasingTableBox'));
 
   if (!isSilent) {
@@ -6098,7 +6205,7 @@ function loadPurchasingView(container, silent) {
       '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
         '<div>' +
           '<h3 style="margin:0;">Purchase Orders (PO) Bahan Baku</h3>' +
-          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">Kelola pembelian supplier, hutang tempo, penerimaan fisik gudang, dan master data supplier.</p>' +
+          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">' + (canSeePoFin ? 'Kelola pembelian supplier, hutang tempo, penerimaan fisik gudang, dan master data supplier.' : 'Ajukan PO restock bahan baku, konfirmasi penerimaan fisik gudang, dan kelola supplier (tanpa harga).') + '</p>' +
         '</div>' +
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
           '<select class="select-control" onchange="onPurchasingPeriodeChange(this.value)" style="min-width:135px;">' +
@@ -6107,11 +6214,12 @@ function loadPurchasingView(container, silent) {
             '<option value="30d"' + (st.periode === '30d' ? ' selected' : '') + '>30 Hari Terakhir</option>' +
             '<option value="90d"' + (st.periode === '90d' ? ' selected' : '') + '>90 Hari Terakhir</option>' +
           '</select>' +
-          '<select id="poStatusBayarFilter" class="select-control" onchange="onPurchasingFilterChange(\'statusBayar\', this.value)" style="min-width:130px;">' +
-            '<option value="all"' + (st.statusBayar === 'all' ? ' selected' : '') + '>Semua Bayar</option>' +
-            '<option value="unpaid"' + (st.statusBayar === 'unpaid' ? ' selected' : '') + '>Belum Lunas</option>' +
-            '<option value="Lunas"' + (st.statusBayar === 'Lunas' ? ' selected' : '') + '>Lunas</option>' +
-          '</select>' +
+          (canSeePoFin ?
+            '<select id="poStatusBayarFilter" class="select-control" onchange="onPurchasingFilterChange(\'statusBayar\', this.value)" style="min-width:130px;">' +
+              '<option value="all"' + (st.statusBayar === 'all' ? ' selected' : '') + '>Semua Bayar</option>' +
+              '<option value="unpaid"' + (st.statusBayar === 'unpaid' ? ' selected' : '') + '>Belum Lunas</option>' +
+              '<option value="Lunas"' + (st.statusBayar === 'Lunas' ? ' selected' : '') + '>Lunas</option>' +
+            '</select>' : '') +
           '<select id="poStatusTerimaFilter" class="select-control" onchange="onPurchasingFilterChange(\'statusTerima\', this.value)" style="min-width:140px;">' +
             '<option value="all"' + (st.statusTerima === 'all' ? ' selected' : '') + '>Semua Terima</option>' +
             '<option value="pending"' + (st.statusTerima === 'pending' ? ' selected' : '') + '>Menunggu Barang</option>' +
@@ -6156,6 +6264,7 @@ function renderPurchasingKPIAndCharts(res) {
   var kpiGrid = document.getElementById('purchasingKpiGrid');
   var chartsGrid = document.getElementById('purchasingChartsGrid');
   var alertBox = document.getElementById('purchasingRestockAlertBox');
+  var hidePrices = !!res.hidePrices || !getStagePermissions().canSeeFinance;
 
   if (alertBox) {
     var lows = res.lowStockAlerts || [];
@@ -6178,49 +6287,80 @@ function renderPurchasingKPIAndCharts(res) {
 
   if (kpiGrid) {
     var topSup = k.topSupplier;
-    kpiGrid.innerHTML =
-      '<div class="metric-card">' +
-        '<div class="metric-card-header">' +
-          '<div class="metric-icon-box purple">🛒</div>' +
-          '<span class="badge-trend">' + (k.totalPO || 0) + ' PO</span>' +
+    if (hidePrices) {
+      kpiGrid.innerHTML =
+        '<div class="metric-card">' +
+          '<div class="metric-card-header"><div class="metric-icon-box purple">🛒</div><span class="badge-trend">Operasional</span></div>' +
+          '<div class="metric-title">Total PO Terdaftar</div>' +
+          '<div class="metric-value">' + (k.totalPO || 0) + ' <span style="font-size:14px;font-weight:600;">PO</span></div>' +
+          '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Permintaan pembelian periode aktif</div>' +
         '</div>' +
-        '<div class="metric-title">Total Belanja PO</div>' +
-        '<div class="metric-value">Rp ' + (k.totalBelanja || 0).toLocaleString('id-ID') + '</div>' +
-        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Akumulasi nilai PO periode aktif</div>' +
-      '</div>' +
+        '<div class="metric-card" onclick="filterPurchasingQuick(\'statusTerima\', \'pending\')" style="cursor:pointer;" title="Klik untuk filter PO menunggu barang">' +
+          '<div class="metric-card-header"><div class="metric-icon-box ' + ((k.menungguTerimaCount || 0) > 0 ? 'orange' : 'green') + '">📦</div><span class="badge-trend" style="background:#fef3c7;color:#b45309;">Gudang</span></div>' +
+          '<div class="metric-title">Menunggu Barang Datang</div>' +
+          '<div class="metric-value" style="color:' + ((k.menungguTerimaCount || 0) > 0 ? '#d97706' : '#16a34a') + ';">' + (k.menungguTerimaCount || 0) + ' <span style="font-size:14px;font-weight:600;">PO</span></div>' +
+          '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Klik Terima Barang saat kurir datang</div>' +
+        '</div>' +
+        '<div class="metric-card">' +
+          '<div class="metric-card-header"><div class="metric-icon-box orange">⏳</div><span class="badge-trend" style="background:#e0e7ff;color:#4338ca;">Admin Finance</span></div>' +
+          '<div class="metric-title">Menunggu Input Harga Admin</div>' +
+          '<div class="metric-value">' + (k.menungguHargaCount || 0) + ' <span style="font-size:14px;font-weight:600;">PO</span></div>' +
+          '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Harga nota diisi oleh Admin Finance / Owner</div>' +
+        '</div>' +
+        '<div class="metric-card">' +
+          '<div class="metric-card-header"><div class="metric-icon-box green">🏢</div><span class="badge-trend" style="background:#ede9fe;color:#6d28d9;">' + (topSup ? topSup.pct + '%' : '0%') + '</span></div>' +
+          '<div class="metric-title">Supplier Paling Sering Order</div>' +
+          '<div class="metric-value" style="font-size:18px;line-height:1.3;">' + (topSup ? topSup.nama : 'Belum ada data') + '</div>' +
+          '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">' + (topSup ? (topSup.count + ' kali PO') : 'Belum ada transaksi PO') + '</div>' +
+        '</div>';
+    } else {
+      kpiGrid.innerHTML =
+        '<div class="metric-card">' +
+          '<div class="metric-card-header">' +
+            '<div class="metric-icon-box purple">🛒</div>' +
+            '<span class="badge-trend">' + (k.totalPO || 0) + ' PO</span>' +
+          '</div>' +
+          '<div class="metric-title">Total Belanja PO</div>' +
+          '<div class="metric-value">Rp ' + (k.totalBelanja || 0).toLocaleString('id-ID') + '</div>' +
+          '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Akumulasi nilai PO periode aktif</div>' +
+        '</div>' +
 
-      '<div class="metric-card" onclick="filterPurchasingQuick(\'statusBayar\', \'unpaid\')" style="cursor:pointer;" title="Klik untuk filter PO belum lunas">' +
-        '<div class="metric-card-header">' +
-          '<div class="metric-icon-box orange">💳</div>' +
-          '<span class="badge-trend" style="background:' + ((k.hutangCount || 0) > 0 ? '#fee2e2;color:#dc2626' : '#dcfce7;color:#15803d') + ';">' + (k.hutangCount || 0) + ' PO Tempo</span>' +
+        '<div class="metric-card" onclick="filterPurchasingQuick(\'statusBayar\', \'unpaid\')" style="cursor:pointer;" title="Klik untuk filter PO belum lunas">' +
+          '<div class="metric-card-header">' +
+            '<div class="metric-icon-box orange">💳</div>' +
+            '<span class="badge-trend" style="background:' + ((k.hutangCount || 0) > 0 ? '#fee2e2;color:#dc2626' : '#dcfce7;color:#15803d') + ';">' + (k.hutangCount || 0) + ' PO Tempo</span>' +
+          '</div>' +
+          '<div class="metric-title">Hutang Supplier (Belum Lunas)</div>' +
+          '<div class="metric-value" style="color:' + ((k.hutangNominal || 0) > 0 ? '#dc2626' : '#16a34a') + ';">Rp ' + (k.hutangNominal || 0).toLocaleString('id-ID') + '</div>' +
+          '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Klik untuk filter tagihan belum lunas</div>' +
         '</div>' +
-        '<div class="metric-title">Hutang Supplier (Belum Lunas)</div>' +
-        '<div class="metric-value" style="color:' + ((k.hutangNominal || 0) > 0 ? '#dc2626' : '#16a34a') + ';">Rp ' + (k.hutangNominal || 0).toLocaleString('id-ID') + '</div>' +
-        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Klik untuk filter tagihan belum lunas</div>' +
-      '</div>' +
 
-      '<div class="metric-card" onclick="filterPurchasingQuick(\'statusTerima\', \'pending\')" style="cursor:pointer;" title="Klik untuk filter PO menunggu barang">' +
-        '<div class="metric-card-header">' +
-          '<div class="metric-icon-box ' + ((k.menungguTerimaCount || 0) > 0 ? 'orange' : 'green') + '">📦</div>' +
-          '<span class="badge-trend" style="background:#fef3c7;color:#b45309;">Gudang</span>' +
+        '<div class="metric-card" onclick="filterPurchasingQuick(\'statusTerima\', \'pending\')" style="cursor:pointer;" title="Klik untuk filter PO menunggu barang">' +
+          '<div class="metric-card-header">' +
+            '<div class="metric-icon-box ' + ((k.menungguTerimaCount || 0) > 0 ? 'orange' : 'green') + '">📦</div>' +
+            '<span class="badge-trend" style="background:#fef3c7;color:#b45309;">Gudang</span>' +
+          '</div>' +
+          '<div class="metric-title">Menunggu Penerimaan Barang</div>' +
+          '<div class="metric-value">' + (k.menungguTerimaCount || 0) + ' <span style="font-size:14px;font-weight:600;">PO</span></div>' +
+          '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Klik untuk cek PO belum diterima fisik</div>' +
         '</div>' +
-        '<div class="metric-title">Menunggu Penerimaan Barang</div>' +
-        '<div class="metric-value">' + (k.menungguTerimaCount || 0) + ' <span style="font-size:14px;font-weight:600;">PO</span></div>' +
-        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Klik untuk cek PO belum diterima fisik</div>' +
-      '</div>' +
 
-      '<div class="metric-card">' +
-        '<div class="metric-card-header">' +
-          '<div class="metric-icon-box green">🏢</div>' +
-          '<span class="badge-trend" style="background:#ede9fe;color:#6d28d9;">' + (topSup ? topSup.pct + '%' : '0%') + '</span>' +
-        '</div>' +
-        '<div class="metric-title">Supplier Terbesar</div>' +
-        '<div class="metric-value" style="font-size:18px;line-height:1.3;">' + (topSup ? topSup.nama : 'Belum ada data') + '</div>' +
-        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">' + (topSup ? ('Rp ' + topSup.totalNilai.toLocaleString('id-ID') + ' (' + topSup.count + ' PO)') : 'Belum ada transaksi PO') + '</div>' +
-      '</div>';
+        '<div class="metric-card">' +
+          '<div class="metric-card-header">' +
+            '<div class="metric-icon-box green">🏢</div>' +
+            '<span class="badge-trend" style="background:#ede9fe;color:#6d28d9;">' + (topSup ? topSup.pct + '%' : '0%') + '</span>' +
+          '</div>' +
+          '<div class="metric-title">Supplier Terbesar</div>' +
+          '<div class="metric-value" style="font-size:18px;line-height:1.3;">' + (topSup ? topSup.nama : 'Belum ada data') + '</div>' +
+          '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">' + (topSup ? ('Rp ' + topSup.totalNilai.toLocaleString('id-ID') + ' (' + topSup.count + ' PO)') : 'Belum ada transaksi PO') + '</div>' +
+        '</div>';
+    }
   }
 
   if (chartsGrid) {
+    if (hidePrices) {
+      chartsGrid.innerHTML = '';
+    } else {
     // Chart 1: Area-Line Tren Pembelian Bahan Baku
     var trend = res.dailyTrend || [];
     var trendHtml = '';
@@ -6310,6 +6450,7 @@ function renderPurchasingKPIAndCharts(res) {
         '</div>' +
         supChartHtml +
       '</div>';
+    }
   }
 }
 
@@ -6319,11 +6460,12 @@ function renderPurchasingTableFromCache() {
   var countInfo = document.getElementById('purchasingCountInfo');
   if (!res || !box) return;
 
+  var hidePrices = !!res.hidePrices || !getStagePermissions().canSeeFinance;
   var st = window.purchasingFilterState || { statusBayar: 'all', statusTerima: 'all', search: '' };
   var q = (st.search || '').toLowerCase().trim();
   var items = (res.poList || []).filter(function(it) {
-    if (st.statusBayar === 'unpaid' && it.statusBayar === 'Lunas') return false;
-    if (st.statusBayar === 'Lunas' && it.statusBayar !== 'Lunas') return false;
+    if (!hidePrices && st.statusBayar === 'unpaid' && it.statusBayar === 'Lunas') return false;
+    if (!hidePrices && st.statusBayar === 'Lunas' && it.statusBayar !== 'Lunas') return false;
     if (st.statusTerima === 'pending' && it.statusTerima === 'Lengkap') return false;
     if (st.statusTerima === 'Lengkap' && it.statusTerima !== 'Lengkap') return false;
     if (q) {
@@ -6348,7 +6490,7 @@ function renderPurchasingTableFromCache() {
     '<th>Tanggal PO</th>' +
     '<th>Supplier</th>' +
     '<th>Rincian Item</th>' +
-    '<th>Total Nilai</th>' +
+    (!hidePrices ? '<th>Total Nilai</th>' : '') +
     '<th>Status Bayar</th>' +
     '<th>Penerimaan Fisik</th>' +
     '<th>Aksi</th>' +
@@ -6357,8 +6499,9 @@ function renderPurchasingTableFromCache() {
   for (var i = 0; i < poSlice.pageItems.length; i++) {
     var it = poSlice.pageItems[i];
     var isOwner = appState.user && appState.user.role === 'OWNER';
+    var canEditThisPo = it.statusTerima !== 'Lengkap' || isOwner;
     var itemSummary = (it.items && it.items.length > 0)
-      ? (it.items[0].namaBarang + (it.items.length > 1 ? ' (+' + (it.items.length - 1) + ' lainnya)' : ''))
+      ? (it.items[0].namaBarang + ' (' + it.items[0].jumlah + ' ' + (it.items[0].satuan || '') + ')' + (it.items.length > 1 ? ' (+' + (it.items.length - 1) + ' lainnya)' : ''))
       : '<span style="color:var(--text-muted);">-</span>';
 
     html += '<tr>' +
@@ -6366,10 +6509,10 @@ function renderPurchasingTableFromCache() {
       '<td>' + it.tanggalPO + '</td>' +
       '<td><strong>' + (it.supplierNama || it.supplierId) + '</strong></td>' +
       '<td style="font-size:12px;">' + itemSummary + '</td>' +
-      '<td><strong>Rp ' + (it.totalNilai || 0).toLocaleString('id-ID') + '</strong></td>' +
+      (!hidePrices ? ('<td><strong>Rp ' + (it.totalNilai || 0).toLocaleString('id-ID') + '</strong></td>') : '') +
       '<td>' +
-        '<span class="status-pill ' + (it.statusBayar === 'Lunas' ? 'success' : 'neutral') + '">' + it.statusBayar + '</span>' +
-        '<div style="font-size:10px;color:var(--text-muted);margin-top:2px;">' + (it.metodeBayar || '-') + '</div>' +
+        '<span class="status-pill ' + (it.statusBayar === 'Lunas' || it.statusBayar === 'Harga Diinput Admin' ? 'success' : 'neutral') + '">' + it.statusBayar + '</span>' +
+        (!hidePrices ? ('<div style="font-size:10px;color:var(--text-muted);margin-top:2px;">' + (it.metodeBayar || '-') + '</div>') : '') +
       '</td>' +
       '<td>' +
         '<span class="status-pill ' + (it.statusTerima === 'Lengkap' ? 'success' : 'sublim') + '">' + it.statusTerima + '</span>' +
@@ -6378,9 +6521,9 @@ function renderPurchasingTableFromCache() {
       '<td>' +
         '<div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">' +
           '<button class="btn btn-secondary btn-sm" onclick="openPurchasingDetailModal(\'' + it.poId + '\')">Detail</button>' +
-          (it.statusTerima !== 'Lengkap' ? '<button class="btn btn-primary btn-sm" onclick="konfirmasiTerimaBarang(\'' + it.poId + '\', \'' + it.nomorPO + '\')">Terima</button>' : '') +
-          (it.statusBayar !== 'Lunas' ? '<button class="btn btn-secondary btn-sm" style="color:#059669;" onclick="handleLunasiPO(\'' + it.poId + '\', \'' + it.nomorPO + '\')">Lunasi</button>' : '') +
-          (it.statusTerima !== 'Lengkap' || isOwner
+          (it.statusTerima !== 'Lengkap' ? '<button class="btn btn-primary btn-sm" onclick="konfirmasiTerimaBarang(\'' + it.poId + '\', \'' + it.nomorPO + '\')">Terima Barang</button>' : '') +
+          (!hidePrices && it.statusBayar !== 'Lunas' ? '<button class="btn btn-secondary btn-sm" style="color:#059669;" onclick="handleLunasiPO(\'' + it.poId + '\', \'' + it.nomorPO + '\')">Lunasi</button>' : '') +
+          (canEditThisPo
             ? '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openEditPurchasingModal(\'' + it.poId + '\')">Edit</button>' +
               '<button class="btn btn-secondary btn-sm" style="color:#dc2626;" onclick="handleDeletePurchasing(\'' + it.poId + '\', \'' + it.nomorPO + '\')">Hapus</button>'
             : '') +
@@ -6412,12 +6555,13 @@ function openPurchasingDetailModal(poId) {
     if (list[i].poId === poId) { po = list[i]; break; }
   }
   if (!po) return;
+  var hidePrices = !getStagePermissions().canSeeFinance || !!(window.cachedPurchasingDashboard && window.cachedPurchasingDashboard.hidePrices);
 
   var itemsHtml = (!po.items || po.items.length === 0)
     ? '<p style="font-size:12px;color:var(--text-muted);">Tidak ada rincian item tercatat untuk PO ini.</p>'
-    : '<table class="data-table"><thead><tr><th>Barang</th><th>Qty</th><th>Harga Satuan</th><th>Subtotal</th></tr></thead><tbody>' +
+    : '<table class="data-table"><thead><tr><th>Barang</th><th>Qty</th>' + (!hidePrices ? '<th>Harga Satuan</th><th>Subtotal</th>' : '') + '</tr></thead><tbody>' +
       po.items.map(function(x) {
-        return '<tr><td><strong>' + x.namaBarang + '</strong></td><td>' + x.jumlah + ' ' + x.satuan + '</td><td>Rp ' + (x.hargaSatuan || 0).toLocaleString('id-ID') + '</td><td><strong>Rp ' + (x.subtotal || 0).toLocaleString('id-ID') + '</strong></td></tr>';
+        return '<tr><td><strong>' + x.namaBarang + '</strong></td><td>' + x.jumlah + ' ' + x.satuan + '</td>' + (!hidePrices ? ('<td>Rp ' + (x.hargaSatuan || 0).toLocaleString('id-ID') + '</td><td><strong>Rp ' + (x.subtotal || 0).toLocaleString('id-ID') + '</strong></td>') : '') + '</tr>';
       }).join('') +
       '</tbody></table>';
 
@@ -6431,13 +6575,13 @@ function openPurchasingDetailModal(poId) {
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid var(--border);margin-bottom:14px;font-size:12px;">' +
           '<div><span style="color:var(--text-muted);">Supplier:</span><br><strong>' + (po.supplierNama || po.supplierId) + '</strong></div>' +
           '<div><span style="color:var(--text-muted);">Tanggal PO:</span><br><strong>' + po.tanggalPO + '</strong></div>' +
-          '<div><span style="color:var(--text-muted);">Pembayaran:</span><br><strong>' + po.statusBayar + ' (' + po.metodeBayar + ')</strong></div>' +
-          '<div><span style="color:var(--text-muted);">Penerimaan:</span><br><strong>' + po.statusTerima + (po.tanggalTerima ? ' (' + po.tanggalTerima + ')' : '') + '</strong></div>' +
+          '<div><span style="color:var(--text-muted);">Status Pembayaran:</span><br><strong>' + po.statusBayar + (!hidePrices ? (' (' + po.metodeBayar + ')') : '') + '</strong></div>' +
+          '<div><span style="color:var(--text-muted);">Penerimaan Fisik:</span><br><strong>' + po.statusTerima + (po.tanggalTerima ? ' (' + po.tanggalTerima + ')' : '') + '</strong></div>' +
         '</div>' +
         itemsHtml +
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">' +
           '<span style="font-size:12px;color:var(--text-muted);">Catatan: ' + (po.catatan || '-') + '</span>' +
-          '<strong style="font-size:15px;">Total: Rp ' + (po.totalNilai || 0).toLocaleString('id-ID') + '</strong>' +
+          (!hidePrices ? ('<strong style="font-size:15px;">Total: Rp ' + (po.totalNilai || 0).toLocaleString('id-ID') + '</strong>') : '') +
         '</div>' +
       '</div>' +
     '</div>';
@@ -6658,9 +6802,10 @@ function loadFinanceView(container, silent) {
     '<div id="financeChartsGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px;"></div>' +
     '<div class="content-card">' +
       '<div class="card-header" style="padding-bottom:12px;flex-wrap:wrap;gap:10px;">' +
-        '<div style="display:flex;gap:8px;align-items:center;">' +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
           '<button id="finTabBtnKas" class="btn btn-sm" onclick="switchFinanceSubTab(\'kas\')">📒 Buku Kas Operasional</button>' +
           '<button id="finTabBtnPiutang" class="btn btn-sm" onclick="switchFinanceSubTab(\'piutang\')">🧾 Daftar Piutang Pelanggan</button>' +
+          '<button id="finTabBtnPoSupplier" class="btn btn-sm" onclick="switchFinanceSubTab(\'poSupplier\')">💳 Tagihan &amp; PO Supplier</button>' +
         '</div>' +
         '<span id="financeTableCountInfo" style="font-size:11px;color:var(--text-muted);"></span>' +
       '</div>' +
@@ -6718,14 +6863,14 @@ function loadFinanceView(container, silent) {
           '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Klik untuk cek rincian tagihan</div>' +
         '</div>' +
 
-        '<div class="metric-card" onclick="switchTab(\'purchasing\')" style="cursor:pointer;" title="Klik untuk buka Purchasing &amp; lunasi PO">' +
+        '<div class="metric-card" onclick="switchFinanceSubTab(\'poSupplier\')" style="cursor:pointer;" title="Klik untuk kelola harga &amp; pelunasan PO Supplier">' +
           '<div class="metric-card-header">' +
             '<div class="metric-icon-box orange">🏭</div>' +
-            '<span class="badge-trend" style="background:#ffedd5;color:#c2410c;">' + (res.utangSupplierCount || 0) + ' PO</span>' +
+            '<span class="badge-trend" style="background:#ffedd5;color:#c2410c;">' + (res.utangSupplierCount || 0) + ' PO' + ((res.menungguHargaPoCount || 0) > 0 ? (' • ' + res.menungguHargaPoCount + ' Tunggu Harga') : '') + '</span>' +
           '</div>' +
-          '<div class="metric-title">Hutang Supplier (PO)</div>' +
+          '<div class="metric-title">Hutang &amp; Tagihan PO Supplier</div>' +
           '<div class="metric-value">Rp ' + (res.utangSupplier || 0).toLocaleString('id-ID') + '</div>' +
-          '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Tagihan PO belum lunas</div>' +
+          '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Klik untuk input harga nota &amp; lunasi PO</div>' +
         '</div>';
 
       if (res.isOwner) {
@@ -6857,10 +7002,91 @@ function renderFinanceTablesFromCache() {
   var st = window.financeFilterState || { tab: 'kas', search: '' };
   var btnKas = document.getElementById('finTabBtnKas');
   var btnPiutang = document.getElementById('finTabBtnPiutang');
+  var btnPoSup = document.getElementById('finTabBtnPoSupplier');
   if (btnKas) btnKas.className = 'btn btn-sm ' + (st.tab === 'kas' ? 'btn-primary' : 'btn-secondary');
   if (btnPiutang) {
     btnPiutang.className = 'btn btn-sm ' + (st.tab === 'piutang' ? 'btn-primary' : 'btn-secondary');
     btnPiutang.innerHTML = '🧾 Daftar Piutang Pelanggan (' + (res.piutangCount || 0) + ')';
+  }
+  if (btnPoSup) {
+    btnPoSup.className = 'btn btn-sm ' + (st.tab === 'poSupplier' ? 'btn-primary' : 'btn-secondary');
+    var poBadge = (res.menungguHargaPoCount || 0) > 0
+      ? (' <span style="background:#dc2626;color:#fff;padding:1px 6px;border-radius:999px;font-size:10px;margin-left:4px;">' + res.menungguHargaPoCount + ' Tunggu Harga</span>')
+      : (' (' + (res.utangSupplierCount || 0) + ' Belum Lunas)');
+    btnPoSup.innerHTML = '💳 Tagihan &amp; PO Supplier' + poBadge;
+  }
+
+  if (st.tab === 'poSupplier') {
+    var qPo = (st.search || '').toLowerCase().trim();
+    var poList = (res.poSupplierList || []).slice().sort(function(a, b) {
+      var aWait = (a.totalNilai <= 0 || a.statusBayar === 'Menunggu Harga') ? 0 : (a.statusBayar !== 'Lunas' ? 1 : 2);
+      var bWait = (b.totalNilai <= 0 || b.statusBayar === 'Menunggu Harga') ? 0 : (b.statusBayar !== 'Lunas' ? 1 : 2);
+      if (aWait !== bWait) return aWait - bWait;
+      return String(b.tanggalPO || '').localeCompare(String(a.tanggalPO || ''));
+    }).filter(function(po) {
+      if (!qPo) return true;
+      var itemNames = (po.items || []).map(function(x) { return x.namaBarang; }).join(' ');
+      var hay = ((po.nomorPO || '') + ' ' + (po.supplierNama || '') + ' ' + (po.catatan || '') + ' ' + itemNames).toLowerCase();
+      return hay.indexOf(qPo) !== -1;
+    });
+
+    if (countInfo) countInfo.textContent = poList.length + ' PO supplier ditampilkan';
+    if (poList.length === 0) {
+      arusBox.innerHTML = '<p style="padding:24px;color:var(--text-muted);text-align:center;">Belum ada PO Supplier tercatat.</p>';
+      return;
+    }
+
+    var finPoSlice = getClientPageSlice(poList, st);
+    var poHtml = '<table class="data-table"><thead><tr>' +
+      '<th>No. PO &amp; Tanggal</th>' +
+      '<th>Supplier</th>' +
+      '<th>Barang &amp; Qty (Dari Produksi)</th>' +
+      '<th>Status Fisik</th>' +
+      '<th>Total Nota (Rp)</th>' +
+      '<th>Status Bayar</th>' +
+      '<th>Aksi Admin Finance</th>' +
+      '</tr></thead><tbody>';
+
+    for (var pi = 0; pi < finPoSlice.pageItems.length; pi++) {
+      var po = finPoSlice.pageItems[pi];
+      var isWaitPrice = (po.totalNilai <= 0 || po.statusBayar === 'Menunggu Harga');
+      var itemDesc = (po.items || []).length > 0
+        ? po.items.map(function(x) { return '<div><strong>' + escExcelHtml_(x.namaBarang) + '</strong> (' + x.jumlah + ' ' + escExcelHtml_(x.satuan) + ')</div>'; }).join('')
+        : '<span style="color:var(--text-muted);">-</span>';
+      var payPill = po.statusBayar === 'Lunas'
+        ? '<span class="status-pill success">Lunas</span>'
+        : (isWaitPrice
+            ? '<span class="status-pill" style="background:#fef2f2;color:#dc2626;border:1px solid #fecaca;">Menunggu Harga</span>'
+            : '<span class="status-pill" style="background:#fef3c7;color:#b45309;">Belum Lunas</span>');
+
+      poHtml += '<tr' + (isWaitPrice ? ' style="background:#fffbeb;"' : '') + '>' +
+        '<td class="cell-highlight"><strong>' + po.nomorPO + '</strong><div style="font-size:10px;color:var(--text-muted);">' + po.tanggalPO + '</div></td>' +
+        '<td><strong>' + escExcelHtml_(po.supplierNama || po.supplierId) + '</strong><div style="font-size:10px;color:var(--text-muted);">' + escExcelHtml_(po.catatan || '-') + '</div></td>' +
+        '<td style="font-size:12px;">' + itemDesc + '</td>' +
+        '<td><span class="status-pill ' + (po.statusTerima === 'Lengkap' ? 'success' : 'sublim') + '">' + po.statusTerima + '</span>' + (po.statusTerima === 'Lengkap' ? '<div style="font-size:10px;color:#16a34a;margin-top:2px;">' + po.tanggalTerima + ' • ' + escExcelHtml_(po.penerima) + '</div>' : '') + '</td>' +
+        '<td>' + (isWaitPrice ? '<span style="color:#dc2626;font-weight:700;font-size:11px;">Belum Diisi</span>' : '<strong style="color:#0f172a;">Rp ' + (po.totalNilai || 0).toLocaleString('id-ID') + '</strong>') + '</td>' +
+        '<td>' + payPill + '<div style="font-size:10px;color:var(--text-muted);margin-top:2px;">' + escExcelHtml_(po.metodeBayar || '-') + '</div></td>' +
+        '<td><div style="display:flex;gap:4px;flex-wrap:wrap;">' +
+          '<button class="btn btn-sm ' + (isWaitPrice ? 'btn-primary' : 'btn-secondary') + '" onclick="openFinancePoPriceModal(\'' + po.poId + '\')">💰 ' + (isWaitPrice ? 'Input Harga' : 'Edit Harga/Nota') + '</button>' +
+          (!isWaitPrice && po.statusBayar !== 'Lunas' ? '<button class="btn btn-sm btn-secondary" style="color:#059669;font-weight:700;" onclick="handleFinanceLunasiPo(\'' + po.poId + '\', \'' + po.nomorPO + '\')">✔ Lunasi</button>' : '') +
+        '</div></td>' +
+      '</tr>';
+    }
+    poHtml += '</tbody></table>' +
+      buildArteesPaginationHtml({
+        key: 'financeTable',
+        page: finPoSlice.page,
+        pageSize: finPoSlice.pageSize,
+        totalItems: finPoSlice.totalItems,
+        totalPages: finPoSlice.totalPages,
+        onChange: function(pg, sz) {
+          window.financeFilterState.page = pg;
+          window.financeFilterState.pageSize = sz;
+          renderFinanceTablesFromCache();
+        }
+      });
+    arusBox.innerHTML = poHtml;
+    return;
   }
 
   if (st.tab === 'piutang') {
@@ -8467,7 +8693,8 @@ function loadSettingsView(container) {
         '<div style="font-size:12px;font-weight:800;color:#0f172a;margin-bottom:8px;">🛡️ Ringkasan Hak Akses Tiap Role</div>' +
         '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;font-size:11px;">' +
           '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>OWNER:</strong> Akses penuh + HPP Rahasia + Laba + Password &amp; Pengaturan</div>' +
-          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>ADMIN / ADMIN_ORDER:</strong> Semua menu operasional, order &amp; invoice (kecuali HPP Rahasia)</div>' +
+          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>ADMIN / ADMIN_ORDER:</strong> Order, Customer, Invoice, Keuangan (+ Pembayaran PO Supplier), HRD &amp; Cutting (tanpa Stok Gudang/PO Fisik &amp; HPP)</div>' +
+          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>KEPALA_PRODUKSI:</strong> Dashboard Produksi, Checklist Harian SOP, Order (tanpa harga), Lembar Kerja Full, Surat Jalan Fisik, Cutting, Stok &amp; PO Restock (tanpa harga), Reject &amp; Log Produksi</div>' +
           '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>SUBLIM:</strong> Lembar Kerja Produksi (Status Desain &amp; Sublim ON/OFF)</div>' +
           '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>CUTTING:</strong> Cutting Bahan &amp; Stok Kain (Kg)</div>' +
           '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>QC / PRESS:</strong> Lembar Kerja Produksi + Buat &amp; Kelola Surat Jalan Konveksi</div>' +
@@ -12362,6 +12589,7 @@ function handleDeleteOrder(orderId, nomorOrder, fromModal) {
 // 2. INVENTARIS: TAMBAH, EDIT & HAPUS
 function openInventoryModal(barangId) {
   var it = barangId ? (window.cachedInventoryList || []).find(function(x) { return x.barangId === barangId; }) : null;
+  var canSeeInvPrice = getStagePermissions().canSeeFinance;
   var content =
     '<div class="modal-card" style="max-width:500px;">' +
       '<div class="modal-header">' +
@@ -12400,15 +12628,17 @@ function openInventoryModal(barangId) {
               '</select>' +
             '</div>' +
           '</div>' +
-          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
+          '<div style="display:grid;grid-template-columns:' + (canSeeInvPrice ? '1fr 1fr' : '1fr') + ';gap:12px;margin-bottom:14px;">' +
             '<div>' +
               '<label style="font-size:12px;font-weight:600;">Stok Fisik *</label>' +
               '<input type="number" id="invStok" class="input-control" style="width:100%;" step="0.1" min="0" value="' + (it ? it.stok : 0) + '" required>' +
             '</div>' +
-            '<div>' +
-              '<label style="font-size:12px;font-weight:600;">Harga Beli / Satuan (Rp)</label>' +
-              '<input type="number" id="invHarga" class="input-control" style="width:100%;" min="0" value="' + (it ? it.hargaBeli : 0) + '">' +
-            '</div>' +
+            (canSeeInvPrice
+              ? '<div>' +
+                  '<label style="font-size:12px;font-weight:600;">Harga Beli / Satuan (Rp)</label>' +
+                  '<input type="number" id="invHarga" class="input-control" style="width:100%;" min="0" value="' + (it ? it.hargaBeli : 0) + '">' +
+                '</div>'
+              : '') +
           '</div>' +
           '<div class="modal-footer" style="padding:12px 0 0 0;background:transparent;">' +
             '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
@@ -12430,7 +12660,7 @@ function handleSaveInventoryItem(e, barangId) {
     kategori: document.getElementById('invKategori').value,
     satuan: document.getElementById('invSatuan').value,
     stok: document.getElementById('invStok').value,
-    hargaBeli: document.getElementById('invHarga').value
+    hargaBeli: document.getElementById('invHarga') ? document.getElementById('invHarga').value : undefined
   };
   callBackend('apiSaveInventoryItem', payload, btn).then(function(res) {
     showToast(res.message, 'success');
@@ -12450,13 +12680,28 @@ function handleDeleteInventory(barangId, nama) {
 // 3. PURCHASING PO: TAMBAH, EDIT & HAPUS
 function openPurchasingModal() {
   var today = new Date().toISOString().split('T')[0];
+  var canSeePoFin = getStagePermissions().canSeeFinance;
+  var invOpts = (window.cachedPurchasingDashboard && window.cachedPurchasingDashboard.inventoryOptions) || [];
+  var supOpts = (window.cachedSupplierList || []).map(function(s) {
+    return '<option value="' + String(s.namaToko || '').replace(/"/g, '&quot;') + '">';
+  }).join('');
+  var brgFieldHtml = invOpts.length > 0
+    ? '<select id="poBrgId" class="select-control" style="width:100%;" onchange="onPoBarangChange(this)">' +
+        invOpts.map(function(b) {
+          return '<option value="' + b.barangId + '" data-satuan="' + String(b.satuan || 'Kg').replace(/"/g, '&quot;') + '">' + b.namaBarang + ' (Sisa: ' + b.stok + ' ' + b.satuan + ')</option>';
+        }).join('') +
+      '</select>'
+    : '<input type="text" id="poBrgId" class="input-control" style="width:100%;" value="BRG-001">';
+  var defSatuan = (invOpts[0] && invOpts[0].satuan) ? invOpts[0].satuan : 'Kg';
+
   var content =
-    '<div class="modal-card" style="max-width:520px;">' +
+    '<div class="modal-card" style="max-width:540px;">' +
       '<div class="modal-header">' +
-        '<h3>Buat Purchase Order (PO) Supplier Baru</h3>' +
+        '<h3>' + (canSeePoFin ? 'Buat Purchase Order (PO) Supplier Baru' : 'Ajukan Permintaan PO Restock (Tanpa Harga)') + '</h3>' +
         '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
       '</div>' +
       '<div class="modal-body">' +
+        (!canSeePoFin ? '<div style="background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;font-size:11.5px;padding:8px 10px;border-radius:8px;margin-bottom:12px;">ℹ️ Harga beli &amp; pelunasan nota supplier diisi terpisah oleh <strong>Admin Finance / Owner</strong>.</div>' : '') +
         '<form onsubmit="handleSaveNewPurchasing(event)">' +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">' +
             '<div>' +
@@ -12465,40 +12710,46 @@ function openPurchasingModal() {
             '</div>' +
             '<div>' +
               '<label style="font-size:12px;font-weight:600;">Nama Supplier *</label>' +
-              '<input type="text" id="poSupplier" class="input-control" style="width:100%;" required placeholder="Toko Kain / Tinta">' +
+              '<input type="text" id="poSupplier" list="poSupplierDatalist" class="input-control" style="width:100%;" required placeholder="Pilih / ketik supplier">' +
+              '<datalist id="poSupplierDatalist">' + supOpts + '</datalist>' +
             '</div>' +
           '</div>' +
-          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">' +
+          '<div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px;margin-bottom:12px;">' +
             '<div>' +
-              '<label style="font-size:12px;font-weight:600;">ID Barang (Opsional)</label>' +
-              '<input type="text" id="poBrgId" class="input-control" style="width:100%;" value="BRG-001">' +
+              '<label style="font-size:12px;font-weight:600;">Pilih Barang / Bahan *</label>' +
+              brgFieldHtml +
             '</div>' +
             '<div>' +
-              '<label style="font-size:12px;font-weight:600;">Jumlah Beli *</label>' +
-              '<input type="number" id="poQty" class="input-control" style="width:100%;" min="1" value="10" required>' +
-            '</div>' +
-          '</div>' +
-          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">' +
-            '<div>' +
-              '<label style="font-size:12px;font-weight:600;">Harga Satuan (Rp) *</label>' +
-              '<input type="number" id="poHarga" class="input-control" style="width:100%;" min="0" value="85000" required>' +
+              '<label style="font-size:12px;font-weight:600;">Jumlah *</label>' +
+              '<input type="number" id="poQty" class="input-control" style="width:100%;" min="0.1" step="0.1" value="10" required>' +
             '</div>' +
             '<div>' +
-              '<label style="font-size:12px;font-weight:600;">Metode Bayar</label>' +
-              '<select id="poMetode" class="select-control" style="width:100%;">' +
-                '<option value="Transfer Lunas">Transfer Lunas</option>' +
-                '<option value="Cash">Cash</option>' +
-                '<option value="Termin 30 Hari (Kertas/Tinta)">Termin 30 Hari</option>' +
-              '</select>' +
+              '<label style="font-size:12px;font-weight:600;">Satuan</label>' +
+              '<input type="text" id="poSatuan" class="input-control" style="width:100%;" value="' + defSatuan + '">' +
             '</div>' +
           '</div>' +
+          (canSeePoFin ?
+            '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">' +
+              '<div>' +
+                '<label style="font-size:12px;font-weight:600;">Harga Satuan (Rp) *</label>' +
+                '<input type="number" id="poHarga" class="input-control" style="width:100%;" min="0" value="85000" required>' +
+              '</div>' +
+              '<div>' +
+                '<label style="font-size:12px;font-weight:600;">Metode Bayar</label>' +
+                '<select id="poMetode" class="select-control" style="width:100%;">' +
+                  '<option value="Transfer Lunas">Transfer Lunas</option>' +
+                  '<option value="Cash">Cash</option>' +
+                  '<option value="Termin 30 Hari (Kertas/Tinta)">Termin 30 Hari</option>' +
+                '</select>' +
+              '</div>' +
+            '</div>' : '') +
           '<div style="margin-bottom:12px;">' +
             '<label style="font-size:12px;font-weight:600;">Catatan PO</label>' +
-            '<input type="text" id="poCatatan" class="input-control" style="width:100%;" placeholder="Keterangan tambahan...">' +
+            '<input type="text" id="poCatatan" class="input-control" style="width:100%;" placeholder="Keterangan tambahan / warna / ukuran...">' +
           '</div>' +
           '<div class="modal-footer" style="padding:12px 0 0 0;background:transparent;">' +
             '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
-            '<button type="submit" class="btn btn-primary" id="btnSavePO">Buat PO</button>' +
+            '<button type="submit" class="btn btn-primary" id="btnSavePO">' + (canSeePoFin ? 'Buat PO' : 'Ajukan PO Restock') + '</button>' +
           '</div>' +
         '</form>' +
       '</div>' +
@@ -12506,17 +12757,28 @@ function openPurchasingModal() {
   openModal(content);
 }
 
+function onPoBarangChange(sel) {
+  if (!sel) return;
+  var opt = sel.options[sel.selectedIndex];
+  var sat = opt ? opt.getAttribute('data-satuan') : '';
+  var satEl = document.getElementById('poSatuan');
+  if (satEl && sat) satEl.value = sat;
+}
+
 function handleSaveNewPurchasing(e) {
   e.preventDefault();
   var btn = document.getElementById('btnSavePO');
   var qty = parseFloat(document.getElementById('poQty').value) || 1;
-  var hrg = parseFloat(document.getElementById('poHarga').value) || 0;
+  var hrgEl = document.getElementById('poHarga');
+  var metEl = document.getElementById('poMetode');
+  var satEl = document.getElementById('poSatuan');
+  var hrg = hrgEl ? (parseFloat(hrgEl.value) || 0) : 0;
   var payload = {
     tanggalPO: document.getElementById('poTgl').value,
     supplierNama: document.getElementById('poSupplier').value.trim(),
-    metodeBayar: document.getElementById('poMetode').value,
+    metodeBayar: metEl ? metEl.value : 'Menunggu Admin Finance',
     catatan: document.getElementById('poCatatan').value.trim() || '-',
-    items: [{ barangId: document.getElementById('poBrgId').value.trim(), jumlah: qty, harga: hrg, satuan: 'Kg' }]
+    items: [{ barangId: document.getElementById('poBrgId').value.trim(), jumlah: qty, harga: hrg, satuan: (satEl && satEl.value.trim()) || 'Kg' }]
   };
   callBackend('apiSavePurchasingPO', payload, btn).then(function(res) {
     showToast(res.message, 'success');
@@ -12528,6 +12790,7 @@ function handleSaveNewPurchasing(e) {
 function openEditPurchasingModal(poId) {
   var it = (window.cachedPurchasingList || []).find(function(x) { return x.poId === poId; });
   if (!it) return;
+  var canSeePoFin = getStagePermissions().canSeeFinance;
   var content =
     '<div class="modal-card" style="max-width:480px;">' +
       '<div class="modal-header">' +
@@ -12540,19 +12803,21 @@ function openEditPurchasingModal(poId) {
             '<label style="font-size:12px;font-weight:600;">Supplier *</label>' +
             '<input type="text" id="editPoSupp" class="input-control" style="width:100%;" value="' + (it.supplierId || '') + '" required>' +
           '</div>' +
-          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">' +
-            '<div>' +
-              '<label style="font-size:12px;font-weight:600;">Total Nilai PO (Rp) *</label>' +
-              '<input type="number" id="editPoNilai" class="input-control" style="width:100%;" value="' + (it.totalNilai || 0) + '" required>' +
-            '</div>' +
-            '<div>' +
-              '<label style="font-size:12px;font-weight:600;">Status Bayar</label>' +
-              '<select id="editPoStatusBayar" class="select-control" style="width:100%;">' +
-                '<option value="Lunas"' + (it.statusBayar === 'Lunas' ? ' selected' : '') + '>Lunas</option>' +
-                '<option value="Belum Lunas"' + (it.statusBayar === 'Belum Lunas' ? ' selected' : '') + '>Belum Lunas</option>' +
-              '</select>' +
-            '</div>' +
-          '</div>' +
+          (canSeePoFin ?
+            '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">' +
+              '<div>' +
+                '<label style="font-size:12px;font-weight:600;">Total Nilai PO (Rp) *</label>' +
+                '<input type="number" id="editPoNilai" class="input-control" style="width:100%;" value="' + (it.totalNilai || 0) + '" required>' +
+              '</div>' +
+              '<div>' +
+                '<label style="font-size:12px;font-weight:600;">Status Bayar</label>' +
+                '<select id="editPoStatusBayar" class="select-control" style="width:100%;">' +
+                  '<option value="Lunas"' + (it.statusBayar === 'Lunas' ? ' selected' : '') + '>Lunas</option>' +
+                  '<option value="Belum Lunas"' + (it.statusBayar === 'Belum Lunas' ? ' selected' : '') + '>Belum Lunas</option>' +
+                  '<option value="Menunggu Harga"' + (it.statusBayar === 'Menunggu Harga' ? ' selected' : '') + '>Menunggu Harga</option>' +
+                '</select>' +
+              '</div>' +
+            '</div>' : '') +
           '<div style="margin-bottom:12px;">' +
             '<label style="font-size:12px;font-weight:600;">Catatan</label>' +
             '<input type="text" id="editPoCatatan" class="input-control" style="width:100%;" value="' + (it.catatan || '') + '">' +
@@ -12570,13 +12835,15 @@ function openEditPurchasingModal(poId) {
 function handleUpdatePurchasingPO(e, poId) {
   e.preventDefault();
   var btn = document.getElementById('btnUpdatePO');
+  var nilaiEl = document.getElementById('editPoNilai');
+  var statusEl = document.getElementById('editPoStatusBayar');
   var payload = {
     poId: poId,
     supplierNama: document.getElementById('editPoSupp').value.trim(),
-    totalNilai: document.getElementById('editPoNilai').value,
-    statusBayar: document.getElementById('editPoStatusBayar').value,
     catatan: document.getElementById('editPoCatatan').value.trim()
   };
+  if (nilaiEl) payload.totalNilai = nilaiEl.value;
+  if (statusEl) payload.statusBayar = statusEl.value;
   callBackend('apiUpdatePurchasingPO', payload, btn).then(function(res) {
     showToast(res.message, 'success');
     closeModal();
@@ -12683,7 +12950,7 @@ function openUserModal(userId) {
   var u = userId ? (window.cachedUsersList || []).find(function(x) { return x.userId === userId; }) : null;
   var isEdit = !!u;
   window._editingUserAvatarState = { base64Data: '', mimeType: '', reset: false, existingUrl: (u && u.avatarUrl) ? u.avatarUrl : '' };
-  var roles = ['OWNER', 'ADMIN', 'ADMIN_ORDER', 'SUBLIM', 'CUTTING', 'QC', 'PACKING', 'FINANCE', 'HRD'];
+  var roles = ['OWNER', 'ADMIN', 'ADMIN_ORDER', 'KEPALA_PRODUKSI', 'SUBLIM', 'CUTTING', 'QC', 'PACKING', 'FINANCE', 'HRD'];
   var roleOpts = roles.map(function(r) {
     var sel = (u && u.role === r) ? ' selected' : (!u && r === 'ADMIN' ? ' selected' : '');
     return '<option value="' + r + '"' + sel + '>' + r + '</option>';
@@ -12902,9 +13169,14 @@ function renderMobileBottomNav_(allowedTabs, activeTab) {
   if (!nav) return;
 
   var list = Array.isArray(allowedTabs) ? allowedTabs : [];
-  var priorityOrder = ['dashboard', 'orderOnline', 'worksheet', 'suratJalan', 'cutting', 'finance', 'hrd', 'rejectReport', 'invoices', 'inventory'];
+  var perms = typeof getStagePermissions === 'function' ? getStagePermissions() : {};
+  var priorityOrder = perms.isKepalaProduksi
+    ? ['productionDashboard', 'dailyChecklist', 'worksheet', 'inventory', 'purchasing', 'suratJalan', 'cutting', 'rejectReport']
+    : ['dashboard', 'orderOnline', 'worksheet', 'suratJalan', 'productionDashboard', 'dailyChecklist', 'cutting', 'finance', 'hrd', 'rejectReport', 'invoices', 'inventory'];
   var metaMap = {
     dashboard: { icon: '🏠', label: 'Beranda' },
+    productionDashboard: { icon: '🏭', label: 'Produksi' },
+    dailyChecklist: { icon: '✅', label: 'Checklist' },
     orderOnline: { icon: '🛒', label: 'Order' },
     orderOffline: { icon: '📋', label: 'Offline' },
     worksheet: { icon: '⚙️', label: 'Worksheet' },
@@ -18126,6 +18398,580 @@ function sendTeamChatMessage(e) {
   if (imgData) payload.image = imgData;
   st.db.ref('team_chat/' + st.activeRoom).push(payload).catch(function(err) {
     showToast('Gagal kirim chat: ' + (err.message || err), 'error');
+  });
+}
+
+// ============================================================================
+// KEUANGAN: MODAL INPUT HARGA & PELUNASAN PO SUPPLIER (PILIHAN B - ADMIN/OWNER)
+// ============================================================================
+function openFinancePoPriceModal(poId) {
+  var res = window.cachedFinanceDashboard || {};
+  var po = (res.poSupplierList || []).find(function(x) { return x.poId === poId; });
+  if (!po) return;
+  window._editingFinancePo = po;
+
+  var itemsRows = (po.items || []).map(function(x, idx) {
+    return '<tr>' +
+      '<td><strong>' + escExcelHtml_(x.namaBarang) + '</strong><div style="font-size:10px;color:var(--text-muted);">' + escExcelHtml_(x.kodeBarang) + '</div></td>' +
+      '<td>' + x.jumlah + ' ' + escExcelHtml_(x.satuan) + '</td>' +
+      '<td><input type="number" class="input-control fin-po-item-price" data-item-id="' + x.itemId + '" data-qty="' + x.jumlah + '" min="0" step="100" value="' + (x.hargaSatuan || 0) + '" oninput="recalcFinancePoModalTotal()" style="width:130px;"></td>' +
+      '<td class="fin-po-item-sub" id="finPoSub_' + idx + '">Rp ' + (x.subtotal || 0).toLocaleString('id-ID') + '</td>' +
+    '</tr>';
+  }).join('');
+
+  var content =
+    '<div class="modal-card" style="max-width:660px;width:96vw;">' +
+      '<div class="modal-header">' +
+        '<div>' +
+          '<h3 style="margin:0;">💳 Input Harga Nota &amp; Pembayaran PO: ' + po.nomorPO + '</h3>' +
+          '<small style="color:var(--text-muted);">Diajukan produksi • Status Fisik: <strong>' + po.statusTerima + '</strong></small>' +
+        '</div>' +
+        '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
+      '</div>' +
+      '<div class="modal-body">' +
+        '<form onsubmit="handleSavePoFinancePriceSubmit(event, \'' + poId + '\')">' +
+          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">' +
+            '<div><label style="font-size:12px;font-weight:600;">Supplier</label><input type="text" id="finPoSupp" class="input-control" style="width:100%;" value="' + String(po.supplierNama || po.supplierId || '').replace(/"/g, '&quot;') + '" required></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">Metode Pembayaran</label><select id="finPoMetode" class="select-control" style="width:100%;">' +
+              '<option value="Transfer Lunas"' + (po.metodeBayar === 'Transfer Lunas' ? ' selected' : '') + '>Transfer Lunas</option>' +
+              '<option value="Cash"' + (po.metodeBayar === 'Cash' ? ' selected' : '') + '>Cash</option>' +
+              '<option value="Termin 30 Hari (Kertas/Tinta)"' + (String(po.metodeBayar || '').indexOf('Termin') !== -1 ? ' selected' : '') + '>Termin / Tempo</option>' +
+            '</select></div>' +
+          '</div>' +
+          (itemsRows ?
+            '<div class="table-responsive" style="margin-bottom:12px;"><table class="data-table"><thead><tr><th>Barang</th><th>Qty</th><th>Harga Satuan (Rp)</th><th>Subtotal</th></tr></thead><tbody>' + itemsRows + '</tbody></table></div>' : '') +
+          '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px;">' +
+            '<div><label style="font-size:12px;font-weight:600;">Total Nilai Nota (Rp) *</label><input type="number" id="finPoTotalNilai" class="input-control" style="width:100%;font-weight:800;" min="0" value="' + (po.totalNilai || 0) + '" required></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">Jatuh Tempo (Jika Tempo)</label><input type="text" id="finPoJatuhTempo" class="input-control" style="width:100%;" value="' + String(po.jatuhTempo || '-').replace(/"/g, '&quot;') + '" placeholder="YYYY-MM-DD / -"></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">Status Bayar</label><select id="finPoStatusBayar" class="select-control" style="width:100%;">' +
+              '<option value="Belum Lunas"' + (po.statusBayar !== 'Lunas' ? ' selected' : '') + '>Belum Lunas (Hutang)</option>' +
+              '<option value="Lunas"' + (po.statusBayar === 'Lunas' ? ' selected' : '') + '>Lunas</option>' +
+            '</select></div>' +
+          '</div>' +
+          '<div style="margin-bottom:12px;"><label style="font-size:12px;font-weight:600;">Catatan Nota / Pembayaran</label><input type="text" id="finPoCatatan" class="input-control" style="width:100%;" value="' + String(po.catatan || '').replace(/"/g, '&quot;') + '"></div>' +
+          '<div class="modal-footer" style="padding:12px 0 0 0;background:transparent;">' +
+            '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
+            '<button type="submit" class="btn btn-primary" id="btnSavePoFinPrice">💾 Simpan Harga &amp; Sinkron Kas</button>' +
+          '</div>' +
+        '</form>' +
+      '</div>' +
+    '</div>';
+  openModal(content);
+}
+
+function recalcFinancePoModalTotal() {
+  var inputs = document.querySelectorAll('.fin-po-item-price');
+  var sum = 0;
+  for (var i = 0; i < inputs.length; i++) {
+    var q = parseFloat(inputs[i].getAttribute('data-qty')) || 0;
+    var p = parseFloat(inputs[i].value) || 0;
+    var sub = Math.round(q * p);
+    sum += sub;
+    var subEl = document.getElementById('finPoSub_' + i);
+    if (subEl) subEl.textContent = 'Rp ' + sub.toLocaleString('id-ID');
+  }
+  var totEl = document.getElementById('finPoTotalNilai');
+  if (totEl && inputs.length > 0) totEl.value = String(sum);
+}
+
+function handleSavePoFinancePriceSubmit(e, poId) {
+  e.preventDefault();
+  var btn = document.getElementById('btnSavePoFinPrice');
+  var inputs = document.querySelectorAll('.fin-po-item-price');
+  var itemPrices = [];
+  for (var i = 0; i < inputs.length; i++) {
+    itemPrices.push({
+      itemId: inputs[i].getAttribute('data-item-id'),
+      hargaSatuan: parseFloat(inputs[i].value) || 0
+    });
+  }
+  var payload = {
+    poId: poId,
+    supplierNama: document.getElementById('finPoSupp').value.trim(),
+    metodeBayar: document.getElementById('finPoMetode').value,
+    jatuhTempo: document.getElementById('finPoJatuhTempo').value.trim() || '-',
+    statusBayar: document.getElementById('finPoStatusBayar').value,
+    totalNilai: document.getElementById('finPoTotalNilai').value,
+    catatan: document.getElementById('finPoCatatan').value.trim() || '-',
+    itemPrices: itemPrices
+  };
+  callBackend('apiSavePurchasingFinancePrice', payload, btn).then(function(res) {
+    showToast(res.message, 'success');
+    closeModal();
+    window.financeFilterState.tab = 'poSupplier';
+    loadFinanceView(document.getElementById('viewContainer'));
+  });
+}
+
+function handleFinanceLunasiPo(poId, noPO) {
+  if (!confirm('Tandai pembayaran PO ' + noPO + ' sebagai LUNAS & pastikan tercatat di Pengeluaran Kas?')) return;
+  callBackend('apiLunasiPO', poId).then(function(res) {
+    showToast(res.message, 'success');
+    window.financeFilterState.tab = 'poSupplier';
+    loadFinanceView(document.getElementById('viewContainer'));
+  });
+}
+
+// ============================================================================
+// DASHBOARD PRODUKSI & PAPAN ANTREAN TERPADU (KEPALA PRODUKSI & OWNER)
+// ============================================================================
+window.prodDashFilter = window.prodDashFilter || { filter: 'all', search: '' };
+
+function loadProductionDashboardView(container) {
+  if (!container) return Promise.resolve();
+  var f = window.prodDashFilter || { filter: 'all', search: '' };
+
+  container.innerHTML =
+    '<div class="content-card" style="margin-bottom:16px;">' +
+      '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
+        '<div>' +
+          '<h3 style="margin:0;">🏭 Dashboard Produksi &amp; Radar Deadline</h3>' +
+          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">Pusat kendali antrean lintas channel (Online, Offline, Makloon), output harian, stok kritis &amp; checklist SOP.</p>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+          '<button class="btn btn-secondary btn-sm" onclick="switchTab(\'dailyChecklist\')" style="font-weight:700;">✅ Isi Checklist Harian</button>' +
+          '<button class="btn btn-primary btn-sm" onclick="loadProductionDashboardView(document.getElementById(\'viewContainer\'))">Muat Ulang ↺</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div id="prodDashKpiGrid" class="metrics-grid" style="margin-bottom:16px;"><div class="metric-card"><div class="metric-title">Memuat data produksi...</div></div></div>' +
+    '<div id="prodDashFloorStrip" style="margin-bottom:16px;"></div>' +
+    '<div id="prodDashChecklistCard" style="margin-bottom:16px;"></div>' +
+    '<div class="content-card" style="margin-bottom:16px;">' +
+      '<div class="card-header" style="flex-wrap:wrap;gap:10px;">' +
+        '<div>' +
+          '<h4 style="margin:0;font-size:15px;">📋 Papan Antrean Produksi Terpadu (Prioritas Deadline)</h4>' +
+          '<small style="color:var(--text-muted);">Gabungan Order Online, Offline &amp; Makloon — urut paling mendesak tanpa nominal rupiah</small>' +
+        '</div>' +
+        '<input type="text" class="input-control search-input" style="min-width:210px;" placeholder="Cari No. Order / Pelanggan / PO..." value="' + String(f.search || '').replace(/"/g, '&quot;') + '" oninput="setProdDashSearch(this.value)">' +
+      '</div>' +
+      '<div style="padding:10px 18px;background:#f8fafc;border-bottom:1px solid var(--border-color);display:flex;gap:6px;flex-wrap:wrap;" id="prodDashFilterBar"></div>' +
+      '<div class="table-responsive" id="prodDashQueueBox"><p style="padding:20px;color:var(--text-muted);">Memuat antrean...</p></div>' +
+    '</div>' +
+    '<div id="prodDashLowStockBox"></div>';
+
+  return callBackend('apiGetProductionDashboard', {}).then(function(res) {
+    if (!res) return;
+    window.cachedProdDashboard = res;
+    renderProductionDashboardContent(res);
+  });
+}
+
+function setProdDashFilter(key) {
+  window.prodDashFilter.filter = key || 'all';
+  if (window.cachedProdDashboard) renderProductionDashboardContent(window.cachedProdDashboard);
+}
+
+function setProdDashSearch(val) {
+  window.prodDashFilter.search = val || '';
+  if (window.cachedProdDashboard) renderProductionDashboardQueue(window.cachedProdDashboard);
+}
+
+function openOrderInWorksheet(orderId, tipeOrder) {
+  var t = String(tipeOrder || '').toLowerCase();
+  if (t === 'offline') {
+    window.productionActiveTab = 'offline';
+    window.currentOfflinePO = orderId;
+  } else {
+    window.productionActiveTab = 'online';
+  }
+  switchTab('worksheet');
+}
+
+function renderProductionDashboardContent(res) {
+  var k = res.kpi || {};
+  var fs = res.todayFloorStats || {};
+  var chk = res.todayChecklistSummary || {};
+
+  var kpiGrid = document.getElementById('prodDashKpiGrid');
+  if (kpiGrid) {
+    kpiGrid.innerHTML =
+      '<div class="metric-card" onclick="setProdDashFilter(\'all\')" style="cursor:pointer;">' +
+        '<div class="metric-card-header"><div class="metric-icon-box purple">⚙️</div><span class="badge-trend">' + (k.aktifOrders || 0) + ' Order</span></div>' +
+        '<div class="metric-title">Antrean Produksi Aktif</div>' +
+        '<div class="metric-value">' + (k.aktifPcs || 0) + ' <span style="font-size:14px;font-weight:600;">Pcs</span></div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Desain: ' + (k.belumDesainPcs || 0) + ' • Sublim: ' + (k.belumSublimPcs || 0) + ' • QC: ' + (k.belumQcPcs || 0) + '</div>' +
+      '</div>' +
+      '<div class="metric-card" onclick="setProdDashFilter(\'urgent\')" style="cursor:pointer;">' +
+        '<div class="metric-card-header"><div class="metric-icon-box ' + ((k.terlambatCount + k.hariIniDeadlineCount) > 0 ? 'red' : 'green') + '">⏰</div><span class="badge-trend" style="background:#fee2e2;color:#dc2626;">Terlambat: ' + (k.terlambatCount || 0) + '</span></div>' +
+        '<div class="metric-title">Deadline Hari Ini &amp; Terlambat</div>' +
+        '<div class="metric-value" style="color:' + ((k.terlambatCount + k.hariIniDeadlineCount) > 0 ? '#dc2626' : '#16a34a') + ';">' + ((k.terlambatCount || 0) + (k.hariIniDeadlineCount || 0)) + ' <span style="font-size:14px;font-weight:600;">Order</span></div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Hari ini: ' + (k.hariIniDeadlineCount || 0) + ' • Besok/H-2: ' + (k.besokH2DeadlineCount || 0) + ' order</div>' +
+      '</div>' +
+      '<div class="metric-card" onclick="switchTab(\'inventory\')" style="cursor:pointer;">' +
+        '<div class="metric-card-header"><div class="metric-icon-box ' + ((k.lowStockCount || 0) > 0 ? 'orange' : 'green') + '">📦</div><span class="badge-trend">Gudang</span></div>' +
+        '<div class="metric-title">Stok Bahan Menipis / Kritis</div>' +
+        '<div class="metric-value" style="color:' + ((k.lowStockCount || 0) > 0 ? '#d97706' : '#16a34a') + ';">' + (k.lowStockCount || 0) + ' <span style="font-size:14px;font-weight:600;">Item</span></div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Klik untuk cek stok / buat PO restock</div>' +
+      '</div>' +
+      '<div class="metric-card" onclick="switchTab(\'dailyChecklist\')" style="cursor:pointer;">' +
+        '<div class="metric-card-header"><div class="metric-icon-box ' + (chk.isCompleted ? 'green' : 'orange') + '">✅</div><span class="badge-trend">' + (res.todayStr || '') + '</span></div>' +
+        '<div class="metric-title">Checklist SOP Harian</div>' +
+        '<div class="metric-value" style="color:' + (chk.isCompleted ? '#16a34a' : '#4f46e5') + ';">' + (chk.doneCount || 0) + ' / ' + (chk.totalCount || 0) + '</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">' + (chk.isCompleted ? 'Laporan harian sudah lengkap' : 'Klik untuk centang tugas harian') + '</div>' +
+      '</div>';
+  }
+
+  var strip = document.getElementById('prodDashFloorStrip');
+  if (strip) {
+    strip.innerHTML =
+      '<div class="content-card" style="padding:12px 16px;background:linear-gradient(90deg,#f8fafc,#ffffff);">' +
+        '<div style="font-size:12px;font-weight:800;color:#0f172a;margin-bottom:8px;">⚡ Output Lantai Produksi Hari Ini (' + escExcelHtml_(fs.date || res.todayStr || '') + ')</div>' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;font-size:12px;">' +
+          '<div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;"><div style="font-size:10px;color:var(--text-muted);">Aksi Sublim</div><strong>' + (fs.sublimCount || 0) + ' Klik/Unit</strong></div>' +
+          '<div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;"><div style="font-size:10px;color:var(--text-muted);">Cutting Kain</div><strong>' + (fs.cuttingKg || 0) + ' Kg</strong></div>' +
+          '<div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;"><div style="font-size:10px;color:var(--text-muted);">Lolos QC</div><strong>' + (fs.qcCount || 0) + ' Klik/Unit</strong></div>' +
+          '<div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;"><div style="font-size:10px;color:var(--text-muted);">Packing</div><strong>' + (fs.packingCount || 0) + ' Klik/Unit</strong></div>' +
+          '<div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;"><div style="font-size:10px;color:var(--text-muted);">SJ Konveksi</div><strong>Kirim ' + (fs.sjKirimCount || 0) + ' • Terima ' + (fs.sjTerimaCount || 0) + '</strong></div>' +
+          '<div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;"><div style="font-size:10px;color:var(--text-muted);">Reject Hari Ini</div><strong style="color:' + ((fs.rejectTodayLembar || 0) > 0 ? '#dc2626' : '#16a34a') + ';">' + (fs.rejectTodayLembar || 0) + ' Lembar</strong></div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  var filterBar = document.getElementById('prodDashFilterBar');
+  if (filterBar) {
+    var curF = (window.prodDashFilter && window.prodDashFilter.filter) || 'all';
+    var btns = [
+      { id: 'all', lbl: 'Semua Aktif (' + (res.priorityQueue || []).length + ')' },
+      { id: 'late', lbl: '🔴 Terlambat (' + (k.terlambatCount || 0) + ')' },
+      { id: 'today', lbl: '🟠 Deadline Hari Ini (' + (k.hariIniDeadlineCount || 0) + ')' },
+      { id: 'soon', lbl: '🟡 Besok / H-2 (' + (k.besokH2DeadlineCount || 0) + ')' },
+      { id: 'sublim', lbl: '🖨️ Antre Sublim' },
+      { id: 'cutting', lbl: '✂️ Antre Cutting' },
+      { id: 'qc', lbl: '🔍 Antre QC' },
+      { id: 'packing', lbl: '📦 Antre Packing' }
+    ];
+    filterBar.innerHTML = btns.map(function(b) {
+      return '<button type="button" class="btn btn-sm ' + (curF === b.id ? 'btn-primary' : 'btn-secondary') + '" style="font-size:11px;padding:4px 10px;" onclick="setProdDashFilter(\'' + b.id + '\')">' + b.lbl + '</button>';
+    }).join('');
+  }
+
+  renderProductionDashboardQueue(res);
+
+  var lowBox = document.getElementById('prodDashLowStockBox');
+  if (lowBox) {
+    var lows = res.lowStockItems || [];
+    if (lows.length === 0) {
+      lowBox.innerHTML = '';
+    } else {
+      lowBox.innerHTML =
+        '<div class="content-card" style="padding:14px 16px;border-left:4px solid #f59e0b;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">' +
+            '<h4 style="margin:0;font-size:14px;color:#b45309;">⚠️ Daftar Bahan Baku Menipis / Kritis (' + lows.length + ' Item)</h4>' +
+            '<button class="btn btn-primary btn-sm" onclick="switchTab(\'purchasing\')">🛒 Ajukan PO Restock</button>' +
+          '</div>' +
+          '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;">' +
+            lows.slice(0, 8).map(function(it) {
+              return '<div style="padding:8px 10px;border:1px solid ' + (it.isKritis ? '#fecaca;background:#fef2f2' : '#fde68a;background:#fffbeb') + ';border-radius:8px;font-size:12px;">' +
+                '<strong>' + escExcelHtml_(it.namaBarang) + '</strong> <small style="color:var(--text-muted);">(' + escExcelHtml_(it.kategori) + ')</small>' +
+                '<div style="margin-top:3px;font-weight:800;color:' + (it.isKritis ? '#dc2626' : '#b45309') + ';">Sisa: ' + it.stok + ' ' + escExcelHtml_(it.satuan) + '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>';
+    }
+  }
+}
+
+function renderProductionDashboardQueue(res) {
+  var box = document.getElementById('prodDashQueueBox');
+  if (!box) return;
+  var f = window.prodDashFilter || { filter: 'all', search: '' };
+  var q = String(f.search || '').toLowerCase().trim();
+  var list = (res.priorityQueue || []).filter(function(o) {
+    if (f.filter === 'late' && o.deadlineStatus !== 'late') return false;
+    if (f.filter === 'today' && o.deadlineStatus !== 'today') return false;
+    if (f.filter === 'soon' && o.deadlineStatus !== 'soon') return false;
+    if (f.filter === 'urgent' && o.deadlineStatus !== 'late' && o.deadlineStatus !== 'today') return false;
+    if (f.filter === 'sublim' && o.sublimDone >= o.totalPcs) return false;
+    if (f.filter === 'cutting' && o.cuttingOk) return false;
+    if (f.filter === 'qc' && o.qcDone >= o.totalPcs) return false;
+    if (f.filter === 'packing' && o.packingDone >= o.totalPcs) return false;
+    if (q) {
+      var hay = ((o.nomorOrder || '') + ' ' + (o.namaPelanggan || '') + ' ' + (o.akunToko || '') + ' ' + (o.tipeOrder || '')).toLowerCase();
+      if (hay.indexOf(q) === -1) return false;
+    }
+    return true;
+  });
+
+  if (list.length === 0) {
+    box.innerHTML = '<p style="padding:24px;text-align:center;color:#16a34a;font-weight:600;">✅ Tidak ada antrean pada filter ini.</p>';
+    return;
+  }
+
+  box.innerHTML = '<table class="data-table" style="font-size:12px;"><thead><tr>' +
+    '<th>Order &amp; Channel</th><th>Pelanggan / PO</th><th>Qty</th><th>Deadline</th><th>Progres Produksi</th><th>Aksi Cepat</th>' +
+  '</tr></thead><tbody>' +
+    list.slice(0, 60).map(function(o) {
+      var dlBadge = o.deadlineStatus === 'late'
+        ? '<span class="status-pill" style="background:#fee2e2;color:#dc2626;font-weight:800;">🔴 TERLAMBAT (' + o.deadline + ')</span>'
+        : (o.deadlineStatus === 'today'
+            ? '<span class="status-pill" style="background:#ffedd5;color:#c2410c;font-weight:800;">🟠 HARI INI (' + o.deadline + ')</span>'
+            : (o.deadlineStatus === 'soon'
+                ? '<span class="status-pill" style="background:#fef9c3;color:#854d0e;font-weight:700;">🟡 ' + o.deadline + '</span>'
+                : '<span style="color:var(--text-muted);">' + o.deadline + '</span>'));
+      return '<tr>' +
+        '<td class="cell-highlight"><strong>' + escExcelHtml_(o.nomorOrder) + '</strong><div><span class="status-pill neutral" style="font-size:10px;">' + escExcelHtml_(o.tipeOrder) + '</span></div></td>' +
+        '<td><strong>' + escExcelHtml_(o.namaPelanggan) + '</strong>' + (o.akunToko && o.akunToko !== '-' ? ('<div style="font-size:10.5px;color:#4338ca;">' + escExcelHtml_(o.akunToko) + '</div>') : '') + '</td>' +
+        '<td><strong>' + o.totalPcs + ' PCS</strong></td>' +
+        '<td>' + dlBadge + '</td>' +
+        '<td>' +
+          '<div style="display:flex;gap:4px;flex-wrap:wrap;font-size:10.5px;">' +
+            '<span class="status-pill ' + (o.desainOk ? 'success' : 'neutral') + '">Desain</span>' +
+            '<span class="status-pill ' + (o.sublimDone >= o.totalPcs ? 'success' : 'sublim') + '">Sublim ' + o.sublimDone + '/' + o.totalPcs + '</span>' +
+            '<span class="status-pill ' + (o.cuttingOk ? 'success' : 'neutral') + '">Cut</span>' +
+            '<span class="status-pill ' + (o.qcDone >= o.totalPcs ? 'success' : 'neutral') + '">QC ' + o.qcDone + '/' + o.totalPcs + '</span>' +
+            '<span class="status-pill ' + (o.packingDone >= o.totalPcs ? 'success' : 'neutral') + '">Pack ' + o.packingDone + '/' + o.totalPcs + '</span>' +
+          '</div>' +
+        '</td>' +
+        '<td><div style="display:flex;gap:4px;flex-wrap:wrap;">' +
+          '<button class="btn btn-secondary btn-sm" onclick="openOrderDetailModal(\'' + o.orderId + '\', \'' + String(o.nomorOrder || '').replace(/'/g, "\\'") + '\')">Detail</button>' +
+          '<button class="btn btn-primary btn-sm" onclick="openOrderInWorksheet(\'' + o.orderId + '\', \'' + escExcelHtml_(o.tipeOrder) + '\')">Lembar Kerja</button>' +
+        '</div></td>' +
+      '</tr>';
+    }).join('') +
+  '</tbody></table>';
+}
+
+// ============================================================================
+// CHECKLIST & LAPORAN HARIAN KEPALA PRODUKSI
+// ============================================================================
+window.dailyChecklistTargetDate = window.dailyChecklistTargetDate || '';
+
+function loadDailyChecklistView(container, targetDate) {
+  if (!container) return Promise.resolve();
+  var dt = targetDate || window.dailyChecklistTargetDate || '';
+
+  container.innerHTML =
+    '<div class="content-card" style="margin-bottom:16px;">' +
+      '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
+        '<div>' +
+          '<h3 style="margin:0;">✅ Checklist &amp; Laporan Harian Produksi (SOP Pagi–Siang–Sore)</h3>' +
+          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">Daftar kontrol tugas wajib harian Kepala Produksi agar operasional bengkel tertib &amp; terpantau Owner.</p>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
+          '<input type="date" id="chkDatePicker" class="input-control" value="' + escExcelHtml_(dt) + '" onchange="onDailyChecklistDateChange(this.value)">' +
+          '<span id="chkOwnerManageBtnWrap"></span>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div id="dailyChecklistBodyBox"><div class="content-card" style="padding:24px;color:var(--text-muted);">Memuat checklist harian produksi...</div></div>';
+
+  return callBackend('apiGetDailyChecklistDashboard', { date: dt }).then(function(res) {
+    if (!res) return;
+    window.cachedDailyChecklist = res;
+    window.dailyChecklistTargetDate = res.targetDate;
+    var picker = document.getElementById('chkDatePicker');
+    if (picker) picker.value = res.targetDate;
+    var btnWrap = document.getElementById('chkOwnerManageBtnWrap');
+    if (btnWrap) {
+      btnWrap.innerHTML = res.canEditTemplates
+        ? '<button type="button" class="btn btn-secondary btn-sm" onclick="openDailyChecklistTemplatesModal()">⚙️ Kelola Poin SOP</button>'
+        : '';
+    }
+    renderDailyChecklistBody(res);
+  });
+}
+
+function onDailyChecklistDateChange(val) {
+  window.dailyChecklistTargetDate = val || '';
+  loadDailyChecklistView(document.getElementById('viewContainer'), val);
+}
+
+function renderDailyChecklistBody(res) {
+  var box = document.getElementById('dailyChecklistBodyBox');
+  if (!box) return;
+  var templates = res.templates || [];
+  var log = res.currentLog || { checkedIds: [], catatanShift: '', kendalaUrgent: '', urgentResolved: false };
+  var checkedSet = {};
+  (log.checkedIds || []).forEach(function(id) { checkedSet[id] = true; });
+  var fs = res.todayFloorStats || {};
+  var doneCount = templates.filter(function(t) { return !!checkedSet[t.id]; }).length;
+  var pct = templates.length > 0 ? Math.round((doneCount / templates.length) * 100) : 0;
+  var canFill = !!res.canFillChecklist;
+
+  var groups = ['Pagi', 'Siang', 'Sore'];
+  var groupMeta = {
+    Pagi: { icon: '🌅', title: 'Sesi Pagi (Briefing, Prioritas & Kesiapan Mesin/Bahan)' },
+    Siang: { icon: '☀️', title: 'Sesi Siang (Kontrol Antrean & Penerimaan Bahan/Konveksi)' },
+    Sore: { icon: '🌙', title: 'Sesi Sore / Closing (Audit Sistem, Reject & Serah Terima)' }
+  };
+
+  var groupsHtml = groups.map(function(sesi) {
+    var items = templates.filter(function(t) { return t.sesi === sesi; });
+    if (items.length === 0) return '';
+    var gm = groupMeta[sesi];
+    return '<div class="content-card" style="padding:16px;margin-bottom:14px;">' +
+      '<h4 style="margin:0 0 12px;font-size:14px;color:#0f172a;">' + gm.icon + ' ' + gm.title + '</h4>' +
+      items.map(function(it) {
+        var isChk = !!checkedSet[it.id];
+        return '<label style="display:flex;align-items:flex-start;gap:12px;padding:10px 12px;border:1px solid ' + (isChk ? '#86efac;background:#f0fdf4' : '#e2e8f0;background:#fff') + ';border-radius:10px;margin-bottom:8px;cursor:' + (canFill ? 'pointer' : 'default') + ';">' +
+          '<input type="checkbox" class="daily-sop-chk" value="' + escExcelHtml_(it.id) + '"' + (isChk ? ' checked' : '') + (!canFill ? ' disabled' : '') + ' style="width:18px;height:18px;margin-top:2px;accent-color:#16a34a;flex-shrink:0;" onchange="onToggleDailySopCheckbox()">' +
+          '<div style="flex:1;">' +
+            '<div style="font-size:13px;font-weight:700;color:' + (isChk ? '#15803d' : '#0f172a') + ';' + (isChk ? 'text-decoration:line-through;opacity:0.88;' : '') + '">' + escExcelHtml_(it.judul) + '</div>' +
+            (it.deskripsi ? '<div style="font-size:11px;color:var(--text-muted);margin-top:2px;">' + escExcelHtml_(it.deskripsi) + '</div>' : '') +
+          '</div>' +
+        '</label>';
+      }).join('') +
+    '</div>';
+  }).join('');
+
+  var recentRows = (res.recentLogs || []).map(function(lg) {
+    var ok = lg.totalCount > 0 && lg.doneCount >= lg.totalCount;
+    var hasUrg = Boolean(lg.kendalaUrgent && lg.kendalaUrgent !== '-' && !lg.urgentResolved);
+    return '<tr>' +
+      '<td class="cell-highlight"><strong>' + escExcelHtml_(lg.date) + '</strong></td>' +
+      '<td><span class="status-pill ' + (ok ? 'success' : 'sublim') + '">' + (lg.doneCount || 0) + ' / ' + (lg.totalCount || 0) + ' SOP</span></td>' +
+      '<td>' + escExcelHtml_(lg.updatedBy || '-') + '<div style="font-size:10px;color:var(--text-muted);">' + escExcelHtml_(lg.updatedAt || '-') + '</div></td>' +
+      '<td style="font-size:12px;">' + escExcelHtml_(lg.catatanShift || '-') + (lg.kendalaUrgent ? ('<div style="margin-top:3px;font-size:11px;font-weight:700;color:' + (hasUrg ? '#dc2626' : '#16a34a') + ';">' + (hasUrg ? '🚨 Kendala: ' : '✔ Kendala Selesai: ') + escExcelHtml_(lg.kendalaUrgent) + '</div>') : '') + '</td>' +
+      '<td><button type="button" class="btn btn-secondary btn-sm" onclick="onDailyChecklistDateChange(\'' + escExcelHtml_(lg.date) + '\')">Buka</button></td>' +
+    '</tr>';
+  }).join('');
+
+  box.innerHTML =
+    // Progress + Audit Output Pembanding
+    '<div class="content-card" style="padding:16px;margin-bottom:14px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px;">' +
+        '<div>' +
+          '<strong style="font-size:14px;" id="chkProgressTitle">Progres Checklist ' + escExcelHtml_(res.targetDate) + ': ' + doneCount + ' / ' + templates.length + ' (' + pct + '%)</strong>' +
+          '<div style="font-size:11px;color:var(--text-muted);">' + (log.updatedBy ? ('Terakhir disimpan oleh ' + escExcelHtml_(log.updatedBy) + ' pada ' + escExcelHtml_(log.updatedAt)) : 'Belum disimpan hari ini') + '</div>' +
+        '</div>' +
+        '<span class="status-pill ' + (pct === 100 ? 'success' : 'sublim') + '" id="chkProgressPill">' + (pct === 100 ? '✔ Lengkap 100%' : 'Sedang Berjalan') + '</span>' +
+      '</div>' +
+      '<div style="height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-bottom:12px;">' +
+        '<div id="chkProgressBarFill" style="width:' + pct + '%;height:100%;background:linear-gradient(90deg,#4f46e5,#16a34a);transition:width 0.2s;"></div>' +
+      '</div>' +
+      '<div style="font-size:11.5px;font-weight:700;color:#334155;margin-bottom:6px;">📊 Audit Otomatis Sistem pada Tanggal ' + escExcelHtml_(res.targetDate) + ' (Bahan Pembanding Audit Sore):</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;font-size:12px;">' +
+        '<div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:7px 10px;"><span style="color:var(--text-muted);font-size:10px;">Sublim</span><br><strong>' + (fs.sublimCount || 0) + ' Aksi</strong></div>' +
+        '<div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:7px 10px;"><span style="color:var(--text-muted);font-size:10px;">Cutting Kain</span><br><strong>' + (fs.cuttingKg || 0) + ' Kg</strong></div>' +
+        '<div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:7px 10px;"><span style="color:var(--text-muted);font-size:10px;">QC &amp; Packing</span><br><strong>' + (fs.qcCount || 0) + ' QC / ' + (fs.packingCount || 0) + ' Pack</strong></div>' +
+        '<div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:7px 10px;"><span style="color:var(--text-muted);font-size:10px;">SJ &amp; PO Masuk</span><br><strong>SJ ' + (fs.sjKirimCount || 0) + '/' + (fs.sjTerimaCount || 0) + ' • PO ' + (fs.poTerimaCount || 0) + '</strong></div>' +
+        '<div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:7px 10px;"><span style="color:var(--text-muted);font-size:10px;">Reject Tercatat</span><br><strong style="color:' + ((fs.rejectTodayLembar || 0) > 0 ? '#dc2626' : '#16a34a') + ';">' + (fs.rejectTodayLembar || 0) + ' Lembar</strong></div>' +
+      '</div>' +
+    '</div>' +
+
+    groupsHtml +
+
+    // Catatan Shift & Kendala Urgent
+    '<div class="content-card" style="padding:16px;margin-bottom:16px;">' +
+      '<h4 style="margin:0 0 10px;font-size:14px;">📝 Catatan Shift &amp; Pelaporan Kendala Urgent</h4>' +
+      '<div style="margin-bottom:10px;">' +
+        '<label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Catatan Harian / Rencana Besok</label>' +
+        '<textarea id="chkCatatanShift" class="input-control" rows="2" style="width:100%;" placeholder="Contoh: Target besok selesaikan PO Futsal A &amp; B, stok kertas sublim 100cm aman..."' + (!canFill ? ' disabled' : '') + '>' + escExcelHtml_(log.catatanShift || '') + '</textarea>' +
+      '</div>' +
+      '<div style="margin-bottom:12px;padding:12px;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;">' +
+        '<label style="display:block;font-size:12px;font-weight:800;color:#991b1b;margin-bottom:4px;">🚨 Kendala Urgent untuk Owner / Admin (Kosongkan jika aman)</label>' +
+        '<input type="text" id="chkKendalaUrgent" class="input-control" style="width:100%;" value="' + String(log.kendalaUrgent || '').replace(/"/g, '&quot;') + '" placeholder="Contoh: Mesin press #2 error / Tinta Cyan habis / PO #X file desain kurang jelas"' + (!canFill ? ' disabled' : '') + '>' +
+        (log.kendalaUrgent && log.urgentResolved
+          ? '<div style="font-size:11px;color:#15803d;font-weight:700;margin-top:6px;">✔ Sudah ditangani oleh ' + escExcelHtml_(log.urgentResolvedBy || 'Admin/Owner') + ' (' + escExcelHtml_(log.urgentResolvedAt || '') + ')</div>'
+          : '') +
+      '</div>' +
+      (canFill
+        ? '<div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="btn btn-primary" id="btnSaveDailyChecklist" onclick="submitDailyChecklistReport()">💾 Simpan Laporan Harian Produksi</button></div>'
+        : '') +
+    '</div>' +
+
+    // Riwayat 14 Hari
+    '<div class="content-card">' +
+      '<div class="card-header"><h4 style="margin:0;font-size:14px;">📅 Riwayat Laporan Harian Produksi</h4></div>' +
+      '<div class="table-responsive">' +
+        (recentRows
+          ? '<table class="data-table"><thead><tr><th>Tanggal</th><th>Progres SOP</th><th>Diisi Oleh</th><th>Catatan &amp; Kendala</th><th>Aksi</th></tr></thead><tbody>' + recentRows + '</tbody></table>'
+          : '<p style="padding:20px;color:var(--text-muted);">Belum ada riwayat laporan harian tersimpan.</p>') +
+      '</div>' +
+    '</div>';
+}
+
+function onToggleDailySopCheckbox() {
+  var chks = document.querySelectorAll('.daily-sop-chk');
+  var tot = chks.length;
+  var done = 0;
+  for (var i = 0; i < chks.length; i++) {
+    if (chks[i].checked) done++;
+    var lbl = chks[i].parentElement;
+    if (lbl) {
+      lbl.style.borderColor = chks[i].checked ? '#86efac' : '#e2e8f0';
+      lbl.style.background = chks[i].checked ? '#f0fdf4' : '#ffffff';
+    }
+  }
+  var pct = tot > 0 ? Math.round((done / tot) * 100) : 0;
+  var fill = document.getElementById('chkProgressBarFill');
+  if (fill) fill.style.width = pct + '%';
+  var pill = document.getElementById('chkProgressPill');
+  if (pill) {
+    pill.textContent = pct === 100 ? '✔ Lengkap 100%' : 'Sedang Berjalan';
+    pill.className = 'status-pill ' + (pct === 100 ? 'success' : 'sublim');
+  }
+}
+
+function submitDailyChecklistReport() {
+  var btn = document.getElementById('btnSaveDailyChecklist');
+  var chks = document.querySelectorAll('.daily-sop-chk');
+  var checkedIds = [];
+  for (var i = 0; i < chks.length; i++) {
+    if (chks[i].checked) checkedIds.push(chks[i].value);
+  }
+  var payload = {
+    date: window.dailyChecklistTargetDate || '',
+    checkedIds: checkedIds,
+    catatanShift: document.getElementById('chkCatatanShift') ? document.getElementById('chkCatatanShift').value : '',
+    kendalaUrgent: document.getElementById('chkKendalaUrgent') ? document.getElementById('chkKendalaUrgent').value : ''
+  };
+  callBackend('apiSaveDailyChecklist', payload, btn).then(function(res) {
+    showToast(res.message, 'success');
+    loadDailyChecklistView(document.getElementById('viewContainer'), window.dailyChecklistTargetDate);
+  });
+}
+
+function openDailyChecklistTemplatesModal() {
+  var res = window.cachedDailyChecklist || {};
+  var list = (res.templates || []).slice();
+  window._editingSopTemplates = list.map(function(x) { return { id: x.id, sesi: x.sesi, judul: x.judul }; });
+
+  function renderRows() {
+    var box = document.getElementById('sopTemplatesRowsBox');
+    if (!box) return;
+    box.innerHTML = window._editingSopTemplates.map(function(it, idx) {
+      return '<div style="display:grid;grid-template-columns:105px 1fr 34px;gap:6px;margin-bottom:8px;align-items:center;">' +
+        '<select class="select-control" onchange="window._editingSopTemplates[' + idx + '].sesi=this.value">' +
+          '<option value="Pagi"' + (it.sesi === 'Pagi' ? ' selected' : '') + '>Pagi</option>' +
+          '<option value="Siang"' + (it.sesi === 'Siang' ? ' selected' : '') + '>Siang</option>' +
+          '<option value="Sore"' + (it.sesi === 'Sore' ? ' selected' : '') + '>Sore</option>' +
+        '</select>' +
+        '<input type="text" class="input-control" value="' + String(it.judul || '').replace(/"/g, '&quot;') + '" oninput="window._editingSopTemplates[' + idx + '].judul=this.value" placeholder="Deskripsi tugas SOP harian...">' +
+        '<button type="button" class="btn btn-secondary btn-sm" style="color:#dc2626;padding:6px;" onclick="window._editingSopTemplates.splice(' + idx + ',1);window._renderSopTemplateRows()">✕</button>' +
+      '</div>';
+    }).join('');
+  }
+  window._renderSopTemplateRows = renderRows;
+
+  var html =
+    '<div class="modal-card" style="max-width:640px;width:96vw;">' +
+      '<div class="modal-header">' +
+        '<h3>⚙️ Kelola Poin SOP Checklist Kepala Produksi</h3>' +
+        '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
+      '</div>' +
+      '<div class="modal-body">' +
+        '<div id="sopTemplatesRowsBox" style="max-height:50vh;overflow-y:auto;margin-bottom:10px;"></div>' +
+        '<button type="button" class="btn btn-secondary btn-sm" onclick="window._editingSopTemplates.push({id:\'sop_\'+Date.now(),sesi:\'Pagi\',judul:\'\'});window._renderSopTemplateRows()">+ Tambah Poin SOP</button>' +
+        '<div class="modal-footer" style="padding:14px 0 0 0;background:transparent;">' +
+          '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
+          '<button type="button" class="btn btn-primary" id="btnSaveSopTpls" onclick="saveDailyChecklistTemplatesSubmit()">💾 Simpan Daftar SOP</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  openModal(html);
+  renderRows();
+}
+
+function saveDailyChecklistTemplatesSubmit() {
+  var btn = document.getElementById('btnSaveSopTpls');
+  var clean = (window._editingSopTemplates || []).filter(function(x) { return String(x.judul || '').trim().length > 0; });
+  callBackend('apiSaveDailyChecklistTemplates', { templates: clean }, btn).then(function(res) {
+    showToast(res.message, 'success');
+    closeModal();
+    loadDailyChecklistView(document.getElementById('viewContainer'), window.dailyChecklistTargetDate);
   });
 }
 

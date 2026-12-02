@@ -73,6 +73,10 @@ import {
   handleGetRejectDashboard,
   handleSaveRejectReport,
   handleDeleteRejectReport,
+  handleGetProductionDashboard,
+  handleGetDailyChecklistDashboard,
+  handleSaveDailyChecklist,
+  handleSaveDailyChecklistTemplates,
 } from '@/lib/gas-rpc/productionRpc';
 import {
   handleGetFinanceSummary,
@@ -103,6 +107,7 @@ import {
   handleUpdatePurchasingPO,
   handleDeletePurchasingPO,
   handleGetPurchasingDashboard,
+  handleSavePurchasingFinancePrice,
   handleLunasiPO,
   handleSaveSupplier,
 } from '@/lib/gas-rpc/inventoryRpc';
@@ -191,9 +196,12 @@ const MUTATION_DOMAIN_MAP: Record<string, SyncDomainKey[]> = {
   apiSavePurchasingPO: ['inventory', 'finance', 'dashboard'],
   apiTerimaPO: ['inventory', 'finance', 'dashboard'],
   apiUpdatePurchasingPO: ['inventory', 'finance', 'dashboard'],
+  apiSavePurchasingFinancePrice: ['inventory', 'finance', 'dashboard'],
   apiDeletePurchasingPO: ['inventory', 'dashboard'],
   apiLunasiPO: ['inventory', 'finance', 'dashboard'],
   apiSaveSupplier: ['inventory'],
+  apiSaveDailyChecklist: ['stage', 'dashboard'],
+  apiSaveDailyChecklistTemplates: ['master', 'stage'],
   apiAbsenMasuk: ['hrd'],
   apiAbsenPulang: ['hrd'],
   apiRecordLembur: ['hrd'],
@@ -464,6 +472,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
       case 'apiDeleteRejectReport':
         result = await handleDeleteRejectReport(String(param || args[0] || ''), token, cookieUser);
         break;
+      case 'apiGetProductionDashboard':
+        result = await handleGetProductionDashboard(param, token, cookieUser);
+        break;
+      case 'apiGetDailyChecklistDashboard':
+        result = await handleGetDailyChecklistDashboard(param, token, cookieUser);
+        break;
+      case 'apiSaveDailyChecklist':
+        result = await handleSaveDailyChecklist(param, token, cookieUser);
+        break;
+      case 'apiSaveDailyChecklistTemplates':
+        result = await handleSaveDailyChecklistTemplates(param, token, cookieUser);
+        break;
 
       // Finance, HPP, Dashboard Analytics & Makloon Invoices
       case 'apiGetFinanceSummary':
@@ -545,6 +565,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         break;
       case 'apiGetPurchasingDashboard':
         result = await handleGetPurchasingDashboard(param, token, cookieUser);
+        break;
+      case 'apiSavePurchasingFinancePrice':
+        result = await handleSavePurchasingFinancePrice(param, token, cookieUser);
         break;
       case 'apiLunasiPO':
         result = await handleLunasiPO(String(param || args[0] || ''), token, cookieUser);

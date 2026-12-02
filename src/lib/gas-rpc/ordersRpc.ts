@@ -51,18 +51,19 @@ function extractItemSizeStr(rawSize: string | null | undefined): string {
 }
 
 export async function handleGetOrders(filters: any, token?: string | null, cookieUser?: GasUser | null) {
-  await requireGasUser(token, cookieUser);
+  const user = await requireGasUser(token, cookieUser);
+  const canSeeFinance = isOwnerOrAdminRole(user.role);
 
   const search = filters?.search ? String(filters.search).toLowerCase().trim() : '';
   const tipeFilter = filters?.tipe ? String(filters.tipe).toLowerCase().trim() : '';
   const statusFilter = filters?.status ? String(filters.status).toLowerCase().trim() : '';
-  const statusBayarFilter = filters?.statusBayar ? String(filters.statusBayar).toLowerCase().trim() : '';
+  const statusBayarFilter = canSeeFinance && filters?.statusBayar ? String(filters.statusBayar).toLowerCase().trim() : '';
   const pelangganFilter = filters?.pelanggan ? String(filters.pelanggan).toLowerCase().trim() : '';
   const platformFilter = filters?.platform ? String(filters.platform).toLowerCase().trim() : '';
   const dateFrom = filters?.dateFrom ? String(filters.dateFrom).trim().slice(0, 10) : '';
   const dateTo = filters?.dateTo ? String(filters.dateTo).trim().slice(0, 10) : '';
 
-  const cacheKey = `orders:${tipeFilter}:${statusFilter}:${statusBayarFilter}:${pelangganFilter}:${platformFilter}:${dateFrom}:${dateTo}:${search}:${filters?.page || 1}:${filters?.pageSize || 25}`;
+  const cacheKey = `orders:${canSeeFinance ? 'fin' : 'nofin'}:${tipeFilter}:${statusFilter}:${statusBayarFilter}:${pelangganFilter}:${platformFilter}:${dateFrom}:${dateTo}:${search}:${filters?.page || 1}:${filters?.pageSize || 25}`;
   return withServerMicroCache(cacheKey, ['order', 'finance'], 45000, async () => {
     const allOrders = await prisma.order.findMany({
       where: { isDeleted: false },
@@ -138,8 +139,8 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
     }
 
     const rowPcs = r.totalPcs || 0;
-    const rowTag = r.totalTagihan || 0;
-    const rowSisa = r.sisaTagihan || 0;
+    const rowTag = canSeeFinance ? (r.totalTagihan || 0) : 0;
+    const rowSisa = canSeeFinance ? (r.sisaTagihan || 0) : 0;
     sumOrders++;
     sumPcs += rowPcs;
     sumTagihan += rowTag;
@@ -159,9 +160,9 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
       jenisPesanan: r.jenisPesanan || 'Full Order',
       totalPcs: rowPcs,
       totalTagihan: rowTag,
-      totalBayar: r.totalBayar || 0,
+      totalBayar: canSeeFinance ? (r.totalBayar || 0) : 0,
       sisaTagihan: rowSisa,
-      statusBayar: r.statusBayar,
+      statusBayar: canSeeFinance ? r.statusBayar : '-',
       statusOrder: r.statusOrder,
       deadline: r.deadline || '-',
       catatan: r.catatan || '-',
@@ -1043,8 +1044,9 @@ export async function handleReturOrder(payload: any, token?: string | null, cook
 }
 
 export async function handleGetReturStock(token?: string | null, cookieUser?: GasUser | null) {
-  await requireGasUser(token, cookieUser);
-  return withServerMicroCache('returStock', ['inventory', 'order'], 60000, async () => {
+  const user = await requireGasUser(token, cookieUser);
+  const canSeeFinance = isOwnerOrAdminRole(user.role);
+  return withServerMicroCache(`returStock:${canSeeFinance ? 'fin' : 'nofin'}`, ['inventory', 'order'], 60000, async () => {
     const [rows, returPhotoMap] = await Promise.all([
       prisma.returStock.findMany({
         where: { isDeleted: false },
@@ -1094,17 +1096,26 @@ export async function handleGetReturStock(token?: string | null, cookieUser?: Ga
         ukuran: r.ukuran || '-',
         qtyAwal: r.qtyAwal,
         qtySisa: r.qtySisa,
-        hargaEst: Math.round(r.hargaEst || 0),
+        hargaEst: canSeeFinance ? Math.round(r.hargaEst || 0) : 0,
         alasanRetur: r.alasanRetur || '-',
         status: r.status,
-        hargaJualUlang: Math.round(r.hargaJualUlang || 0),
+        hargaJualUlang: canSeeFinance ? Math.round(r.hargaJualUlang || 0) : 0,
         tglTerjual: r.tglTerjual || '-',
         catatan: r.catatan || '-',
         fotoDepan: returPhotoMap[r.id] || '',
       };
     });
 
-    return { kpi: { siapJualPcs, terjualUlangPcs, terjualUlangOmzet, rusakPcs }, items };
+    return {
+      hidePrices: !canSeeFinance,
+      kpi: {
+        siapJualPcs,
+        terjualUlangPcs,
+        terjualUlangOmzet: canSeeFinance ? terjualUlangOmzet : 0,
+        rusakPcs,
+      },
+      items,
+    };
   });
 }
 

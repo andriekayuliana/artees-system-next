@@ -4,6 +4,8 @@ import {
   requireGasUser,
   isOwnerRole,
   isOwnerOrAdminRole,
+  isKepalaProduksiRole,
+  canEditInventoryMutasiRole,
   formatWibDateOnly,
   formatWibCompactDate,
   makeRand3,
@@ -11,7 +13,8 @@ import {
 } from './context';
 
 export async function handleGetInventory(filters: any, token?: string | null, cookieUser?: GasUser | null) {
-  await requireGasUser(token, cookieUser);
+  const user = await requireGasUser(token, cookieUser);
+  const canSeePrice = isOwnerOrAdminRole(user.role);
   const kategFilter = filters?.kategori ? String(filters.kategori).toLowerCase().trim() : '';
   const search = filters?.search ? String(filters.search).toLowerCase().trim() : '';
 
@@ -30,9 +33,10 @@ export async function handleGetInventory(filters: any, token?: string | null, co
       kategori: r.kategori,
       satuan: r.satuan,
       stok: r.stok,
-      hargaBeli: r.hargaBeli,
-      nilaiPersediaan: r.stok * r.hargaBeli,
+      hargaBeli: canSeePrice ? r.hargaBeli : 0,
+      nilaiPersediaan: canSeePrice ? r.stok * r.hargaBeli : 0,
       status: r.status,
+      hidePrices: !canSeePrice,
     });
   }
   return list;
@@ -151,7 +155,8 @@ export async function handleGetCuttingDashboard(filters: any, token?: string | n
 }
 
 export async function handleGetInventoryDashboard(_filters: any, token?: string | null, cookieUser?: GasUser | null) {
-  await requireGasUser(token, cookieUser);
+  const user = await requireGasUser(token, cookieUser);
+  const canSeePrice = isOwnerOrAdminRole(user.role);
   const rawItems = await handleGetInventory({}, token, cookieUser);
   const itemMap: Record<string, any> = {};
   const catMap: Record<string, { kategori: string; count: number; nilai: number }> = {};
@@ -219,18 +224,25 @@ export async function handleGetInventoryDashboard(_filters: any, token?: string 
   }
 
   return {
+    hidePrices: !canSeePrice,
     kpi: {
-      totalNilaiPersediaan: Math.round(totalNilai),
+      totalNilaiPersediaan: canSeePrice ? Math.round(totalNilai) : 0,
       totalSku: items.length,
       lowStockCount,
-      kainNilai: Math.round(kainNilai),
+      kainNilai: canSeePrice ? Math.round(kainNilai) : 0,
       kainKg: Math.round(kainKg * 100) / 100,
       mutasiMasukCount,
       mutasiKeluarCount,
     },
     categoryBreakdown: Object.values(catMap)
-      .map((c) => ({ ...c, nilai: Math.round(c.nilai), pct: totalNilai > 0 ? Math.round((c.nilai / totalNilai) * 1000) / 10 : 0 }))
-      .sort((a, b) => b.nilai - a.nilai),
+      .map((c) => ({
+        ...c,
+        nilai: canSeePrice ? Math.round(c.nilai) : 0,
+        pct: canSeePrice
+          ? (totalNilai > 0 ? Math.round((c.nilai / totalNilai) * 1000) / 10 : 0)
+          : (items.length > 0 ? Math.round((c.count / items.length) * 1000) / 10 : 0),
+      }))
+      .sort((a, b) => (canSeePrice ? b.nilai - a.nilai : b.count - a.count)),
     items,
     mutasiHistory,
   };
@@ -281,8 +293,8 @@ function assertEditableInventoryMutasi(jenis?: string | null, refTransaksi?: str
 
 export async function handleUpdateInventoryMutasi(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
-  if (!isOwnerOrAdminRole(user.role)) {
-    throw new Error('Akses ditolak: Hanya Owner dan Admin yang berhak mengedit riwayat mutasi stok.');
+  if (!canEditInventoryMutasiRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Kepala Produksi yang berhak mengedit riwayat mutasi stok.');
   }
 
   const mutasiId = String(payload?.mutasiId || '').trim();
@@ -404,8 +416,8 @@ export async function handleUpdateInventoryMutasi(payload: any, token?: string |
 
 export async function handleDeleteInventoryMutasi(mutasiIdRaw: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
-  if (!isOwnerOrAdminRole(user.role)) {
-    throw new Error('Akses ditolak: Hanya Owner dan Admin yang berhak menghapus riwayat mutasi stok.');
+  if (!canEditInventoryMutasiRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Kepala Produksi yang berhak menghapus riwayat mutasi stok.');
   }
   const mutasiId = String(mutasiIdRaw || '').trim();
   if (!mutasiId) throw new Error('ID mutasi wajib diisi.');
@@ -491,11 +503,13 @@ export async function handleCuttingKain(payload: any, token?: string | null, coo
 
 export async function handleSaveInventoryItem(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
+  const canSeePrice = isOwnerOrAdminRole(user.role);
   const stok = parseFloat(payload.stok) || 0;
-  const harga = parseFloat(payload.hargaBeli) || 0;
-  const nilai = stok * harga;
 
   if (payload?.barangId) {
+    const existing = await prisma.inventoryItem.findUnique({ where: { id: payload.barangId } });
+    const harga = canSeePrice ? (parseFloat(payload.hargaBeli) || 0) : (existing?.hargaBeli ?? 0);
+    const nilai = stok * harga;
     await prisma.inventoryItem.update({
       where: { id: payload.barangId },
       data: {
@@ -504,13 +518,16 @@ export async function handleSaveInventoryItem(payload: any, token?: string | nul
         kategori: payload.kategori || 'Kain',
         satuan: payload.satuan || 'Kg',
         stok,
-        hargaBeli: harga,
+        ...(canSeePrice ? { hargaBeli: harga } : {}),
         nilaiPersediaan: nilai,
       },
     });
     await logGasActivity(user.userId, user.username, 'Edit Barang Inventaris', 'Inventory', payload.barangId, '-', payload.namaBarang, `Stok: ${stok}`);
     return { success: true, message: `Data barang "${payload.namaBarang}" berhasil diperbarui!` };
   }
+
+  const harga = canSeePrice ? (parseFloat(payload.hargaBeli) || 0) : 0;
+  const nilai = stok * harga;
 
   const compact = formatWibCompactDate();
   const newId = `BRG-${compact}-${Math.floor(Math.random() * 10000)}`;
@@ -542,26 +559,29 @@ export async function handleDeleteInventoryItem(barangId: string, token?: string
 }
 
 export async function handleGetPurchasing(_filters: any, token?: string | null, cookieUser?: GasUser | null) {
-  await requireGasUser(token, cookieUser);
+  const user = await requireGasUser(token, cookieUser);
+  const canSeePrice = isOwnerOrAdminRole(user.role);
   const rows = await prisma.purchasingPO.findMany({ orderBy: { id: 'desc' } });
   return rows.map((r) => ({
     poId: r.id,
     nomorPO: r.noPo,
     tanggalPO: r.tanggal,
     supplierId: r.supplierId,
-    totalNilai: r.totalNilai,
-    metodeBayar: r.metodeBayar || '-',
-    jatuhTempo: r.jatuhTempo || '-',
-    statusBayar: r.statusBayar,
+    totalNilai: canSeePrice ? r.totalNilai : 0,
+    metodeBayar: canSeePrice ? (r.metodeBayar || '-') : '-',
+    jatuhTempo: canSeePrice ? (r.jatuhTempo || '-') : '-',
+    statusBayar: canSeePrice ? r.statusBayar : (r.totalNilai > 0 ? 'Harga Diinput Admin' : 'Menunggu Harga'),
     statusTerima: r.statusTerima,
     tanggalTerima: r.tglTerima || '-',
     penerima: r.penerima || '-',
     catatan: r.catatan || '-',
+    hidePrices: !canSeePrice,
   }));
 }
 
 export async function handleSavePurchasingPO(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
+  const canSeePrice = isOwnerOrAdminRole(user.role);
   const todayStr = formatWibDateOnly();
   const compact = formatWibCompactDate();
   const poId = `PO-ID-${compact}-${Math.floor(Math.random() * 10000)}`;
@@ -573,7 +593,7 @@ export async function handleSavePurchasingPO(payload: any, token?: string | null
   if (Array.isArray(payload?.items)) {
     for (const it of payload.items) {
       const jml = parseFloat(it.jumlah) || 0;
-      const hrg = parseFloat(it.harga) || 0;
+      const hrg = canSeePrice ? (parseFloat(it.harga) || 0) : 0;
       const sub = jml * hrg;
       totalNilai += sub;
       itemsToCreate.push({
@@ -588,6 +608,11 @@ export async function handleSavePurchasingPO(payload: any, token?: string | null
     }
   }
 
+  const metodeBayar = canSeePrice ? (payload.metodeBayar || 'Transfer Lunas') : 'Menunggu Admin Finance';
+  const statusBayar = canSeePrice
+    ? (metodeBayar === 'Termin 30 Hari (Kertas/Tinta)' ? 'Belum Lunas' : (totalNilai > 0 ? 'Lunas' : 'Menunggu Harga'))
+    : 'Menunggu Harga';
+
   await prisma.$transaction([
     prisma.purchasingPO.create({
       data: {
@@ -596,9 +621,9 @@ export async function handleSavePurchasingPO(payload: any, token?: string | null
         tanggal: payload.tanggalPO || todayStr,
         supplierId: payload.supplierNama || 'Supplier Umum',
         totalNilai,
-        metodeBayar: payload.metodeBayar || 'Transfer Lunas',
-        jatuhTempo: payload.jatuhTempo || '-',
-        statusBayar: payload.metodeBayar === 'Termin 30 Hari (Kertas/Tinta)' ? 'Belum Lunas' : 'Lunas',
+        metodeBayar,
+        jatuhTempo: canSeePrice ? (payload.jatuhTempo || '-') : '-',
+        statusBayar,
         statusTerima: 'Belum Diterima',
         tglTerima: '-',
         penerima: '-',
@@ -608,8 +633,15 @@ export async function handleSavePurchasingPO(payload: any, token?: string | null
     ...(itemsToCreate.length > 0 ? [prisma.purchasingItem.createMany({ data: itemsToCreate })] : []),
   ]);
 
-  await logGasActivity(user.userId, user.username, 'Buat PO Purchasing', 'Purchasing', poId, '-', `${nomorPO} (Rp ${totalNilai})`, 'Pemesanan bahan ke supplier');
-  return { success: true, message: `Purchase Order ${nomorPO} berhasil dibuat (Total: Rp ${totalNilai.toLocaleString('id-ID')})!`, nomorPO };
+  const logDetail = canSeePrice ? `${nomorPO} (Rp ${totalNilai})` : `${nomorPO} (${itemsToCreate.length} item - fisik tanpa harga)`;
+  await logGasActivity(user.userId, user.username, 'Buat PO Purchasing', 'Purchasing', poId, '-', logDetail, 'Pemesanan bahan ke supplier');
+  return {
+    success: true,
+    message: canSeePrice
+      ? `Purchase Order ${nomorPO} berhasil dibuat (Total: Rp ${totalNilai.toLocaleString('id-ID')})!`
+      : `Purchase Order ${nomorPO} berhasil diajukan! Admin Finance akan melengkapi harga nota & pelunasan.`,
+    nomorPO,
+  };
 }
 
 export async function handleTerimaPO(poId: string, token?: string | null, cookieUser?: GasUser | null) {
@@ -625,11 +657,12 @@ export async function handleTerimaPO(poId: string, token?: string | null, cookie
   for (const pi of poItems) {
     const inv = await prisma.inventoryItem.findUnique({ where: { id: pi.barangId } });
     if (inv) {
-      const stokBaru = inv.stok + pi.jumlah;
+      const stokBaru = Math.round((inv.stok + pi.jumlah) * 100) / 100;
+      const nextHarga = pi.hargaSatuan > 0 ? pi.hargaSatuan : inv.hargaBeli;
       await prisma.$transaction([
         prisma.inventoryItem.update({
           where: { id: inv.id },
-          data: { stok: stokBaru, hargaBeli: pi.hargaSatuan, nilaiPersediaan: stokBaru * pi.hargaSatuan },
+          data: { stok: stokBaru, hargaBeli: nextHarga, nilaiPersediaan: stokBaru * nextHarga },
         }),
         prisma.inventoryMutasi.create({
           data: {
@@ -648,45 +681,68 @@ export async function handleTerimaPO(poId: string, token?: string | null, cookie
     }
   }
 
-  await prisma.$transaction([
+  const txOps: any[] = [
     prisma.purchasingPO.update({ where: { id: poId }, data: { statusTerima: 'Lengkap', tglTerima: todayStr, penerima: user.namaLengkap } }),
-    prisma.financeBiaya.create({
-      data: {
-        id: `BIAYA-${compact}-${Math.floor(Math.random() * 10000)}`,
-        noTransaksi: po.noPo,
-        tanggal: todayStr,
-        jenisArus: 'Pengeluaran',
-        kategori: 'Pembelian Bahan Baku & Consumable',
-        nominal: po.totalNilai,
-        refId: poId,
-        keterangan: `Pembelian PO bahan dari ${po.supplierId}`,
-        createdBy: user.namaLengkap,
-      },
-    }),
-  ]);
+  ];
+  // Pilihan B: jika harga belum diinput Admin (totalNilai <= 0), jangan tulis Rp 0 ke Kas
+  if (po.totalNilai > 0) {
+    const existingBiaya = await prisma.financeBiaya.findFirst({ where: { refId: poId } });
+    if (!existingBiaya) {
+      txOps.push(
+        prisma.financeBiaya.create({
+          data: {
+            id: `BIAYA-${compact}-${Math.floor(Math.random() * 10000)}`,
+            noTransaksi: po.noPo,
+            tanggal: todayStr,
+            jenisArus: 'Pengeluaran',
+            kategori: 'Pembelian Bahan Baku & Consumable',
+            nominal: po.totalNilai,
+            refId: poId,
+            keterangan: `Pembelian PO bahan dari ${po.supplierId}`,
+            createdBy: user.namaLengkap,
+          },
+        })
+      );
+    }
+  }
+  await prisma.$transaction(txOps);
 
   await logGasActivity(user.userId, user.username, 'Terima PO Lengkap', 'Purchasing', poId, 'Belum Diterima', 'Lengkap', 'Stok inventaris bertambah');
-  return { success: true, message: 'Penerimaan barang PO berhasil dikonfirmasi lengkap. Stok inventaris telah otomatis bertambah!' };
+  return {
+    success: true,
+    message: po.totalNilai > 0
+      ? 'Penerimaan barang PO berhasil dikonfirmasi lengkap. Stok inventaris telah otomatis bertambah!'
+      : 'Penerimaan fisik barang PO berhasil dikonfirmasi! Stok bertambah, menunggu Admin Finance melengkapi harga nota.',
+  };
 }
 
 export async function handleUpdatePurchasingPO(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
+  const canSeePrice = isOwnerOrAdminRole(user.role);
+  const canEditOps = canSeePrice || isKepalaProduksiRole(user.role);
+  if (!canEditOps) throw new Error('Akses ditolak: Anda tidak berhak mengubah Purchase Order.');
+
   const po = await prisma.purchasingPO.findUnique({ where: { id: payload.poId } });
   if (!po) throw new Error('PO tidak ditemukan.');
-  if (po.statusTerima === 'Lengkap' && !isOwnerRole(user.role)) throw new Error('PO yang sudah diterima lengkap hanya dapat diedit oleh Owner.');
+  if (po.statusTerima === 'Lengkap' && !isOwnerRole(user.role)) throw new Error('PO yang sudah diterima lengkap hanya dapat diedit oleh Owner atau melalui menu Keuangan.');
+
+  const updateData: any = {
+    ...(payload.tanggalPO ? { tanggal: payload.tanggalPO } : {}),
+    ...(payload.supplierNama ? { supplierId: payload.supplierNama } : {}),
+    ...(payload.catatan !== undefined ? { catatan: payload.catatan || '-' } : {}),
+  };
+  if (canSeePrice) {
+    if (payload.totalNilai !== undefined) updateData.totalNilai = parseFloat(payload.totalNilai) || 0;
+    if (payload.metodeBayar) updateData.metodeBayar = payload.metodeBayar;
+    if (payload.statusBayar) updateData.statusBayar = payload.statusBayar;
+    if (payload.jatuhTempo !== undefined) updateData.jatuhTempo = payload.jatuhTempo || '-';
+  }
 
   await prisma.purchasingPO.update({
     where: { id: po.id },
-    data: {
-      ...(payload.tanggalPO ? { tanggal: payload.tanggalPO } : {}),
-      ...(payload.supplierNama ? { supplierId: payload.supplierNama } : {}),
-      ...(payload.totalNilai !== undefined ? { totalNilai: parseFloat(payload.totalNilai) || 0 } : {}),
-      ...(payload.metodeBayar ? { metodeBayar: payload.metodeBayar } : {}),
-      ...(payload.statusBayar ? { statusBayar: payload.statusBayar } : {}),
-      ...(payload.catatan !== undefined ? { catatan: payload.catatan || '-' } : {}),
-    },
+    data: updateData,
   });
-  await logGasActivity(user.userId, user.username, 'Edit PO Purchasing', 'Purchasing', po.id, '-', JSON.stringify(payload), 'Perubahan data PO');
+  await logGasActivity(user.userId, user.username, 'Edit PO Purchasing', 'Purchasing', po.id, '-', canSeePrice ? JSON.stringify(updateData) : (payload.supplierNama || po.noPo), 'Perubahan data PO');
   return { success: true, message: 'Data Purchase Order berhasil diperbarui!' };
 }
 
@@ -705,7 +761,8 @@ export async function handleDeletePurchasingPO(poId: string, token?: string | nu
 }
 
 export async function handleGetPurchasingDashboard(filters: any, token?: string | null, cookieUser?: GasUser | null) {
-  await requireGasUser(token, cookieUser);
+  const user = await requireGasUser(token, cookieUser);
+  const canSeePrice = isOwnerOrAdminRole(user.role);
   const periode = filters?.periode ? String(filters.periode) : 'all';
   const todayStr = formatWibDateOnly();
   const shiftDays = (d: number) => formatWibDateOnly(new Date(Date.now() + d * 86400000));
@@ -758,13 +815,14 @@ export async function handleGetPurchasingDashboard(filters: any, token?: string 
     const bInfo = invMap[pir.barangId] || {};
     if (!itemsByPo[pir.poId]) itemsByPo[pir.poId] = [];
     itemsByPo[pir.poId].push({
+      itemId: pir.id,
       barangId: pir.barangId,
       kodeBarang: bInfo.kodeBarang || pir.barangId,
       namaBarang: bInfo.namaBarang || pir.barangId,
       jumlah: pir.jumlah,
       satuan: pir.satuan || bInfo.satuan || '',
-      hargaSatuan: pir.hargaSatuan,
-      subtotal: pir.subtotal,
+      hargaSatuan: canSeePrice ? pir.hargaSatuan : 0,
+      subtotal: canSeePrice ? pir.subtotal : 0,
     });
   }
 
@@ -773,6 +831,7 @@ export async function handleGetPurchasingDashboard(filters: any, token?: string 
   let hutangNominal = 0;
   let hutangCount = 0;
   let menungguTerimaCount = 0;
+  let menungguHargaCount = 0;
   const dailyMap: Record<string, number> = {};
   const supSpendMap: Record<string, { nama: string; totalNilai: number; count: number }> = {};
 
@@ -780,16 +839,21 @@ export async function handleGetPurchasingDashboard(filters: any, token?: string 
     const tglStr = (r.tanggal || '').slice(0, 10);
     if (minDateStr && tglStr && tglStr < minDateStr) continue;
     const supNama = supMap[r.supplierId] || r.supplierId || '-';
+    if (r.totalNilai <= 0 || r.statusBayar === 'Menunggu Harga') menungguHargaCount++;
     totalBelanja += r.totalNilai;
     if (r.statusBayar !== 'Lunas') {
       hutangNominal += r.totalNilai;
       hutangCount++;
     }
     if (r.statusTerima !== 'Lengkap') menungguTerimaCount++;
-    if (tglStr) dailyMap[tglStr] = Math.round((dailyMap[tglStr] || 0) + r.totalNilai);
+    if (tglStr) dailyMap[tglStr] = Math.round((dailyMap[tglStr] || 0) + (canSeePrice ? r.totalNilai : 1));
     if (!supSpendMap[supNama]) supSpendMap[supNama] = { nama: supNama, totalNilai: 0, count: 0 };
-    supSpendMap[supNama].totalNilai += r.totalNilai;
+    supSpendMap[supNama].totalNilai += canSeePrice ? r.totalNilai : 0;
     supSpendMap[supNama].count++;
+
+    const displayStatusBayar = canSeePrice
+      ? r.statusBayar
+      : (r.totalNilai > 0 ? 'Harga Diinput Admin' : 'Menunggu Harga Admin');
 
     poList.push({
       poId: r.id,
@@ -797,29 +861,39 @@ export async function handleGetPurchasingDashboard(filters: any, token?: string 
       tanggalPO: tglStr || '-',
       supplierId: r.supplierId,
       supplierNama: supNama,
-      totalNilai: Math.round(r.totalNilai),
-      metodeBayar: r.metodeBayar || '-',
-      jatuhTempo: r.jatuhTempo || '-',
-      statusBayar: r.statusBayar,
+      totalNilai: canSeePrice ? Math.round(r.totalNilai) : 0,
+      metodeBayar: canSeePrice ? (r.metodeBayar || '-') : '-',
+      jatuhTempo: canSeePrice ? (r.jatuhTempo || '-') : '-',
+      statusBayar: displayStatusBayar,
       statusTerima: r.statusTerima,
       tanggalTerima: (r.tglTerima || '').slice(0, 10),
       penerima: r.penerima || '-',
       catatan: r.catatan || '-',
       items: itemsByPo[r.id] || [],
+      hasPrice: r.totalNilai > 0,
     });
   }
 
   const supplierBreakdown = Object.values(supSpendMap)
-    .map((s) => ({ nama: s.nama, totalNilai: Math.round(s.totalNilai), count: s.count, pct: totalBelanja > 0 ? Math.round((s.totalNilai / totalBelanja) * 1000) / 10 : 0 }))
-    .sort((a, b) => b.totalNilai - a.totalNilai);
+    .map((s) => ({
+      nama: s.nama,
+      totalNilai: canSeePrice ? Math.round(s.totalNilai) : 0,
+      count: s.count,
+      pct: canSeePrice
+        ? (totalBelanja > 0 ? Math.round((s.totalNilai / totalBelanja) * 1000) / 10 : 0)
+        : (poList.length > 0 ? Math.round((s.count / poList.length) * 1000) / 10 : 0),
+    }))
+    .sort((a, b) => (canSeePrice ? b.totalNilai - a.totalNilai : b.count - a.count));
 
   return {
+    hidePrices: !canSeePrice,
     kpi: {
-      totalBelanja: Math.round(totalBelanja),
+      totalBelanja: canSeePrice ? Math.round(totalBelanja) : 0,
       totalPO: poList.length,
-      hutangNominal: Math.round(hutangNominal),
+      hutangNominal: canSeePrice ? Math.round(hutangNominal) : 0,
       hutangCount,
       menungguTerimaCount,
+      menungguHargaCount,
       topSupplier: supplierBreakdown[0] || null,
     },
     dailyTrend: Object.keys(dailyMap)
@@ -832,16 +906,164 @@ export async function handleGetPurchasingDashboard(filters: any, token?: string 
     poList,
     suppliers,
     lowStockAlerts,
+    inventoryOptions: invRows.map((ir) => ({
+      barangId: ir.id,
+      kodeBarang: ir.kode,
+      namaBarang: ir.nama,
+      satuan: ir.satuan,
+      stok: Math.round(ir.stok * 100) / 100,
+    })),
+  };
+}
+
+export async function handleSavePurchasingFinancePrice(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Admin Finance dan Owner yang berhak menginput harga & pelunasan PO Supplier.');
+  }
+
+  const poId = String(payload?.poId || '').trim();
+  if (!poId) throw new Error('ID PO wajib diisi.');
+  const po = await prisma.purchasingPO.findUnique({ where: { id: poId } });
+  if (!po) throw new Error('PO tidak ditemukan.');
+
+  const poItems = await prisma.purchasingItem.findMany({ where: { poId } });
+  const itemPriceMap: Record<string, number> = {};
+  if (Array.isArray(payload?.itemPrices)) {
+    for (const ip of payload.itemPrices) {
+      if (ip && ip.itemId) itemPriceMap[String(ip.itemId)] = Math.max(0, parseFloat(ip.hargaSatuan) || 0);
+    }
+  }
+
+  let computedTotal = 0;
+  const txOps: any[] = [];
+  for (const pi of poItems) {
+    const nextHarga = itemPriceMap[pi.id] !== undefined ? itemPriceMap[pi.id] : pi.hargaSatuan;
+    const nextSub = Math.round(pi.jumlah * nextHarga);
+    computedTotal += nextSub;
+    if (itemPriceMap[pi.id] !== undefined) {
+      txOps.push(
+        prisma.purchasingItem.update({
+          where: { id: pi.id },
+          data: { hargaSatuan: nextHarga, subtotal: nextSub },
+        })
+      );
+      if (po.statusTerima === 'Lengkap' && nextHarga > 0) {
+        const inv = await prisma.inventoryItem.findUnique({ where: { id: pi.barangId } });
+        if (inv) {
+          txOps.push(
+            prisma.inventoryItem.update({
+              where: { id: inv.id },
+              data: { hargaBeli: nextHarga, nilaiPersediaan: inv.stok * nextHarga },
+            })
+          );
+        }
+      }
+    }
+  }
+
+  const overrideTotal = payload?.totalNilai !== undefined && payload?.totalNilai !== '' ? Math.round(parseFloat(payload.totalNilai) || 0) : null;
+  const finalTotal = overrideTotal !== null && (poItems.length === 0 || Object.keys(itemPriceMap).length === 0)
+    ? overrideTotal
+    : (computedTotal > 0 ? Math.round(computedTotal) : Math.round(overrideTotal || po.totalNilai || 0));
+
+  const nextMetode = String((payload?.metodeBayar ? payload.metodeBayar : po.metodeBayar) || 'Transfer Lunas');
+  const nextStatusBayar = payload?.markLunas
+    ? 'Lunas'
+    : (payload?.statusBayar ? String(payload.statusBayar) : (po.statusBayar === 'Menunggu Harga' ? (nextMetode.includes('Termin') ? 'Belum Lunas' : 'Lunas') : po.statusBayar));
+  const nextSupplier = payload?.supplierNama ? String(payload.supplierNama).trim() : po.supplierId;
+  const nextJatuhTempo = payload?.jatuhTempo !== undefined ? String(payload.jatuhTempo || '-') : po.jatuhTempo;
+  const nextCatatan = payload?.catatan !== undefined ? String(payload.catatan || '-') : po.catatan;
+
+  txOps.push(
+    prisma.purchasingPO.update({
+      where: { id: poId },
+      data: {
+        supplierId: nextSupplier,
+        totalNilai: finalTotal,
+        metodeBayar: nextMetode,
+        jatuhTempo: nextJatuhTempo,
+        statusBayar: nextStatusBayar,
+        catatan: nextCatatan,
+      },
+    })
+  );
+
+  // Catat / sinkronkan Pengeluaran Kas jika total > 0 dan (barang sudah diterima atau ditandai Lunas)
+  if (finalTotal > 0 && (po.statusTerima === 'Lengkap' || nextStatusBayar === 'Lunas')) {
+    const existingBiaya = await prisma.financeBiaya.findFirst({ where: { refId: poId } });
+    if (existingBiaya) {
+      txOps.push(
+        prisma.financeBiaya.update({
+          where: { id: existingBiaya.id },
+          data: {
+            nominal: finalTotal,
+            keterangan: `Pembelian PO bahan dari ${nextSupplier}`,
+          },
+        })
+      );
+    } else {
+      txOps.push(
+        prisma.financeBiaya.create({
+          data: {
+            id: `BIAYA-${formatWibCompactDate()}-${Math.floor(Math.random() * 10000)}`,
+            noTransaksi: po.noPo,
+            tanggal: formatWibDateOnly(),
+            jenisArus: 'Pengeluaran',
+            kategori: 'Pembelian Bahan Baku & Consumable',
+            nominal: finalTotal,
+            refId: poId,
+            keterangan: `Pembelian PO bahan dari ${nextSupplier}`,
+            createdBy: user.namaLengkap,
+          },
+        })
+      );
+    }
+  }
+
+  await prisma.$transaction(txOps);
+  await logGasActivity(user.userId, user.username, 'Input Harga & Pembayaran PO', 'Finance', poId, `Rp ${po.totalNilai}`, `Rp ${finalTotal} (${nextStatusBayar})`, `PO ${po.noPo}`);
+  return {
+    success: true,
+    message: `Harga & status pembayaran PO ${po.noPo} berhasil disimpan (Rp ${finalTotal.toLocaleString('id-ID')} • ${nextStatusBayar})!`,
   };
 }
 
 export async function handleLunasiPO(poId: string, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Admin Finance dan Owner yang berhak melunasi pembayaran PO Supplier.');
+  }
   const po = await prisma.purchasingPO.findUnique({ where: { id: poId } });
   if (!po) throw new Error('PO tidak ditemukan.');
+  if (po.totalNilai <= 0) {
+    throw new Error(`PO ${po.noPo} belum memiliki harga nota. Silakan input harga terlebih dahulu.`);
+  }
   if (po.statusBayar === 'Lunas') return { success: true, message: `PO ${po.noPo} sudah berstatus Lunas.` };
-  await prisma.purchasingPO.update({ where: { id: poId }, data: { statusBayar: 'Lunas' } });
-  await logGasActivity(user.userId, user.username, 'Pelunasan PO', 'Purchasing', poId, po.statusBayar, 'Lunas', `Pelunasan PO ${po.noPo}`);
+
+  const txOps: any[] = [
+    prisma.purchasingPO.update({ where: { id: poId }, data: { statusBayar: 'Lunas' } }),
+  ];
+  const existingBiaya = await prisma.financeBiaya.findFirst({ where: { refId: poId } });
+  if (!existingBiaya) {
+    txOps.push(
+      prisma.financeBiaya.create({
+        data: {
+          id: `BIAYA-${formatWibCompactDate()}-${Math.floor(Math.random() * 10000)}`,
+          noTransaksi: po.noPo,
+          tanggal: formatWibDateOnly(),
+          jenisArus: 'Pengeluaran',
+          kategori: 'Pembelian Bahan Baku & Consumable',
+          nominal: po.totalNilai,
+          refId: poId,
+          keterangan: `Pelunasan PO bahan dari ${po.supplierId}`,
+          createdBy: user.namaLengkap,
+        },
+      })
+    );
+  }
+  await prisma.$transaction(txOps);
+  await logGasActivity(user.userId, user.username, 'Pelunasan PO', 'Finance', poId, po.statusBayar, 'Lunas', `Pelunasan PO ${po.noPo} (Rp ${po.totalNilai})`);
   return { success: true, message: `Pembayaran PO ${po.noPo} berhasil ditandai LUNAS!` };
 }
 
