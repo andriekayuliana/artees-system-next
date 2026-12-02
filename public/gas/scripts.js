@@ -415,6 +415,7 @@ function handleLogout() {
 
 function showLoginView() {
   if (typeof destroyTeamChatWidget === 'function') destroyTeamChatWidget();
+  if (typeof destroyMobileApkShell_ === 'function') destroyMobileApkShell_();
   if (typeof destroyAblyRealtimeClient === 'function') destroyAblyRealtimeClient();
   document.getElementById('loginOverlay').style.display = 'flex';
   document.getElementById('appShell').style.display = 'none';
@@ -12862,22 +12863,30 @@ function showToast(message, type) {
 
 // MOBILE SIDEBAR TOGGLE + APK BOTTOM NAV SHELL
 function ensureMobileApkShell_() {
+  var host = document.body || document.documentElement;
   var shell = document.getElementById('appShell');
-  if (!shell) return;
+  if (!host || !shell || shell.style.display === 'none') return;
   if (!document.getElementById('mobileSidebarBackdrop')) {
     var bd = document.createElement('div');
     bd.id = 'mobileSidebarBackdrop';
     bd.className = 'mobile-sidebar-backdrop';
     bd.setAttribute('onclick', 'closeMobileSidebar()');
-    shell.appendChild(bd);
+    host.appendChild(bd);
   }
   if (!document.getElementById('mobileBottomNav')) {
     var nav = document.createElement('nav');
     nav.id = 'mobileBottomNav';
     nav.className = 'mobile-bottom-nav';
     nav.setAttribute('aria-label', 'Navigasi Mobile');
-    shell.appendChild(nav);
+    host.appendChild(nav);
   }
+}
+
+function destroyMobileApkShell_() {
+  var bd = document.getElementById('mobileSidebarBackdrop');
+  if (bd && bd.parentNode) bd.parentNode.removeChild(bd);
+  var nav = document.getElementById('mobileBottomNav');
+  if (nav && nav.parentNode) nav.parentNode.removeChild(nav);
 }
 
 function renderMobileBottomNav_(allowedTabs, activeTab) {

@@ -3,6 +3,8 @@
 import { useEffect } from 'react';
 import { createClient, type ClientOptions, type PubSubClient } from '@ably/pubsub-device';
 
+export const GAS_ASSET_VERSION = '20261203-01';
+
 declare global {
   interface Window {
     __INITIAL_GAS_TAB__?: string;
@@ -52,8 +54,8 @@ export default function GasBootLoader({ initialTab }: { initialTab?: string }) {
     loadScriptSequential([
       'https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js',
       'https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js',
-      '/gas/shim.js',
-      '/gas/scripts.js',
+      `/gas/shim.js?v=${GAS_ASSET_VERSION}`,
+      `/gas/scripts.js?v=${GAS_ASSET_VERSION}`,
     ]);
   }, [initialTab]);
 

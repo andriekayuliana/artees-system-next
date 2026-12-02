@@ -1,3 +1,4 @@
+import { GAS_ASSET_VERSION } from './GasBootLoader';
 import {
   GAS_LOGIN_HTML,
   GAS_SIDEBAR_HTML,
@@ -25,7 +26,7 @@ ${GAS_MODAL_HTML}
 
   return (
     <>
-      <link rel="stylesheet" href="/gas/styles.css" />
+      <link rel="stylesheet" href={`/gas/styles.css?v=${GAS_ASSET_VERSION}`} />
       <div suppressHydrationWarning dangerouslySetInnerHTML={{ __html: fullBodyHtml }} />
       <GasBootLoader initialTab={initialTab} />
     </>

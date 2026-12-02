@@ -2604,6 +2604,12 @@
   }
 
   @media (max-width: 1024px) {
+    .app-container {
+      display: block !important;
+      width: 100% !important;
+      max-width: 100% !important;
+    }
+
     .topbar {
       position: fixed !important;
       top: 0;
@@ -2617,7 +2623,16 @@
     }
 
     .main-wrapper {
+      display: block !important;
+      margin-left: 0 !important;
+      width: 100% !important;
+      max-width: 100% !important;
       padding-top: calc(56px + env(safe-area-inset-top, 0px));
+    }
+
+    .content-body {
+      width: 100% !important;
+      max-width: 100% !important;
     }
 
     .mobile-menu-btn {
