@@ -63,7 +63,7 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
   const dateTo = filters?.dateTo ? String(filters.dateTo).trim().slice(0, 10) : '';
 
   const cacheKey = `orders:${tipeFilter}:${statusFilter}:${statusBayarFilter}:${pelangganFilter}:${platformFilter}:${dateFrom}:${dateTo}:${search}:${filters?.page || 1}:${filters?.pageSize || 25}`;
-  return withServerMicroCache(cacheKey, ['order', 'finance'], 12000, async () => {
+  return withServerMicroCache(cacheKey, ['order', 'finance'], 45000, async () => {
     const allOrders = await prisma.order.findMany({
       where: { isDeleted: false },
       select: {
@@ -1044,7 +1044,7 @@ export async function handleReturOrder(payload: any, token?: string | null, cook
 
 export async function handleGetReturStock(token?: string | null, cookieUser?: GasUser | null) {
   await requireGasUser(token, cookieUser);
-  return withServerMicroCache('returStock', ['inventory', 'order'], 15000, async () => {
+  return withServerMicroCache('returStock', ['inventory', 'order'], 60000, async () => {
     const [rows, returPhotoMap] = await Promise.all([
       prisma.returStock.findMany({
         where: { isDeleted: false },

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { ORDER_ITEM_LIGHT_SELECT, invalidateServerMicroCache } from '@/lib/gas-rpc/mediaCache';
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -9,7 +10,7 @@ export async function GET() {
   const [orders, kirimRows] = await Promise.all([
     prisma.order.findMany({
       where: { isDeleted: false, tipeOrder: { not: 'Makloon' }, statusOrder: { not: 'Dibatalkan' } },
-      include: { items: true, sublim: true, qc: true, konveksiKirim: true },
+      include: { items: { select: ORDER_ITEM_LIGHT_SELECT }, sublim: true, qc: true, konveksiKirim: true },
       orderBy: [{ tanggalOrder: 'desc' }],
     }),
     prisma.konveksiKirim.findMany({
@@ -126,6 +127,7 @@ export async function POST(req: Request) {
     })),
   });
 
+  invalidateServerMicroCache(['stage', 'order', 'finance', 'dashboard']);
   return NextResponse.json({ success: true, noSuratJalan, message: `Surat Jalan ${noSuratJalan} berhasil diterbitkan!` });
 }
 
@@ -140,5 +142,6 @@ export async function DELETE(req: Request) {
   if (!noSJ) return NextResponse.json({ error: 'Nomor Surat Jalan wajib diisi.' }, { status: 400 });
 
   await prisma.konveksiKirim.deleteMany({ where: { noSuratJalan: noSJ } });
+  invalidateServerMicroCache(['stage', 'order', 'finance', 'dashboard']);
   return NextResponse.json({ success: true, message: `Surat Jalan ${noSJ} berhasil dihapus.` });
 }

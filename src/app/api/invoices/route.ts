@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { invalidateServerMicroCache } from '@/lib/gas-rpc/mediaCache';
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -171,6 +172,7 @@ export async function POST(req: Request) {
     });
   }
 
+  invalidateServerMicroCache(['finance', 'order', 'dashboard']);
   return NextResponse.json({ success: true, message: `Invoice Makloon ${noInvoice} berhasil dibuat!` });
 }
 
@@ -184,5 +186,6 @@ export async function DELETE(req: Request) {
   if (!id) return NextResponse.json({ error: 'ID wajib diisi.' }, { status: 400 });
 
   await prisma.makloonInvoice.update({ where: { id }, data: { isDeleted: true } });
+  invalidateServerMicroCache(['finance', 'order', 'dashboard']);
   return NextResponse.json({ success: true });
 }

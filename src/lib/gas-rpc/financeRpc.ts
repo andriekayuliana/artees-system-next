@@ -33,7 +33,7 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
   return withServerMicroCache(
     `financeSummary:${periode}:${buku}:${isOwner ? 'owner' : 'adm'}`,
     ['finance', 'order', 'inventory', 'hrd'],
-    15000,
+    60000,
     async () => {
   const [biayaRows, orderRows, poRows, hppRows] = await Promise.all([
     prisma.financeBiaya.findMany({ orderBy: { id: 'desc' } }),
@@ -569,7 +569,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
   return withServerMicroCache(
     `dashboard:${period}:${startStr}:${endStr}:${isOwner ? 'owner' : canSeeFinance ? 'fin' : 'ops'}`,
     ['dashboard', 'order', 'stage', 'finance', 'inventory'],
-    15000,
+    60000,
     async () => {
   const [orderRows, biayaRows, hppRows, masterModels, invRows, makloonRows, wsKpi] = await Promise.all([
     prisma.order.findMany({

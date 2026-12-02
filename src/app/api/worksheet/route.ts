@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { publishRealtimeEvent } from '@/lib/realtime/ablyServer';
-import { getOrderItemPhotoMetaMap, ORDER_ITEM_LIGHT_SELECT } from '@/lib/gas-rpc/mediaCache';
+import { getOrderItemPhotoMetaMap, ORDER_ITEM_LIGHT_SELECT, invalidateServerMicroCache } from '@/lib/gas-rpc/mediaCache';
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -70,6 +70,7 @@ export async function PATCH(req: Request) {
     const nextKet = hasTag ? cur.replaceAll(tag, '').trim() : `${cur} ${tag}`.trim();
 
     await prisma.orderNameset.update({ where: { id: namesetId }, data: { keterangan: nextKet || '-' } });
+    invalidateServerMicroCache(['stage', 'order', 'dashboard']);
     await publishRealtimeEvent({
       channel: 'artees:ws:offline',
       type: 'OFFLINE_PLAYER_STEP',
@@ -102,10 +103,13 @@ export async function PATCH(req: Request) {
     );
   }
 
+  const clearWsCache = () => invalidateServerMicroCache(['stage', 'order', 'dashboard']);
+
   if (action === 'desain') {
     if (!canSublim) return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
     const nextVal = !ord.desainSent;
     await prisma.order.update({ where: { id: ord.id }, data: { desainSent: nextVal } });
+    clearWsCache();
     return NextResponse.json({ success: true, desainSent: nextVal });
   }
 
@@ -113,6 +117,7 @@ export async function PATCH(req: Request) {
     if (!canCutting) return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
     const nextVal = !ord.cuttingDone;
     await prisma.order.update({ where: { id: ord.id }, data: { cuttingDone: nextVal } });
+    clearWsCache();
     return NextResponse.json({ success: true, cuttingDone: nextVal });
   }
 
@@ -137,6 +142,7 @@ export async function PATCH(req: Request) {
         updatedAt: now,
       },
     });
+    clearWsCache();
     return NextResponse.json({ success: true, status: nextStatus });
   }
 
@@ -166,6 +172,7 @@ export async function PATCH(req: Request) {
         catatan: nextSiap > 0 ? 'Quick Toggle QC' : 'QC Dibatalkan',
       },
     });
+    clearWsCache();
     return NextResponse.json({ success: true, siapJahit: nextSiap });
   }
 
@@ -173,6 +180,7 @@ export async function PATCH(req: Request) {
     if (!canPacking) return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
     const nextStatus = ord.statusOrder === 'Dikirim' || ord.statusOrder === 'Selesai' ? 'Siap Produksi' : 'Dikirim';
     await prisma.order.update({ where: { id: ord.id }, data: { statusOrder: nextStatus } });
+    clearWsCache();
     return NextResponse.json({ success: true, statusOrder: nextStatus });
   }
 

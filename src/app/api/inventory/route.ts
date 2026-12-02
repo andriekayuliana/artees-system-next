@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { invalidateServerMicroCache } from '@/lib/gas-rpc/mediaCache';
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -57,6 +58,7 @@ export async function POST(req: Request) {
       }),
     ]);
 
+    invalidateServerMicroCache(['inventory', 'dashboard']);
     return NextResponse.json({ success: true, newStok });
   }
 
@@ -83,5 +85,6 @@ export async function POST(req: Request) {
     },
   });
 
+  invalidateServerMicroCache(['inventory', 'dashboard']);
   return NextResponse.json({ success: true, item: created });
 }

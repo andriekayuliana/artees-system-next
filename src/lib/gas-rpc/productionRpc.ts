@@ -514,7 +514,7 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
   return withServerMicroCache(
     `worksheet:${canSeeFinance ? 'fin' : 'ops'}`,
     ['stage', 'order'],
-    15000,
+    60000,
     async () => {
       const [orders, photoMetaMap, desainMap, cuttingMap, makloonPartsMap] = await Promise.all([
         prisma.order.findMany({
@@ -605,7 +605,7 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
  * (zero photo columns, zero namesets) for Dashboard/Report analytics without duplicate queries.
  */
 export async function getWorksheetKpiSummary() {
-  return withServerMicroCache('worksheetKpi', ['stage', 'order'], 15000, async () => {
+  return withServerMicroCache('worksheetKpi', ['stage', 'order'], 60000, async () => {
     const orders = await prisma.order.findMany({
       where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
       select: {
@@ -1329,7 +1329,7 @@ export async function handleGetProductionWorksheetOffline(poId: any, token?: str
   return withServerMicroCache(
     `worksheetOff:${selectedId || 'default'}:${canSeeFinance ? 'fin' : 'ops'}`,
     ['stage', 'order'],
-    15000,
+    60000,
     async () => {
       const orders = await prisma.order.findMany({
         where: {
@@ -1717,7 +1717,7 @@ export async function handleGetSuratJalanData(
   return withServerMicroCache(
     `suratJalan:${canSeePrice ? 'fin' : 'ops'}:${summaryOnly ? 'sum' : 'full'}`,
     ['stage', 'order', 'finance', 'master'],
-    15000,
+    60000,
     async () => {
       const [orders, photoMetaMap, kirimRows, kembaliRows, masterModels, desainMap, sjLenganMap] = await Promise.all([
         prisma.order.findMany({

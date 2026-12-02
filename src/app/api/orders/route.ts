@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { getOrderItemPhotoMetaMap, ORDER_ITEM_LIGHT_SELECT } from '@/lib/gas-rpc/mediaCache';
+import { getOrderItemPhotoMetaMap, ORDER_ITEM_LIGHT_SELECT, invalidateServerMicroCache } from '@/lib/gas-rpc/mediaCache';
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();
@@ -293,6 +293,7 @@ export async function POST(req: Request) {
       return ord;
     });
 
+    invalidateServerMicroCache(['order', 'stage', 'finance', 'dashboard', 'customers']);
     return NextResponse.json({
       success: true,
       message: `Pesanan ${saved.nomorOrder} berhasil disimpan!`,
@@ -317,6 +318,7 @@ export async function DELETE(req: Request) {
     where: { id },
     data: { isDeleted: true, statusOrder: 'Dibatalkan' },
   });
+  invalidateServerMicroCache(['order', 'stage', 'finance', 'dashboard', 'customers']);
   return NextResponse.json({ success: true, message: 'Pesanan berhasil dihapus.' });
 }
 
