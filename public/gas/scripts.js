@@ -10731,6 +10731,10 @@ function shouldRefreshTabForMutation_(tab, domains, fnName) {
 window._tabSyncDebounceTimers = window._tabSyncDebounceTimers || {};
 function scheduleSilentTabSync_(tab, delayMs) {
   if (!tab || tab === 'settings') return;
+  if (typeof document !== 'undefined' && document.hidden) {
+    window._pendingHiddenTabSync = tab;
+    return;
+  }
   if (window._tabSyncDebounceTimers[tab]) {
     clearTimeout(window._tabSyncDebounceTimers[tab]);
   }
@@ -11322,6 +11326,11 @@ function initRealtimeSyncWatcher() {
         } else if (rt.client && rt.wsState !== 'connected') {
           try { rt.client.connect(); } catch (_e) {}
           runRealtimeCatchupRecovery();
+        }
+        if (window._pendingHiddenTabSync && window._pendingHiddenTabSync === appState.currentTab) {
+          var pendingTab = window._pendingHiddenTabSync;
+          window._pendingHiddenTabSync = '';
+          scheduleSilentTabSync_(pendingTab, 120);
         }
       }
     });
@@ -15072,7 +15081,7 @@ function loadInvoicesHubView(container, silent) {
 
   return Promise.all([
     callBackend('apiGetOrders', { pageSize: 100 }),
-    callBackend('apiGetSuratJalanData', ''),
+    callBackend('apiGetSuratJalanData', { summaryOnly: true }),
     callBackend('apiGetPurchasing', {}),
     callBackend('apiGetMakloonInvoices', '')
   ]).then(function(results) {

@@ -408,7 +408,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         result = await handleDeletePricelistRule(String(param || args[0] || ''), token, cookieUser);
         break;
       case 'apiGetSuratJalanData':
-        result = await handleGetSuratJalanData(token, cookieUser);
+        result = await handleGetSuratJalanData(token, cookieUser, param);
         break;
       case 'apiGenerateSuratJalanImagesPDF':
         result = await handleGenerateSuratJalanImagesPDF(String(param || args[0] || ''), token, cookieUser);

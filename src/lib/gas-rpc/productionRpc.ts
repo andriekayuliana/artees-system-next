@@ -15,6 +15,31 @@ import {
   bumpSyncDomains,
 } from './context';
 import { publishRealtimeEvent, nextRealtimeSeq } from '@/lib/realtime/ablyServer';
+import {
+  getOrderItemPhotoMetaMap,
+  dehydrateRawPhotoValue,
+  withServerMicroCache,
+  OrderItemPhotoUrls,
+} from './mediaCache';
+
+const ORDER_ITEM_LIGHT_SELECT = {
+  id: true,
+  orderId: true,
+  namaModel: true,
+  jenisProduk: true,
+  bawahanType: true,
+  materialKain: true,
+  modelLengan: true,
+  modelKerah: true,
+  modelBawah: true,
+  warna: true,
+  ukuran: true,
+  totalPcs: true,
+  hargaSatuan: true,
+  subtotal: true,
+  stageProgress: true,
+  catatanItem: true,
+} as const;
 
 function assertStageRolePermission(user: GasUser, allowedRole: string, stageLabel: string) {
   const r = (user.role || '').toUpperCase();
@@ -276,9 +301,10 @@ function formatWorksheetOrderRecord(
     desainMap: Record<string, boolean>;
     cuttingMap: Record<string, boolean>;
     makloonPartsMap: Record<string, any>;
+    photoMetaMap?: Record<string, OrderItemPhotoUrls>;
   }
 ) {
-  const { canSeeFinance, desainMap, cuttingMap, makloonPartsMap } = opts;
+  const { canSeeFinance, desainMap, cuttingMap, makloonPartsMap, photoMetaMap } = opts;
   const ordPcs = ord.totalPcs || 0;
   const ordId = ord.id;
   const subInfo = ord.sublim
@@ -332,10 +358,10 @@ function formatWorksheetOrderRecord(
         material: it.materialKain || '',
         materialKain: it.materialKain || '',
         modelLengan: it.modelLengan || 'Pendek',
-        fotoDepan: it.fotoDepan || '',
-        fotoBelakang: it.fotoBelakang || '',
-        fotoKerah: it.fotoKerah || '',
-        fotoBawah: it.fotoBawah || '',
+        fotoDepan: (photoMetaMap && photoMetaMap[it.id]?.fotoDepan) ?? dehydrateRawPhotoValue(it.fotoDepan, { type: 'item', id: it.id, slot: 'fotoDepan' }),
+        fotoBelakang: (photoMetaMap && photoMetaMap[it.id]?.fotoBelakang) ?? dehydrateRawPhotoValue(it.fotoBelakang, { type: 'item', id: it.id, slot: 'fotoBelakang' }),
+        fotoKerah: (photoMetaMap && photoMetaMap[it.id]?.fotoKerah) ?? dehydrateRawPhotoValue(it.fotoKerah, { type: 'item', id: it.id, slot: 'fotoKerah' }),
+        fotoBawah: (photoMetaMap && photoMetaMap[it.id]?.fotoBawah) ?? dehydrateRawPhotoValue(it.fotoBawah, { type: 'item', id: it.id, slot: 'fotoBawah' }),
         totalPcs: it.totalPcs || 1,
         hargaSatuan: canSeeFinance ? it.hargaSatuan || 0 : 0,
         stageProgress: parsedUnits.base,
@@ -458,7 +484,7 @@ export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
     prisma.order.findFirst({
       where: { OR: [{ id: orderId }, { nomorOrder: orderId }] },
       include: {
-        items: true,
+        items: { select: ORDER_ITEM_LIGHT_SELECT },
         namesets: true,
         sublim: true,
         qc: true,
@@ -471,11 +497,13 @@ export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
     getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}),
   ]);
   if (!ord || ord.isDeleted || ord.statusOrder === 'Dibatalkan') return null;
+  const photoMetaMap = await getOrderItemPhotoMetaMap([ord.id]);
   return formatWorksheetOrderRecord(ord, {
     canSeeFinance: false, // Never broadcast financial or phone data over realtime channels
     desainMap,
     cuttingMap,
     makloonPartsMap,
+    photoMetaMap,
   }).record;
 }
 
@@ -483,84 +511,158 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
   const user = await requireGasUser(token, cookieUser);
   const canSeeFinance = isOwnerOrAdminRole(user.role);
 
-  const [orders, desainMap, cuttingMap, makloonPartsMap] = await Promise.all([
-    prisma.order.findMany({
-      where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
-      orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }],
-      include: {
-        items: true,
-        namesets: true,
-        sublim: true,
-        qc: true,
-        konveksiKirim: true,
-        konveksiKembali: true,
-      },
-    }),
-    getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
-    getSettingJson<Record<string, boolean>>('WORKSHEET_CUTTING_FLAGS_JSON', {}),
-    getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}),
-  ]);
+  return withServerMicroCache(
+    `worksheet:${canSeeFinance ? 'fin' : 'ops'}`,
+    ['stage', 'order'],
+    15000,
+    async () => {
+      const [orders, photoMetaMap, desainMap, cuttingMap, makloonPartsMap] = await Promise.all([
+        prisma.order.findMany({
+          where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
+          orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }],
+          include: {
+            items: { select: ORDER_ITEM_LIGHT_SELECT },
+            namesets: true,
+            sublim: true,
+            qc: true,
+            konveksiKirim: true,
+            konveksiKembali: true,
+          },
+        }),
+        getOrderItemPhotoMetaMap(),
+        getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
+        getSettingJson<Record<string, boolean>>('WORKSHEET_CUTTING_FLAGS_JSON', {}),
+        getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}),
+      ]);
 
-  let countTotalOrders = 0;
-  let countTotalPcs = 0;
-  let countBelumSublimOrders = 0;
-  let countBelumSublimPcs = 0;
-  let countBelumQcOrders = 0;
-  let countBelumQcPcs = 0;
-  let countSiapKirimOrders = 0;
-  let countSiapKirimPcs = 0;
-  let countSelesaiOrders = 0;
-  let countSelesaiPcs = 0;
+      let countTotalOrders = 0;
+      let countTotalPcs = 0;
+      let countBelumSublimOrders = 0;
+      let countBelumSublimPcs = 0;
+      let countBelumQcOrders = 0;
+      let countBelumQcPcs = 0;
+      let countSiapKirimOrders = 0;
+      let countSiapKirimPcs = 0;
+      let countSelesaiOrders = 0;
+      let countSelesaiPcs = 0;
 
-  const itemsList = orders.map((ord) => {
-    const formatted = formatWorksheetOrderRecord(ord, {
-      canSeeFinance,
-      desainMap,
-      cuttingMap,
-      makloonPartsMap,
-    });
-    const ordPcs = formatted.ordPcs;
-    countTotalOrders++;
-    countTotalPcs += ordPcs;
-    if (formatted.classification === 'selesai') {
-      countSelesaiOrders++;
-      countSelesaiPcs += ordPcs;
-    } else if (formatted.classification === 'siapKirim') {
-      countSiapKirimOrders++;
-      countSiapKirimPcs += ordPcs;
-    } else if (formatted.classification === 'belumQc') {
-      countBelumQcOrders++;
-      countBelumQcPcs += ordPcs;
-    } else {
-      countBelumSublimOrders++;
-      countBelumSublimPcs += ordPcs;
+      const itemsList = orders.map((ord) => {
+        const formatted = formatWorksheetOrderRecord(ord, {
+          canSeeFinance,
+          desainMap,
+          cuttingMap,
+          makloonPartsMap,
+          photoMetaMap,
+        });
+        const ordPcs = formatted.ordPcs;
+        countTotalOrders++;
+        countTotalPcs += ordPcs;
+        if (formatted.classification === 'selesai') {
+          countSelesaiOrders++;
+          countSelesaiPcs += ordPcs;
+        } else if (formatted.classification === 'siapKirim') {
+          countSiapKirimOrders++;
+          countSiapKirimPcs += ordPcs;
+        } else if (formatted.classification === 'belumQc') {
+          countBelumQcOrders++;
+          countBelumQcPcs += ordPcs;
+        } else {
+          countBelumSublimOrders++;
+          countBelumSublimPcs += ordPcs;
+        }
+        return formatted.record;
+      });
+
+      return {
+        syncSeq: nextRealtimeSeq(),
+        kpi: {
+          totalOrders: countTotalOrders,
+          totalPcs: countTotalPcs,
+          belumSublimOrders: countBelumSublimOrders,
+          belumSublimPcs: countBelumSublimPcs,
+          belumQcOrders: countBelumQcOrders,
+          belumQcPcs: countBelumQcPcs,
+          siapKirimOrders: countSiapKirimOrders,
+          siapKirimPcs: countSiapKirimPcs,
+          selesaiOrders: countSelesaiOrders,
+          selesaiPcs: countSelesaiPcs,
+        },
+        summary: {
+          totalAktif: countTotalOrders,
+          belumSublim: countBelumSublimOrders,
+          prosesSublim: countBelumQcOrders,
+          selesaiSublim: countSiapKirimOrders,
+          sudahKirimKonveksi: countSiapKirimOrders,
+        },
+        orders: itemsList,
+      };
     }
-    return formatted.record;
-  });
+  );
+}
 
-  return {
-    syncSeq: nextRealtimeSeq(),
-    kpi: {
-      totalOrders: countTotalOrders,
-      totalPcs: countTotalPcs,
-      belumSublimOrders: countBelumSublimOrders,
-      belumSublimPcs: countBelumSublimPcs,
-      belumQcOrders: countBelumQcOrders,
-      belumQcPcs: countBelumQcPcs,
-      siapKirimOrders: countSiapKirimOrders,
-      siapKirimPcs: countSiapKirimPcs,
-      selesaiOrders: countSelesaiOrders,
-      selesaiPcs: countSelesaiPcs,
-    },
-    summary: {
-      totalAktif: countTotalOrders,
-      belumSublim: countBelumSublimOrders,
-      prosesSublim: countBelumQcOrders,
-      selesaiSublim: countSiapKirimOrders,
-      sudahKirimKonveksi: countSiapKirimOrders,
-    },
-    orders: itemsList,
-  };
+/**
+ * Computes the exact same worksheet pipeline KPI totals using minimal column projection
+ * (zero photo columns, zero namesets) for Dashboard/Report analytics without duplicate queries.
+ */
+export async function getWorksheetKpiSummary() {
+  return withServerMicroCache('worksheetKpi', ['stage', 'order'], 15000, async () => {
+    const orders = await prisma.order.findMany({
+      where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
+      select: {
+        totalPcs: true,
+        statusOrder: true,
+        sublim: { select: { status: true } },
+        qc: { select: { jmlSiapJahit: true } },
+        konveksiKembali: { select: { jmlKembali: true } },
+        items: { select: { totalPcs: true, stageProgress: true } },
+      },
+    });
+
+    let totalOrders = 0;
+    let totalPcs = 0;
+    let belumSublimPcs = 0;
+    let belumQcPcs = 0;
+    let siapKirimPcs = 0;
+    let selesaiPcs = 0;
+
+    for (const ord of orders) {
+      const ordPcs = ord.totalPcs || 0;
+      totalOrders++;
+      totalPcs += ordPcs;
+
+      const items = Array.isArray(ord.items) ? ord.items : [];
+      let itemSublimCount = 0;
+      let itemQcCount = 0;
+      let itemPackingCount = 0;
+      let hasItemProgress = false;
+      for (const it of items) {
+        const parsed = parseItemStageUnits(it.stageProgress, it.totalPcs);
+        itemSublimCount += parsed.counts.sublim;
+        itemQcCount += parsed.counts.qc;
+        itemPackingCount += parsed.counts.packing;
+        if (parsed.counts.any) hasItemProgress = true;
+      }
+
+      const totalKembali = (ord.konveksiKembali || []).reduce((s, k) => s + (k.jmlKembali || 0), 0);
+      const statusOrd = ord.statusOrder;
+      const isSelesai =
+        statusOrd === 'Selesai' ||
+        statusOrd === 'Dikirim' ||
+        (hasItemProgress && itemPackingCount >= ordPcs && ordPcs > 0);
+      const isQcOk =
+        ((ord.qc?.jmlSiapJahit || 0) >= ordPcs && ordPcs > 0) ||
+        (totalKembali >= ordPcs && ordPcs > 0) ||
+        (hasItemProgress && itemQcCount >= ordPcs && ordPcs > 0);
+      const isSublimOk = ord.sublim?.status === 'Selesai' || (hasItemProgress && itemSublimCount >= ordPcs && ordPcs > 0);
+
+      if (isSelesai) selesaiPcs += ordPcs;
+      else if (isQcOk) siapKirimPcs += ordPcs;
+      else if (isSublimOk) belumQcPcs += ordPcs;
+      else belumSublimPcs += ordPcs;
+    }
+
+    return { totalOrders, totalPcs, belumSublimPcs, belumQcPcs, siapKirimPcs, selesaiPcs };
+  });
 }
 
 export async function handleToggleSublim(payload: any, token?: string | null, cookieUser?: GasUser | null) {
@@ -1224,132 +1326,141 @@ export async function handleGetProductionWorksheetOffline(poId: any, token?: str
   const canSeeFinance = isOwnerOrAdminRole(user.role);
   const selectedId = typeof poId === 'string' && poId !== token ? poId : null;
 
-  const orders = await prisma.order.findMany({
-    where: {
-      isDeleted: false,
-      tipeOrder: 'Offline',
-      NOT: { statusOrder: { in: ['Dibatalkan', 'Selesai', 'Dikirim'] } },
-    },
-    orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }],
-    include: { items: true, namesets: true, sublim: true },
-  });
+  return withServerMicroCache(
+    `worksheetOff:${selectedId || 'default'}:${canSeeFinance ? 'fin' : 'ops'}`,
+    ['stage', 'order'],
+    15000,
+    async () => {
+      const orders = await prisma.order.findMany({
+        where: {
+          isDeleted: false,
+          tipeOrder: 'Offline',
+          NOT: { statusOrder: { in: ['Dibatalkan', 'Selesai', 'Dikirim'] } },
+        },
+        orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }],
+        include: { items: { select: ORDER_ITEM_LIGHT_SELECT }, namesets: true, sublim: true },
+      });
 
-  const offlineOrders = orders.filter((ord) => {
-    const total = ord.namesets.length;
-    const packDone = ord.namesets.filter((n) => (n.keterangan || '').includes('[P:OK]')).length;
-    return !(total > 0 && packDone >= total);
-  });
+      const offlineOrders = orders.filter((ord) => {
+        const total = ord.namesets.length;
+        const packDone = ord.namesets.filter((n) => (n.keterangan || '').includes('[P:OK]')).length;
+        return !(total > 0 && packDone >= total);
+      });
 
-  if (offlineOrders.length === 0) {
-    return { syncSeq: nextRealtimeSeq(), poCards: [], selectedPO: null, canSeeFinance };
-  }
+      if (offlineOrders.length === 0) {
+        return { syncSeq: nextRealtimeSeq(), poCards: [], selectedPO: null, canSeeFinance };
+      }
 
-  let targetOrder = selectedId
-    ? offlineOrders.find((o) => o.id === selectedId || o.nomorOrder === selectedId)
-    : undefined;
-  if (!targetOrder) targetOrder = offlineOrders[0];
+      let targetOrder = selectedId
+        ? offlineOrders.find((o) => o.id === selectedId || o.nomorOrder === selectedId)
+        : undefined;
+      if (!targetOrder) targetOrder = offlineOrders[0];
 
-  const poCards = offlineOrders.map((o) => {
-    const nsTotal = o.namesets.length;
-    const nsSublim = o.namesets.filter((n) => (n.keterangan || '').includes('[S:OK]')).length;
-    let subPct = 0;
-    if (nsTotal > 0) subPct = Math.min(100, Math.round((nsSublim / nsTotal) * 100));
-    else if (o.sublim?.status === 'Selesai') subPct = 100;
-    return {
-      orderId: o.id,
-      nomorOrder: o.nomorOrder,
-      namaPelanggan: o.namaPelanggan || '-',
-      totalPcs: o.totalPcs || 0,
-      sublimPct: subPct,
-      statusBadge: o.statusOrder || 'Siap Produksi',
-      deadline: o.deadline || '-',
-      isSelected: o.id === targetOrder!.id,
-    };
-  });
+      const poCards = offlineOrders.map((o) => {
+        const nsTotal = o.namesets.length;
+        const nsSublim = o.namesets.filter((n) => (n.keterangan || '').includes('[S:OK]')).length;
+        let subPct = 0;
+        if (nsTotal > 0) subPct = Math.min(100, Math.round((nsSublim / nsTotal) * 100));
+        else if (o.sublim?.status === 'Selesai') subPct = 100;
+        return {
+          orderId: o.id,
+          nomorOrder: o.nomorOrder,
+          namaPelanggan: o.namaPelanggan || '-',
+          totalPcs: o.totalPcs || 0,
+          sublimPct: subPct,
+          statusBadge: o.statusOrder || 'Siap Produksi',
+          deadline: o.deadline || '-',
+          isSelected: o.id === targetOrder!.id,
+        };
+      });
 
-  const selItem = targetOrder.items[0];
-  const itemById: Record<string, any> = {};
-  for (const it of targetOrder.items) itemById[it.id] = it;
+      const selItem = targetOrder.items[0];
+      const photoMetaMap = await getOrderItemPhotoMetaMap([targetOrder.id]);
+      const selPhotos = selItem ? photoMetaMap[selItem.id] : undefined;
+      const itemById: Record<string, any> = {};
+      for (const it of targetOrder.items) itemById[it.id] = it;
 
-  let sublimDone = 0;
-  let qcDone = 0;
-  let packingDone = 0;
-  const totalPcsPO = targetOrder.totalPcs || 0;
-  const seenOfflineNs = new Set<string>();
-  const playerList: any[] = [];
+      let sublimDone = 0;
+      let qcDone = 0;
+      let packingDone = 0;
+      const totalPcsPO = targetOrder.totalPcs || 0;
+      const seenOfflineNs = new Set<string>();
+      const playerList: any[] = [];
 
-  for (const ns of targetOrder.namesets) {
-    const ket = ns.keterangan || '';
-    const pNama = ns.namaPemain || '-';
-    const pNo = ns.nomorPunggung || '-';
-    const pUk = ns.ukuran || '-';
-    if (totalPcsPO === 1) {
-      const k = `${pNama.trim()}|${pNo.trim()}|${pUk.trim()}`.toLowerCase();
-      if (seenOfflineNs.has(k)) continue;
-      seenOfflineNs.add(k);
+      for (const ns of targetOrder.namesets) {
+        const ket = ns.keterangan || '';
+        const pNama = ns.namaPemain || '-';
+        const pNo = ns.nomorPunggung || '-';
+        const pUk = ns.ukuran || '-';
+        if (totalPcsPO === 1) {
+          const k = `${pNama.trim()}|${pNo.trim()}|${pUk.trim()}`.toLowerCase();
+          if (seenOfflineNs.has(k)) continue;
+          seenOfflineNs.add(k);
+        }
+        const sSublim = ket.includes('[S:OK]');
+        const sQC = ket.includes('[Q:OK]');
+        const sPack = ket.includes('[P:OK]');
+        if (sSublim) sublimDone++;
+        if (sQC) qcDone++;
+        if (sPack) packingDone++;
+        const nsItem = (ns.itemId && itemById[ns.itemId]) || selItem;
+        const no = playerList.length + 1;
+        playerList.push({
+          namesetId: ns.id,
+          noUrut: (no < 10 ? '0' : '') + no,
+          namaPemain: pNama,
+          nomorPunggung: pNo,
+          ukuran: pUk,
+          lengan: nsItem?.modelLengan || 'Pendek',
+          keterangan: ket.replace(/\[[SQP]:OK\]/g, '').trim() || '-',
+          stepSublim: sSublim,
+          stepQC: sQC,
+          stepPacking: sPack,
+        });
+      }
+
+      return {
+        syncSeq: nextRealtimeSeq(),
+        poCards,
+        canSeeFinance,
+        selectedPO: {
+          orderId: targetOrder.id,
+          nomorPO: targetOrder.nomorOrder,
+          namaTim: targetOrder.namaPelanggan || '-',
+          totalPcs: totalPcsPO,
+          statusBayar: canSeeFinance ? targetOrder.statusBayar || '-' : null,
+          dpLunas: canSeeFinance ? targetOrder.totalBayar || 0 : null,
+          sisaTagihan: canSeeFinance ? targetOrder.sisaTagihan || 0 : null,
+          deadline: targetOrder.deadline || '-',
+          formatPaket: selItem?.jenisProduk || targetOrder.jenisPesanan || 'Full Order',
+          bahanKain: selItem?.materialKain || '-',
+          konstruksiKerah: selItem?.modelKerah || '-',
+          bahanRib: selItem?.modelBawah || '-',
+          konfigurasiLengan: selItem?.modelLengan || '-',
+          profilTinta: selItem?.warna || '-',
+          catatanKhusus: targetOrder.catatan || '-',
+          supervisor: targetOrder.createdBy || '-',
+          spkDicetak: targetOrder.createdAt || '-',
+          accPhotos: {
+            tampakDepan: selPhotos?.fotoDepan || '',
+            tampakBelakang: selPhotos?.fotoBelakang || '',
+            detailKerah: selPhotos?.fotoKerah || '',
+            detailLengan: selPhotos?.fotoBawah || '',
+          },
+          players: playerList,
+          metrics: {
+            sublimDone,
+            sublimTotal: playerList.length > 0 ? playerList.length : totalPcsPO,
+            qcDone,
+            qcTotal: playerList.length > 0 ? playerList.length : totalPcsPO,
+            packingDone,
+            packingTotal: playerList.length > 0 ? playerList.length : totalPcsPO,
+            sisaJahit: Math.max(0, (playerList.length > 0 ? playerList.length : totalPcsPO) - qcDone),
+          },
+        },
+      };
     }
-    const sSublim = ket.includes('[S:OK]');
-    const sQC = ket.includes('[Q:OK]');
-    const sPack = ket.includes('[P:OK]');
-    if (sSublim) sublimDone++;
-    if (sQC) qcDone++;
-    if (sPack) packingDone++;
-    const nsItem = (ns.itemId && itemById[ns.itemId]) || selItem;
-    const no = playerList.length + 1;
-    playerList.push({
-      namesetId: ns.id,
-      noUrut: (no < 10 ? '0' : '') + no,
-      namaPemain: pNama,
-      nomorPunggung: pNo,
-      ukuran: pUk,
-      lengan: nsItem?.modelLengan || 'Pendek',
-      keterangan: ket.replace(/\[[SQP]:OK\]/g, '').trim() || '-',
-      stepSublim: sSublim,
-      stepQC: sQC,
-      stepPacking: sPack,
-    });
-  }
-
-  return {
-    syncSeq: nextRealtimeSeq(),
-    poCards,
-    canSeeFinance,
-    selectedPO: {
-      orderId: targetOrder.id,
-      nomorPO: targetOrder.nomorOrder,
-      namaTim: targetOrder.namaPelanggan || '-',
-      totalPcs: totalPcsPO,
-      statusBayar: canSeeFinance ? targetOrder.statusBayar || '-' : null,
-      dpLunas: canSeeFinance ? targetOrder.totalBayar || 0 : null,
-      sisaTagihan: canSeeFinance ? targetOrder.sisaTagihan || 0 : null,
-      deadline: targetOrder.deadline || '-',
-      formatPaket: selItem?.jenisProduk || targetOrder.jenisPesanan || 'Full Order',
-      bahanKain: selItem?.materialKain || '-',
-      konstruksiKerah: selItem?.modelKerah || '-',
-      bahanRib: selItem?.modelBawah || '-',
-      konfigurasiLengan: selItem?.modelLengan || '-',
-      profilTinta: selItem?.warna || '-',
-      catatanKhusus: targetOrder.catatan || '-',
-      supervisor: targetOrder.createdBy || '-',
-      spkDicetak: targetOrder.createdAt || '-',
-      accPhotos: {
-        tampakDepan: selItem?.fotoDepan || '',
-        tampakBelakang: selItem?.fotoBelakang || '',
-        detailKerah: selItem?.fotoKerah || '',
-        detailLengan: selItem?.fotoBawah || '',
-      },
-      players: playerList,
-      metrics: {
-        sublimDone,
-        sublimTotal: playerList.length > 0 ? playerList.length : totalPcsPO,
-        qcDone,
-        qcTotal: playerList.length > 0 ? playerList.length : totalPcsPO,
-        packingDone,
-        packingTotal: playerList.length > 0 ? playerList.length : totalPcsPO,
-        sisaJahit: Math.max(0, (playerList.length > 0 ? playerList.length : totalPcsPO) - qcDone),
-      },
-    },
-  };
+  );
 }
 
 export async function handleTogglePlayerStep(payload: any, token?: string | null, cookieUser?: GasUser | null) {
@@ -1594,21 +1705,49 @@ function buildSuratJalanCatatanStr(rawNote: unknown, isTambahanSore: boolean): s
   return `${clean} ${SJ_TAMBAHAN_SORE_TAG}`;
 }
 
-export async function handleGetSuratJalanData(token?: string | null, cookieUser?: GasUser | null) {
+export async function handleGetSuratJalanData(
+  token?: string | null,
+  cookieUser?: GasUser | null,
+  opts?: { summaryOnly?: boolean } | any
+) {
   const user = await requireGasUser(token, cookieUser);
   const canSeePrice = isOwnerOrAdminRole(user.role);
+  const summaryOnly = !!(opts && typeof opts === 'object' && opts.summaryOnly);
 
-  const [orders, kirimRows, kembaliRows, masterModels, desainMap, sjLenganMap] = await Promise.all([
-    prisma.order.findMany({
-      include: { items: true, namesets: true, sublim: true, qc: true },
-      orderBy: [{ tanggalOrder: 'desc' }],
-    }),
-    prisma.konveksiKirim.findMany({ orderBy: { id: 'desc' } }),
-    prisma.konveksiKembali.findMany(),
-    handleGetMasterModels(token, user),
-    getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
-    getSettingJson<Record<string, string>>('SJ_LINE_LENGAN_JSON', {}),
-  ]);
+  return withServerMicroCache(
+    `suratJalan:${canSeePrice ? 'fin' : 'ops'}:${summaryOnly ? 'sum' : 'full'}`,
+    ['stage', 'order', 'finance', 'master'],
+    15000,
+    async () => {
+      const [orders, photoMetaMap, kirimRows, kembaliRows, masterModels, desainMap, sjLenganMap] = await Promise.all([
+        prisma.order.findMany({
+          select: {
+            id: true,
+            nomorOrder: true,
+            tipeOrder: true,
+            tanggalOrder: true,
+            namaPelanggan: true,
+            deadline: true,
+            catatan: true,
+            totalPcs: true,
+            desainSent: true,
+            statusOrder: true,
+            jenisPesanan: true,
+            isDeleted: true,
+            items: { select: ORDER_ITEM_LIGHT_SELECT },
+            namesets: summaryOnly ? false : { select: { keterangan: true } },
+            sublim: summaryOnly ? false : { select: { status: true } },
+            qc: summaryOnly ? false : { select: { jmlSiapJahit: true } },
+          },
+          orderBy: [{ tanggalOrder: 'desc' }],
+        }),
+        summaryOnly ? Promise.resolve({} as Record<string, OrderItemPhotoUrls>) : getOrderItemPhotoMetaMap(),
+        prisma.konveksiKirim.findMany({ orderBy: { id: 'desc' } }),
+        prisma.konveksiKembali.findMany(),
+        handleGetMasterModels(token, user),
+        getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
+        getSettingJson<Record<string, string>>('SJ_LINE_LENGAN_JSON', {}),
+      ]);
 
   const tarifByModel: Record<string, number> = {};
   if (canSeePrice) {
@@ -1701,10 +1840,10 @@ export async function handleGetSuratJalanData(token?: string | null, cookieUser?
       warna: it.warna || '',
       ukuran: formatSuratJalanSize(it.ukuran),
       catatanItem: it.catatanItem || '',
-      fotoDepan: it.fotoDepan || '',
-      fotoBelakang: it.fotoBelakang || '',
-      fotoKerah: it.fotoKerah || '',
-      fotoBawah: it.fotoBawah || '',
+      fotoDepan: (photoMetaMap[it.id]?.fotoDepan) ?? '',
+      fotoBelakang: (photoMetaMap[it.id]?.fotoBelakang) ?? '',
+      fotoKerah: (photoMetaMap[it.id]?.fotoKerah) ?? '',
+      fotoBawah: (photoMetaMap[it.id]?.fotoBawah) ?? '',
       totalPcs: it.totalPcs || 1,
     }));
     const firstSpec = oItems[0] || {};
@@ -1717,6 +1856,7 @@ export async function handleGetSuratJalanData(token?: string | null, cookieUser?
       specDetail: firstSpec,
     };
 
+    if (summaryOnly) continue;
     if (ord.isDeleted) continue;
     if (['Dibatalkan', 'Dikirim', 'Selesai'].includes(ord.statusOrder)) continue;
     if ((ord.tipeOrder || '').toLowerCase() === 'makloon' || (ord.jenisPesanan || '').toLowerCase().includes('maklun')) continue;
@@ -1730,12 +1870,13 @@ export async function handleGetSuratJalanData(token?: string | null, cookieUser?
         if (sp.qc) itemQc++;
       } catch { }
     }
-    const nsSub = ord.namesets.filter((n) => (n.keterangan || '').includes('[S:OK]')).length;
-    const nsQc = ord.namesets.filter((n) => (n.keterangan || '').includes('[Q:OK]')).length;
+    const nsRows = Array.isArray(ord.namesets) ? ord.namesets : [];
+    const nsSub = nsRows.filter((n: any) => (n.keterangan || '').includes('[S:OK]')).length;
+    const nsQc = nsRows.filter((n: any) => (n.keterangan || '').includes('[Q:OK]')).length;
 
     const isDesainOk = (ord.tipeOrder || '').toLowerCase() !== 'online' || !!(ord.desainSent || desainMap[ord.id]);
-    const isSublimOk = ord.sublim?.status === 'Selesai' || itemSub > 0 || nsSub > 0;
-    const isQcOk = (ord.qc?.jmlSiapJahit || 0) > 0 || itemQc > 0 || nsQc > 0;
+    const isSublimOk = (ord as any).sublim?.status === 'Selesai' || itemSub > 0 || nsSub > 0;
+    const isQcOk = (((ord as any).qc?.jmlSiapJahit) || 0) > 0 || itemQc > 0 || nsQc > 0;
     if (!isDesainOk || !isSublimOk || !isQcOk) continue;
 
     const sudahKirim = terkirimByOrderId[ord.id] || 0;
@@ -1826,10 +1967,12 @@ export async function handleGetSuratJalanData(token?: string | null, cookieUser?
     sj.returnBatches = Object.values(batchMap).sort((a: any, b: any) =>
       `${a.tanggal} ${a.jam}`.localeCompare(`${b.tanggal} ${b.jam}`)
     );
-    return sj;
-  });
+      return sj;
+    });
 
-  return { readyOrders, suratJalanList, masterModels, canSeePrice };
+    return { readyOrders, suratJalanList, masterModels, canSeePrice };
+    }
+  );
 }
 
 function getNextKloterNumberForPrefix(rows: Array<{ noSuratJalan: string }>): number {
@@ -2190,7 +2333,17 @@ export async function handleGetMakloonSuratJalan(token?: string | null, cookieUs
     prisma.makloonSuratJalan.findMany({ where: { isDeleted: false }, orderBy: { id: 'desc' } }),
     prisma.order.findMany({
       where: { isDeleted: false, tipeOrder: 'Makloon' },
-      include: { items: true },
+      select: {
+        id: true,
+        nomorOrder: true,
+        tanggalOrder: true,
+        namaPelanggan: true,
+        akunToko: true,
+        jenisPesanan: true,
+        sumberPesanan: true,
+        totalPcs: true,
+        items: { select: { namaModel: true, materialKain: true, ukuran: true, totalPcs: true } },
+      },
       orderBy: { tanggalOrder: 'desc' },
     }),
   ]);

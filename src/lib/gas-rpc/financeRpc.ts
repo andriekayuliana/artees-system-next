@@ -9,7 +9,8 @@ import {
   makeRand3,
   logGasActivity,
 } from './context';
-import { handleGetProductionWorksheet } from './productionRpc';
+import { getWorksheetKpiSummary } from './productionRpc';
+import { withServerMicroCache } from './mediaCache';
 
 export async function handleGetFinanceSummary(filters: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
@@ -29,9 +30,30 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
   else if (periode === '30d') minDateStr = shiftDays(-29);
   else if (periode === '90d') minDateStr = shiftDays(-89);
 
+  return withServerMicroCache(
+    `financeSummary:${periode}:${buku}:${isOwner ? 'owner' : 'adm'}`,
+    ['finance', 'order', 'inventory', 'hrd'],
+    15000,
+    async () => {
   const [biayaRows, orderRows, poRows, hppRows] = await Promise.all([
     prisma.financeBiaya.findMany({ orderBy: { id: 'desc' } }),
-    prisma.order.findMany({ orderBy: { id: 'desc' } }),
+    prisma.order.findMany({
+      select: {
+        id: true,
+        nomorOrder: true,
+        tipeOrder: true,
+        statusOrder: true,
+        isDeleted: true,
+        tanggalOrder: true,
+        namaPelanggan: true,
+        totalPcs: true,
+        totalTagihan: true,
+        totalBayar: true,
+        sisaTagihan: true,
+        deadline: true,
+      },
+      orderBy: { id: 'desc' },
+    }),
     prisma.purchasingPO.findMany(),
     isOwner ? prisma.financeHPP.findMany() : Promise.resolve([]),
   ]);
@@ -191,6 +213,8 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
     res.labaBersih = Math.round(totalPemasukan - totalPengeluaran);
   }
   return res;
+    }
+  );
 }
 
 export async function handleGetHPP(token?: string | null, cookieUser?: GasUser | null) {
@@ -542,17 +566,37 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     endStr = filterObj?.endDate || todayStr;
   }
 
-  const [orderRows, biayaRows, hppRows, masterModels, invRows, makloonRows, wsData] = await Promise.all([
+  return withServerMicroCache(
+    `dashboard:${period}:${startStr}:${endStr}:${isOwner ? 'owner' : canSeeFinance ? 'fin' : 'ops'}`,
+    ['dashboard', 'order', 'stage', 'finance', 'inventory'],
+    15000,
+    async () => {
+  const [orderRows, biayaRows, hppRows, masterModels, invRows, makloonRows, wsKpi] = await Promise.all([
     prisma.order.findMany({
       where: { isDeleted: false, NOT: { statusOrder: { in: ['Dibatalkan', 'Retur'] } } },
-      include: { items: true },
+      select: {
+        id: true,
+        nomorOrder: true,
+        tipeOrder: true,
+        tanggalOrder: true,
+        deadline: true,
+        namaPelanggan: true,
+        nomorWa: true,
+        platform: true,
+        statusOrder: true,
+        totalPcs: true,
+        totalTagihan: true,
+        totalBayar: true,
+        sisaTagihan: true,
+        items: { select: { namaModel: true, totalPcs: true, subtotal: true } },
+      },
     }),
     prisma.financeBiaya.findMany(),
     isOwner ? prisma.financeHPP.findMany() : Promise.resolve([]),
     isOwner ? prisma.masterModel.findMany({ where: { isActive: true } }) : Promise.resolve([]),
     prisma.inventoryItem.findMany(),
     prisma.makloonInvoice.findMany({ where: { isDeleted: false } }),
-    handleGetProductionWorksheet(token, user).catch(() => null),
+    getWorksheetKpiSummary().catch(() => null),
   ]);
 
   const hppMap: Record<string, number> = {};
@@ -567,13 +611,13 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
   for (const m of masterModels) jahitMap[m.namaModel.trim().toLowerCase()] = m.tarifJahit || 0;
 
   const pipe = {
-    belumSublimPcs: wsData?.kpi?.belumSublimPcs || 0,
-    belumQcPcs: wsData?.kpi?.belumQcPcs || 0,
+    belumSublimPcs: wsKpi?.belumSublimPcs || 0,
+    belumQcPcs: wsKpi?.belumQcPcs || 0,
     diKonveksiPcs: 0,
-    siapKirimPcs: wsData?.kpi?.siapKirimPcs || 0,
-    selesaiPcs: wsData?.kpi?.selesaiPcs || 0,
-    aktifOrders: wsData?.kpi?.totalOrders || 0,
-    aktifPcs: wsData?.kpi?.totalPcs || 0,
+    siapKirimPcs: wsKpi?.siapKirimPcs || 0,
+    selesaiPcs: wsKpi?.selesaiPcs || 0,
+    aktifOrders: wsKpi?.totalOrders || 0,
+    aktifPcs: wsKpi?.totalPcs || 0,
   };
 
   let totalOrders = 0,
@@ -943,4 +987,6 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
       .slice(0, 5)
       .map((r) => ({ nama: r.nama, stok: r.stok, satuan: r.satuan || 'Kg' })),
   };
+    }
+  );
 }

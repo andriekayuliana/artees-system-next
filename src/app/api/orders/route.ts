@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { getOrderItemPhotoMetaMap, ORDER_ITEM_LIGHT_SELECT } from '@/lib/gas-rpc/mediaCache';
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();
@@ -30,14 +31,22 @@ export async function GET(req: Request) {
         : {}),
     },
     include: {
-      items: true,
+      items: { select: ORDER_ITEM_LIGHT_SELECT },
     },
     orderBy: [{ tanggalOrder: 'desc' }, { nomorOrder: 'desc' }],
     take: 250,
   });
 
+  const photoMap = await getOrderItemPhotoMetaMap(orders.map((o) => o.id));
   const safeOrders = orders.map((o) => ({
     ...o,
+    items: o.items.map((it) => ({
+      ...it,
+      fotoDepan: photoMap[it.id]?.fotoDepan || '',
+      fotoBelakang: photoMap[it.id]?.fotoBelakang || '',
+      fotoKerah: photoMap[it.id]?.fotoKerah || '',
+      fotoBawah: photoMap[it.id]?.fotoBawah || '',
+    })),
     hargaKotor: canSeeFinance ? o.hargaKotor : null,
     totalTagihan: canSeeFinance ? o.totalTagihan : null,
     totalBayar: canSeeFinance ? o.totalBayar : null,

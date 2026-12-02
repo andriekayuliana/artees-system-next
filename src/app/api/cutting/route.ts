@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { ORDER_ITEM_LIGHT_SELECT } from '@/lib/gas-rpc/mediaCache';
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -10,7 +11,7 @@ export async function GET() {
     prisma.inventoryItem.findMany({ orderBy: [{ nama: 'asc' }] }),
     prisma.order.findMany({
       where: { isDeleted: false, statusOrder: { notIn: ['Dikirim', 'Selesai', 'Dibatalkan'] } },
-      include: { items: true },
+      include: { items: { select: ORDER_ITEM_LIGHT_SELECT } },
       orderBy: [{ deadline: 'asc' }],
       take: 150,
     }),

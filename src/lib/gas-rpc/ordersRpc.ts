@@ -13,6 +13,14 @@ import {
 } from './context';
 import { buildItemUnitStates, buildSafeWorksheetOrderSnapshot } from './productionRpc';
 import { publishRealtimeEvent } from '@/lib/realtime/ablyServer';
+import {
+  getOrderItemPhotoMetaMap,
+  getOrderPaymentBuktiMetaMap,
+  getReturPhotoMetaMap,
+  parseMediaRefFromUrl,
+  dehydrateRawPhotoValue,
+  withServerMicroCache,
+} from './mediaCache';
 
 function extractSuratJalanColors(text: string): string {
   const s = String(text || '').toLowerCase();
@@ -54,10 +62,35 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
   const dateFrom = filters?.dateFrom ? String(filters.dateFrom).trim().slice(0, 10) : '';
   const dateTo = filters?.dateTo ? String(filters.dateTo).trim().slice(0, 10) : '';
 
-  const allOrders = await prisma.order.findMany({
-    where: { isDeleted: false },
-    orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }, { nomorOrder: 'desc' }],
-  });
+  const cacheKey = `orders:${tipeFilter}:${statusFilter}:${statusBayarFilter}:${pelangganFilter}:${platformFilter}:${dateFrom}:${dateTo}:${search}:${filters?.page || 1}:${filters?.pageSize || 25}`;
+  return withServerMicroCache(cacheKey, ['order', 'finance'], 12000, async () => {
+    const allOrders = await prisma.order.findMany({
+      where: { isDeleted: false },
+      select: {
+        id: true,
+        nomorOrder: true,
+        tipeOrder: true,
+        tanggalOrder: true,
+        namaPelanggan: true,
+        nomorWa: true,
+        platform: true,
+        akunToko: true,
+        nomorMarketplace: true,
+        sumberPesanan: true,
+        jenisPesanan: true,
+        totalPcs: true,
+        totalTagihan: true,
+        totalBayar: true,
+        sisaTagihan: true,
+        statusBayar: true,
+        statusOrder: true,
+        deadline: true,
+        catatan: true,
+        createdAt: true,
+        createdBy: true,
+      },
+      orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }, { nomorOrder: 'desc' }],
+    });
 
   const customerSet = new Set<string>();
   const platformSet = new Set<string>();
@@ -152,6 +185,7 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
     platforms: Array.from(platformSet).sort(),
     statuses: Array.from(statusSet).sort(),
   };
+  });
 }
 
 export async function handleGetOrderDetails(orderId: string, token?: string | null, cookieUser?: GasUser | null) {
@@ -160,15 +194,49 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
   const ord = await prisma.order.findFirst({
     where: { OR: [{ id: orderId }, { nomorOrder: orderId }] },
     include: {
-      items: true,
+      items: {
+        select: {
+          id: true,
+          orderId: true,
+          namaModel: true,
+          jenisProduk: true,
+          bawahanType: true,
+          materialKain: true,
+          modelLengan: true,
+          modelKerah: true,
+          modelBawah: true,
+          warna: true,
+          ukuran: true,
+          totalPcs: true,
+          hargaSatuan: true,
+          subtotal: true,
+          stageProgress: true,
+          catatanItem: true,
+        },
+      },
       namesets: true,
-      payments: true,
+      payments: {
+        select: {
+          id: true,
+          noPayment: true,
+          tanggal: true,
+          tahap: true,
+          metode: true,
+          nominal: true,
+          catatan: true,
+          createdBy: true,
+        },
+      },
     },
   });
   if (!ord) throw new Error('Order tidak ditemukan: ' + orderId);
 
-  const desainMap = await getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {});
   const canSeeFinance = isOwnerOrAdminRole(user.role);
+  const [desainMap, photoMetaMap, buktiMetaMap] = await Promise.all([
+    getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
+    getOrderItemPhotoMetaMap([ord.id]),
+    canSeeFinance ? getOrderPaymentBuktiMetaMap(ord.id) : Promise.resolve({} as Record<string, string>),
+  ]);
 
   const items = ord.items.map((it) => {
     let sizeBreakdown: any = {};
@@ -180,6 +248,7 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
       sizeBreakdown = { ukuran: it.ukuran || 'L' };
     }
     const parsedUnits = buildItemUnitStates(ord.id, !!ord.desainSent, it, desainMap);
+    const pMeta = photoMetaMap[it.id];
     return {
       itemId: it.id,
       desainSent: parsedUnits.unitStates[0]?.desainSent ?? !!(ord.desainSent || desainMap[ord.id + '__' + it.id] || desainMap[ord.id]),
@@ -195,10 +264,10 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
       totalPcs: it.totalPcs || 0,
       hargaSatuan: canSeeFinance ? it.hargaSatuan || 0 : 0,
       subtotal: canSeeFinance ? it.subtotal || 0 : 0,
-      fotoDepan: it.fotoDepan || '',
-      fotoBelakang: it.fotoBelakang || '',
-      fotoKerah: it.fotoKerah || '',
-      fotoBawah: it.fotoBawah || '',
+      fotoDepan: pMeta?.fotoDepan || '',
+      fotoBelakang: pMeta?.fotoBelakang || '',
+      fotoKerah: pMeta?.fotoKerah || '',
+      fotoBawah: pMeta?.fotoBawah || '',
       stageProgress: parsedUnits.base,
       unitStates: parsedUnits.unitStates,
       catatanItem: it.catatanItem || '',
@@ -232,7 +301,7 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
         tahap: p.tahap,
         metode: p.metode,
         nominal: p.nominal,
-        buktiUrl: p.buktiUrl || '-',
+        buktiUrl: buktiMetaMap[p.id] || '-',
         catatan: p.catatan || '-',
         createdBy: p.createdBy || '-',
       }))
@@ -359,11 +428,35 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
     });
   }
 
+  const existingItemPhotoLookup: Record<string, string> = {};
+  if (isEdit && existingOrder && !payload.preserveItems) {
+    const oldItems = await prisma.orderItem.findMany({
+      where: { orderId },
+      select: { id: true, fotoDepan: true, fotoBelakang: true, fotoKerah: true, fotoBawah: true },
+    });
+    for (const oi of oldItems) {
+      if (oi.fotoDepan) existingItemPhotoLookup[`${oi.id}:fotoDepan`] = oi.fotoDepan;
+      if (oi.fotoBelakang) existingItemPhotoLookup[`${oi.id}:fotoBelakang`] = oi.fotoBelakang;
+      if (oi.fotoKerah) existingItemPhotoLookup[`${oi.id}:fotoKerah`] = oi.fotoKerah;
+      if (oi.fotoBawah) existingItemPhotoLookup[`${oi.id}:fotoBawah`] = oi.fotoBawah;
+    }
+  }
+
   const uploadedByRef: Record<string, string> = {};
+  const unwrapExistingMediaUrl = (val: string): string => {
+    const ref = parseMediaRefFromUrl(val);
+    if (ref && ref.type === 'item' && ref.slot) {
+      return existingItemPhotoLookup[`${ref.id}:${ref.slot}`] || '';
+    }
+    return val;
+  };
   const resolvePhoto = (existingUrl: string, b64OrRef: string | undefined): string => {
-    if (!b64OrRef) return existingUrl;
+    const restoredExisting = unwrapExistingMediaUrl(existingUrl);
+    if (!b64OrRef) return restoredExisting;
     const s = String(b64OrRef);
-    if (s.startsWith('@REF:')) return uploadedByRef[s.substring(5)] || existingUrl;
+    if (s.startsWith('@REF:')) return uploadedByRef[s.substring(5)] || restoredExisting;
+    const restoredRef = unwrapExistingMediaUrl(s);
+    if (restoredRef !== s) return restoredRef;
     return s.startsWith('data:') || s.startsWith('http') ? s : `data:image/jpeg;base64,${s}`;
   };
 
@@ -845,7 +938,7 @@ export async function handleUploadOrderPhoto(args: unknown[], cookieUser?: GasUs
   };
   const col = slotMap[slotKey];
   if (col) {
-    const firstItem = await prisma.orderItem.findFirst({ where: { orderId } });
+    const firstItem = await prisma.orderItem.findFirst({ where: { orderId }, select: { id: true } });
     if (firstItem) {
       await prisma.orderItem.update({ where: { id: firstItem.id }, data: { [col]: dataUri } });
     }
@@ -951,42 +1044,68 @@ export async function handleReturOrder(payload: any, token?: string | null, cook
 
 export async function handleGetReturStock(token?: string | null, cookieUser?: GasUser | null) {
   await requireGasUser(token, cookieUser);
-  const rows = await prisma.returStock.findMany({ where: { isDeleted: false }, orderBy: { id: 'desc' } });
-  let siapJualPcs = 0;
-  let terjualUlangPcs = 0;
-  let terjualUlangOmzet = 0;
-  let rusakPcs = 0;
+  return withServerMicroCache('returStock', ['inventory', 'order'], 15000, async () => {
+    const [rows, returPhotoMap] = await Promise.all([
+      prisma.returStock.findMany({
+        where: { isDeleted: false },
+        select: {
+          id: true,
+          tanggalRetur: true,
+          orderId: true,
+          noOrder: true,
+          pelanggan: true,
+          namaModel: true,
+          bahan: true,
+          ukuran: true,
+          qtyAwal: true,
+          qtySisa: true,
+          hargaEst: true,
+          alasanRetur: true,
+          status: true,
+          hargaJualUlang: true,
+          tglTerjual: true,
+          catatan: true,
+        },
+        orderBy: { id: 'desc' },
+      }),
+      getReturPhotoMetaMap(),
+    ]);
+    let siapJualPcs = 0;
+    let terjualUlangPcs = 0;
+    let terjualUlangOmzet = 0;
+    let rusakPcs = 0;
 
-  const items = rows.map((r) => {
-    if (r.status === 'Rusak') {
-      rusakPcs += r.qtyAwal;
-    } else {
-      siapJualPcs += r.qtySisa;
-      terjualUlangPcs += Math.max(0, r.qtyAwal - r.qtySisa);
-      terjualUlangOmzet += Math.round(r.hargaJualUlang || 0);
-    }
-    return {
-      returId: r.id,
-      tanggalRetur: r.tanggalRetur,
-      orderId: r.orderId,
-      noOrder: r.noOrder,
-      pelanggan: r.pelanggan,
-      namaModel: r.namaModel,
-      bahan: r.bahan || '-',
-      ukuran: r.ukuran || '-',
-      qtyAwal: r.qtyAwal,
-      qtySisa: r.qtySisa,
-      hargaEst: Math.round(r.hargaEst || 0),
-      alasanRetur: r.alasanRetur || '-',
-      status: r.status,
-      hargaJualUlang: Math.round(r.hargaJualUlang || 0),
-      tglTerjual: r.tglTerjual || '-',
-      catatan: r.catatan || '-',
-      fotoDepan: r.fotoDepan || '',
-    };
+    const items = rows.map((r) => {
+      if (r.status === 'Rusak') {
+        rusakPcs += r.qtyAwal;
+      } else {
+        siapJualPcs += r.qtySisa;
+        terjualUlangPcs += Math.max(0, r.qtyAwal - r.qtySisa);
+        terjualUlangOmzet += Math.round(r.hargaJualUlang || 0);
+      }
+      return {
+        returId: r.id,
+        tanggalRetur: r.tanggalRetur,
+        orderId: r.orderId,
+        noOrder: r.noOrder,
+        pelanggan: r.pelanggan,
+        namaModel: r.namaModel,
+        bahan: r.bahan || '-',
+        ukuran: r.ukuran || '-',
+        qtyAwal: r.qtyAwal,
+        qtySisa: r.qtySisa,
+        hargaEst: Math.round(r.hargaEst || 0),
+        alasanRetur: r.alasanRetur || '-',
+        status: r.status,
+        hargaJualUlang: Math.round(r.hargaJualUlang || 0),
+        tglTerjual: r.tglTerjual || '-',
+        catatan: r.catatan || '-',
+        fotoDepan: returPhotoMap[r.id] || '',
+      };
+    });
+
+    return { kpi: { siapJualPcs, terjualUlangPcs, terjualUlangOmzet, rusakPcs }, items };
   });
-
-  return { kpi: { siapJualPcs, terjualUlangPcs, terjualUlangOmzet, rusakPcs }, items };
 }
 
 export async function handleJualUlangRetur(payload: any, token?: string | null, cookieUser?: GasUser | null) {
@@ -1050,7 +1169,7 @@ export async function handleUploadReturPhoto(payload: any, token?: string | null
   const dataUri = b64.includes('base64,') ? b64 : `data:${payload.mimeType || 'image/jpeg'};base64,${b64}`;
   await prisma.returStock.update({ where: { id: item.id }, data: { fotoDepan: dataUri } });
   await logGasActivity(user.userId, user.username, 'Upload Foto Retur', 'Inventory', item.id, '-', 'Saved', 'Upload foto depan barang retur');
-  return { success: true, message: 'Foto produk retur berhasil diunggah!', url: dataUri };
+  return { success: true, message: 'Foto produk retur berhasil diunggah!', url: dehydrateRawPhotoValue(dataUri, { type: 'retur', id: item.id }) };
 }
 
 export async function handleGetCustomers(query: string | undefined, token?: string | null, cookieUser?: GasUser | null) {
@@ -1058,6 +1177,18 @@ export async function handleGetCustomers(query: string | undefined, token?: stri
   const rows = await prisma.customer.findMany({ orderBy: { totalOrder: 'desc' } });
   const orders = await prisma.order.findMany({
     where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
+    select: {
+      id: true,
+      nomorOrder: true,
+      tanggalOrder: true,
+      tipeOrder: true,
+      totalPcs: true,
+      totalTagihan: true,
+      sisaTagihan: true,
+      statusOrder: true,
+      namaPelanggan: true,
+      nomorWa: true,
+    },
   });
 
   const statsByName: Record<string, any> = {};

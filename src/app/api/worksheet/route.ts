@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { publishRealtimeEvent } from '@/lib/realtime/ablyServer';
+import { getOrderItemPhotoMetaMap, ORDER_ITEM_LIGHT_SELECT } from '@/lib/gas-rpc/mediaCache';
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -10,7 +11,7 @@ export async function GET() {
   const orders = await prisma.order.findMany({
     where: { isDeleted: false, statusOrder: { not: 'Dibatalkan' } },
     include: {
-      items: true,
+      items: { select: ORDER_ITEM_LIGHT_SELECT },
       namesets: true,
       sublim: true,
       qc: true,
@@ -22,7 +23,19 @@ export async function GET() {
     take: 300,
   });
 
-  return NextResponse.json({ orders, role: user.role });
+  const photoMap = await getOrderItemPhotoMetaMap(orders.map((o) => o.id));
+  const dehydrated = orders.map((o) => ({
+    ...o,
+    items: o.items.map((it) => ({
+      ...it,
+      fotoDepan: photoMap[it.id]?.fotoDepan || '',
+      fotoBelakang: photoMap[it.id]?.fotoBelakang || '',
+      fotoKerah: photoMap[it.id]?.fotoKerah || '',
+      fotoBawah: photoMap[it.id]?.fotoBawah || '',
+    })),
+  }));
+
+  return NextResponse.json({ orders: dehydrated, role: user.role });
 }
 
 export async function PATCH(req: Request) {

@@ -15,6 +15,7 @@ import {
   setSettingJson,
 } from './context';
 import { ensureSeedUsers } from '@/lib/seed';
+import { getAppBrandingLogoMeta, dehydrateRawPhotoValue, withServerMicroCache } from './mediaCache';
 
 export async function handleAuthLogin(username: string, password: string) {
   await ensureSeedUsers();
@@ -199,11 +200,10 @@ export async function handleDeleteUser(userId: string, token?: string | null, co
 }
 
 export async function handleGetAppBranding() {
-  const [appLogoRow, brandLogoRow] = await Promise.all([
-    prisma.appSetting.findUnique({ where: { key: 'APP_LOGO_URL' } }),
-    prisma.appSetting.findUnique({ where: { key: 'BRAND_LOGO_DATA_URI' } }),
-  ]);
-  return { logoUrl: appLogoRow?.value || brandLogoRow?.value || '/gas/logo.svg' };
+  return withServerMicroCache('appBranding', ['master'], 60000, async () => {
+    const logoUrl = await getAppBrandingLogoMeta();
+    return { logoUrl };
+  });
 }
 
 export async function handleSaveAppLogo(payload: any, token?: string | null, cookieUser?: GasUser | null) {
@@ -213,9 +213,9 @@ export async function handleSaveAppLogo(payload: any, token?: string | null, coo
   }
   if (payload && payload.reset) {
     await prisma.appSetting.deleteMany({ where: { key: 'APP_LOGO_URL' } });
-    const brandLogoRow = await prisma.appSetting.findUnique({ where: { key: 'BRAND_LOGO_DATA_URI' } });
+    const logoUrl = await getAppBrandingLogoMeta();
     await logGasActivity(user.userId, user.username, 'Reset Logo Aplikasi', 'Settings', 'APP_LOGO', '-', 'Default', 'Reset logo aplikasi');
-    return { success: true, logoUrl: brandLogoRow?.value || '/gas/logo.svg', message: 'Logo aplikasi dikembalikan ke default!' };
+    return { success: true, logoUrl, message: 'Logo aplikasi dikembalikan ke default!' };
   }
   const base64Data = String(payload?.base64Data || '');
   if (!base64Data) throw new Error('Data gambar logo tidak ditemukan.');
@@ -223,7 +223,7 @@ export async function handleSaveAppLogo(payload: any, token?: string | null, coo
   const dataUri = base64Data.includes('base64,') ? base64Data : `data:${mime};base64,${base64Data}`;
   await setSettingJson('APP_LOGO_URL', dataUri);
   await logGasActivity(user.userId, user.username, 'Ganti Logo Aplikasi', 'Settings', 'APP_LOGO', '-', 'Custom Logo', 'Update logo aplikasi');
-  return { success: true, logoUrl: dataUri, message: 'Logo aplikasi berhasil diperbarui!' };
+  return { success: true, logoUrl: dehydrateRawPhotoValue(dataUri, { type: 'branding', id: 'APP_LOGO_URL' }), message: 'Logo aplikasi berhasil diperbarui!' };
 }
 
 export async function handleGetActivityLogs(limitOrOpts: unknown, token?: string | null, cookieUser?: GasUser | null) {

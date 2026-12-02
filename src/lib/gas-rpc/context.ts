@@ -2,6 +2,7 @@ import { SignJWT, jwtVerify } from 'jose';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
+import { invalidateServerMicroCache } from './mediaCache';
 
 export const ROLES = {
   OWNER: 'OWNER',
@@ -241,6 +242,7 @@ export async function getSyncDomains(): Promise<SyncDomainMap> {
 }
 
 export async function bumpSyncDomains(domains: SyncDomainKey[]): Promise<void> {
+  invalidateServerMicroCache(domains);
   try {
     const current = await getSyncDomains();
     const ts = String(Date.now());
