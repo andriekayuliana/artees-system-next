@@ -105,8 +105,15 @@ export async function POST(req: Request) {
     where: { noSuratJalan: { startsWith: `SJ-KNV-${compact}-` } },
     select: { noSuratJalan: true },
   });
-  const kloterSet = new Set(existingToday.map((x) => x.noSuratJalan));
-  const noSuratJalan = `SJ-KNV-${compact}-KLOTER ${kloterSet.size + 1}`;
+  let maxSeq = existingToday.length > 0 ? new Set(existingToday.map((x) => x.noSuratJalan)).size : 0;
+  for (const row of existingToday) {
+    const m = String(row.noSuratJalan || '').match(/(?:KLOTER\s*|-?)(\d+)\s*$/i);
+    if (m) {
+      const n = parseInt(m[1], 10) || 0;
+      if (n > maxSeq) maxSeq = n;
+    }
+  }
+  const noSuratJalan = `SJ-KNV-${compact}-${String(maxSeq + 1).padStart(2, '0')}`;
   const jam = new Date().toTimeString().slice(0, 5);
 
   await prisma.konveksiKirim.createMany({

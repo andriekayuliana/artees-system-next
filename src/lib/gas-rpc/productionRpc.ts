@@ -1681,6 +1681,12 @@ export async function handleDeletePricelistRule(priceId: string, token?: string 
 }
 
 const SJ_TAMBAHAN_SORE_TAG = '[TAMBAHAN_SORE]';
+const ALLOWED_SJ_SESI = new Set(['KLOTER 1', 'KLOTER 2', 'KLOTER 3', 'KLOTER 4', 'KLOTER 5', 'SORE', 'URGENT']);
+
+function normalizeSjSesiKirim(raw?: unknown): string {
+  const s = String(raw || '').trim().toUpperCase();
+  return ALLOWED_SJ_SESI.has(s) ? s : '';
+}
 
 function parseSuratJalanCatatanMeta(rawCat?: string | null) {
   const raw = String(rawCat || '');
@@ -1688,21 +1694,33 @@ function parseSuratJalanCatatanMeta(rawCat?: string | null) {
   const mInv = raw.match(/\[LUNAS:([^\]]+)\]/);
   const invoiceNo = mInv ? mInv[1] : '';
   const isTambahanSore = raw.includes(SJ_TAMBAHAN_SORE_TAG);
+  const mSesi = raw.match(/\[SESI:([^\]]+)\]/i);
+  let sesiKirim = mSesi ? normalizeSjSesiKirim(mSesi[1]) : '';
+  if (!sesiKirim && isTambahanSore) sesiKirim = 'SORE';
   const cleanCatatan =
     raw
       .replace(/\[LUNAS:[^\]]+\]/g, '')
       .replace(/\[TAMBAHAN_SORE\]/g, '')
+      .replace(/\[SESI:[^\]]+\]/gi, '')
       .trim() || '-';
-  return { isLunas, invoiceNo, isTambahanSore, cleanCatatan };
+  return { isLunas, invoiceNo, isTambahanSore: isTambahanSore || sesiKirim === 'SORE', sesiKirim, cleanCatatan };
 }
 
-function buildSuratJalanCatatanStr(rawNote: unknown, isTambahanSore: boolean): string {
+function buildSuratJalanCatatanStr(rawNote: unknown, isTambahanSore: boolean, sesiKirim?: unknown): string {
   const clean = String(rawNote ?? '-')
     .replace(/\[TAMBAHAN_SORE\]/g, '')
+    .replace(/\[SESI:[^\]]+\]/gi, '')
     .trim();
-  if (!isTambahanSore) return clean || '-';
-  if (!clean || clean === '-') return SJ_TAMBAHAN_SORE_TAG;
-  return `${clean} ${SJ_TAMBAHAN_SORE_TAG}`;
+  const normSesi = normalizeSjSesiKirim(sesiKirim) || (isTambahanSore ? 'SORE' : '');
+  const tags: string[] = [];
+  if (normSesi === 'SORE') {
+    tags.push(SJ_TAMBAHAN_SORE_TAG);
+  } else if (normSesi) {
+    tags.push(`[SESI:${normSesi}]`);
+  }
+  const base = clean && clean !== '-' ? clean : '';
+  if (tags.length === 0) return base || '-';
+  return base ? `${base} ${tags.join(' ')}` : tags.join(' ');
 }
 
 export async function handleGetSuratJalanData(
@@ -1785,7 +1803,7 @@ export async function handleGetSuratJalanData(
     const jmlKirim = kr.jmlKirim || 0;
     const jmlKembali = kembaliByKirimId[kr.id] || 0;
     const catMeta = parseSuratJalanCatatanMeta(kr.catatan);
-    const { isLunas, invoiceNo, isTambahanSore, cleanCatatan } = catMeta;
+    const { isLunas, invoiceNo, isTambahanSore, sesiKirim, cleanCatatan } = catMeta;
 
     terkirimByOrderId[kr.orderId] = (terkirimByOrderId[kr.orderId] || 0) + jmlKirim;
     if (!sjMap[kr.noSuratJalan]) {
@@ -1797,6 +1815,7 @@ export async function handleGetSuratJalanData(
         petugas: kr.petugas || '-',
         catatan: cleanCatatan,
         isTambahanSore,
+        sesiKirim,
         totalKirim: 0,
         totalKembali: 0,
         isLunas,
@@ -1806,6 +1825,7 @@ export async function handleGetSuratJalanData(
       sjOrderKeys.push(kr.noSuratJalan);
     }
     if (isTambahanSore) sjMap[kr.noSuratJalan].isTambahanSore = true;
+    if (sesiKirim && !sjMap[kr.noSuratJalan].sesiKirim) sjMap[kr.noSuratJalan].sesiKirim = sesiKirim;
 
     const tarifRow = canSeePrice ? kr.tarifPcs || tarifByModel[(kr.model || '').toLowerCase().trim()] || 0 : null;
     sjMap[kr.noSuratJalan].totalKirim += jmlKirim;
@@ -1982,7 +2002,7 @@ function getNextKloterNumberForPrefix(rows: Array<{ noSuratJalan: string }>): nu
     const sj = String(r.noSuratJalan || '').trim();
     if (!sj) continue;
     uniqueNumbers.add(sj);
-    const m = sj.match(/KLOTER\s*(\d+)\s*$/i);
+    const m = sj.match(/(?:KLOTER\s*|-?)(\d+)\s*$/i);
     if (m) {
       const n = parseInt(m[1], 10) || 0;
       if (n > maxNum) maxNum = n;
@@ -2009,16 +2029,18 @@ export async function handleCreateSuratJalanBatch(payload: any, token?: string |
     where: { noSuratJalan: { startsWith: prefix } },
     select: { noSuratJalan: true },
   });
-  const nextKloter = getNextKloterNumberForPrefix(existing);
-  const noSuratJalan = `${prefix}KLOTER ${nextKloter}`;
+  const nextSeq = getNextKloterNumberForPrefix(existing);
+  const seqPadded = String(nextSeq).padStart(2, '0');
+  const noSuratJalan = `${prefix}${seqPadded}`;
 
   const models = await prisma.masterModel.findMany({ where: { isActive: true } });
   const tarifMap: Record<string, number> = {};
   for (const m of models) tarifMap[m.namaModel.toLowerCase().trim()] = m.tarifJahit || 0;
 
   const sjLenganMap = await getSettingJson<Record<string, string>>('SJ_LINE_LENGAN_JSON', {});
-  const isTambahanSore = Boolean(payload?.isTambahanSore);
-  const catatanFinal = buildSuratJalanCatatanStr(payload?.catatan, isTambahanSore);
+  const isTambahanSore = Boolean(payload?.isTambahanSore) || String(payload?.sesiKirim || '').toUpperCase() === 'SORE';
+  const sesiKirim = normalizeSjSesiKirim(payload?.sesiKirim) || (isTambahanSore ? 'SORE' : '');
+  const catatanFinal = buildSuratJalanCatatanStr(payload?.catatan, isTambahanSore, sesiKirim);
   let totalPcsAll = 0;
   const toCreate: any[] = [];
 
@@ -2223,12 +2245,20 @@ export async function handleUpdateSuratJalanBatch(payload: any, token?: string |
     const newPcs = upd ? parseInt(upd.jmlKirim, 10) || 1 : r.jmlKirim;
     const newTarif = tarifMap[newModel.toLowerCase().trim()] ?? r.tarifPcs;
     const prevMeta = parseSuratJalanCatatanMeta(r.catatan);
+    const hasSesiInPayload = payload?.sesiKirim !== undefined;
+    const reqSesi = hasSesiInPayload ? normalizeSjSesiKirim(payload.sesiKirim) : prevMeta.sesiKirim;
     const nextIsSore =
-      typeof payload?.isTambahanSore === 'boolean' ? payload.isTambahanSore : prevMeta.isTambahanSore;
-    const shouldUpdateCatatan = payload?.catatan !== undefined || typeof payload?.isTambahanSore === 'boolean';
+      typeof payload?.isTambahanSore === 'boolean'
+        ? payload.isTambahanSore
+        : reqSesi
+          ? reqSesi === 'SORE'
+          : prevMeta.isTambahanSore;
+    const nextSesi = hasSesiInPayload ? reqSesi : nextIsSore ? 'SORE' : prevMeta.sesiKirim;
+    const shouldUpdateCatatan = payload?.catatan !== undefined || typeof payload?.isTambahanSore === 'boolean' || hasSesiInPayload;
     const nextCatatan = buildSuratJalanCatatanStr(
       payload?.catatan !== undefined ? payload.catatan : prevMeta.cleanCatatan,
       nextIsSore,
+      nextSesi,
     );
     await prisma.konveksiKirim.update({
       where: { id: r.id },
@@ -2295,11 +2325,12 @@ export async function handleGenerateSuratJalanImagesPDF(noSuratJalan: string, to
   }
   if (dataUris.length === 0) throw new Error(`Belum ada foto desain tampak depan pada Surat Jalan ${sjNo}.`);
 
-  const isTambahanSore = kirimRows.some((k) => (k.catatan || '').includes(SJ_TAMBAHAN_SORE_TAG));
+  const firstMeta = parseSuratJalanCatatanMeta(kirimRows[0]?.catatan);
+  const pdfSesiLabel = firstMeta.sesiKirim === 'SORE' ? 'TAMBAHAN SORE' : firstMeta.sesiKirim;
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   doc.setFontSize(13);
-  doc.text(isTambahanSore ? `${sjNo} • TAMBAHAN SORE` : sjNo, 105, 14, { align: 'center' });
+  doc.text(pdfSesiLabel ? `${sjNo} • ${pdfSesiLabel}` : sjNo, 105, 14, { align: 'center' });
   let col = 0;
   let rowY = 20;
   for (const uri of dataUris) {
