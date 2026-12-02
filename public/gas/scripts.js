@@ -12544,16 +12544,18 @@ function renderSuratJalanListTab() {
 
     html +=
       '<div class="sj-row-card" data-date="' + sjYMD + '" data-status="' + sj.statusPenerimaan + '" data-konveksi="' + String(sj.namaKonveksi || '').trim().toLowerCase() + '" data-sesi="' + sesiKey + '" data-search="' + (sj.noSuratJalan + ' ' + sj.namaKonveksi + ' ' + tipeTag + (sesiSearchText ? ' ' + sesiSearchText : '') + ' ' + sj.lines.map(function(l) { return l.nomorOrder + ' ' + l.namaPelanggan + ' ' + l.namaModel; }).join(' ')).toLowerCase() + '" style="border:1px solid var(--border-color);border-radius:10px;padding:10px 14px;background:#fff;box-shadow:var(--shadow-sm);">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">' +
-          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:220px;">' +
-            '<strong style="font-size:13.5px;color:var(--primary);">' + sj.noSuratJalan + '</strong>' +
-            '<span style="' + tipeBadgeStyle + 'padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">' + tipeTag + '</span>' +
-            sesiBadgeHtml +
-            (sj.hasUrgent && sj.statusPenerimaan !== 'LENGKAP' && sesiKey !== 'URGENT' ? '<span style="background:#fee2e2;color:#dc2626;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">🔥 URGENT</span>' : '') +
-            '<span class="status-pill ' + statusCls + '">' + statusLabel + '</span>' +
-            ageBadgeHtml +
-            (perms.canSeeFinance ? '<span class="status-pill ' + (sj.isLunas ? 'success' : 'neutral') + '">' + (sj.isLunas ? 'LUNAS' : 'BELUM BAYAR') + '</span>' : '') +
-            '<span style="font-size:12px;color:var(--text-muted);">Konveksi: <strong style="color:var(--text-main);">' + sj.namaKonveksi + '</strong> • ' + sj.tanggal + ' (' + sj.jam + ')' + retInfoHtml + '</span>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">' +
+          '<div style="display:flex;flex-direction:column;gap:5px;flex:1;min-width:240px;">' +
+            '<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">' +
+              '<strong style="font-size:13.5px;color:var(--primary);">' + sj.noSuratJalan + '</strong>' +
+              '<span style="' + tipeBadgeStyle + 'padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">' + tipeTag + '</span>' +
+              sesiBadgeHtml +
+              (sj.hasUrgent && sj.statusPenerimaan !== 'LENGKAP' && sesiKey !== 'URGENT' ? '<span style="background:#fee2e2;color:#dc2626;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">🔥 URGENT</span>' : '') +
+              '<span class="status-pill ' + statusCls + '">' + statusLabel + '</span>' +
+              ageBadgeHtml +
+              (perms.canSeeFinance ? '<span class="status-pill ' + (sj.isLunas ? 'success' : 'neutral') + '">' + (sj.isLunas ? 'LUNAS' : 'BELUM BAYAR') + '</span>' : '') +
+            '</div>' +
+            '<div style="font-size:12px;color:var(--text-muted);line-height:1.4;">Konveksi: <strong style="color:var(--text-main);">' + sj.namaKonveksi + '</strong> • ' + sj.tanggal + ' (' + sj.jam + ')' + retInfoHtml + '</div>' +
           '</div>' +
           '<div style="display:flex;gap:5px;flex-wrap:wrap;">' +
             '<button class="btn btn-secondary btn-sm" id="btnSjToggle_' + i + '" onclick="toggleSJDetailRow(' + i + ')">👁️ Rincian (' + sj.lines.length + ')</button>' +
