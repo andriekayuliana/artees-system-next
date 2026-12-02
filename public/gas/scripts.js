@@ -620,6 +620,10 @@ function filterNavByRole(role) {
     }
   });
 
+  window.__arteesAllowedTabs = allowedTabs.slice();
+  if (typeof renderMobileBottomNav_ === 'function') {
+    renderMobileBottomNav_(allowedTabs, appState.currentTab || initialTab);
+  }
   if (typeof initRealtimeSyncWatcher === 'function') {
     initRealtimeSyncWatcher();
   }
@@ -773,6 +777,9 @@ function switchTab(tabId, opts) {
   }
 
   syncBrowserUrlForTab(tabId, titleMap[tabId], opts);
+  if (typeof syncMobileBottomNavActive_ === 'function') {
+    syncMobileBottomNavActive_(tabId);
+  }
 
   // Tutup sidebar di tampilan mobile jika terbuka
   closeMobileSidebar();
@@ -12853,15 +12860,99 @@ function showToast(message, type) {
   }, 4000);
 }
 
-// MOBILE SIDEBAR TOGGLE
+// MOBILE SIDEBAR TOGGLE + APK BOTTOM NAV SHELL
+function ensureMobileApkShell_() {
+  var shell = document.getElementById('appShell');
+  if (!shell) return;
+  if (!document.getElementById('mobileSidebarBackdrop')) {
+    var bd = document.createElement('div');
+    bd.id = 'mobileSidebarBackdrop';
+    bd.className = 'mobile-sidebar-backdrop';
+    bd.setAttribute('onclick', 'closeMobileSidebar()');
+    shell.appendChild(bd);
+  }
+  if (!document.getElementById('mobileBottomNav')) {
+    var nav = document.createElement('nav');
+    nav.id = 'mobileBottomNav';
+    nav.className = 'mobile-bottom-nav';
+    nav.setAttribute('aria-label', 'Navigasi Mobile');
+    shell.appendChild(nav);
+  }
+}
+
+function renderMobileBottomNav_(allowedTabs, activeTab) {
+  ensureMobileApkShell_();
+  var nav = document.getElementById('mobileBottomNav');
+  if (!nav) return;
+
+  var list = Array.isArray(allowedTabs) ? allowedTabs : [];
+  var priorityOrder = ['dashboard', 'orderOnline', 'worksheet', 'suratJalan', 'cutting', 'finance', 'hrd', 'rejectReport', 'invoices', 'inventory'];
+  var metaMap = {
+    dashboard: { icon: '🏠', label: 'Beranda' },
+    orderOnline: { icon: '🛒', label: 'Order' },
+    orderOffline: { icon: '📋', label: 'Offline' },
+    worksheet: { icon: '⚙️', label: 'Worksheet' },
+    suratJalan: { icon: '🚚', label: 'Surat Jalan' },
+    cutting: { icon: '✂️', label: 'Cutting' },
+    finance: { icon: '💰', label: 'Keuangan' },
+    hrd: { icon: '👥', label: 'HRD' },
+    rejectReport: { icon: '⚠️', label: 'Reject' },
+    invoices: { icon: '🧾', label: 'Invoice' },
+    inventory: { icon: '📦', label: 'Stok' }
+  };
+
+  var picks = [];
+  for (var i = 0; i < priorityOrder.length && picks.length < 4; i++) {
+    var k = priorityOrder[i];
+    if (list.indexOf(k) !== -1) picks.push(k);
+  }
+  if (picks.length < 4) {
+    for (var j = 0; j < list.length && picks.length < 4; j++) {
+      if (picks.indexOf(list[j]) === -1 && metaMap[list[j]]) picks.push(list[j]);
+    }
+  }
+
+  var html = picks.map(function(tabId) {
+    var m = metaMap[tabId] || { icon: '•', label: tabId };
+    var isAct = (tabId === activeTab);
+    return '<button type="button" class="mobile-bottom-nav-item' + (isAct ? ' active' : '') + '" data-bnav-tab="' + tabId + '" onclick="switchTab(\'' + tabId + '\')">' +
+      '<span class="mobile-bottom-nav-icon">' + m.icon + '</span>' +
+      '<span class="mobile-bottom-nav-label">' + m.label + '</span>' +
+    '</button>';
+  }).join('');
+
+  html += '<button type="button" class="mobile-bottom-nav-item" id="mobileBottomMenuBtn" onclick="toggleMobileSidebar()">' +
+    '<span class="mobile-bottom-nav-icon">☰</span>' +
+    '<span class="mobile-bottom-nav-label">Menu</span>' +
+  '</button>';
+
+  nav.innerHTML = html;
+}
+
+function syncMobileBottomNavActive_(tabId) {
+  var items = document.querySelectorAll('#mobileBottomNav .mobile-bottom-nav-item[data-bnav-tab]');
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].getAttribute('data-bnav-tab') === tabId) items[i].classList.add('active');
+    else items[i].classList.remove('active');
+  }
+}
+
 function toggleMobileSidebar() {
+  ensureMobileApkShell_();
   var sb = document.querySelector('.sidebar');
-  if (sb) sb.classList.toggle('open');
+  var bd = document.getElementById('mobileSidebarBackdrop');
+  if (sb) {
+    var willOpen = !sb.classList.contains('open');
+    sb.classList.toggle('open', willOpen);
+    if (bd) bd.classList.toggle('open', willOpen);
+  }
 }
 
 function closeMobileSidebar() {
   var sb = document.querySelector('.sidebar');
+  var bd = document.getElementById('mobileSidebarBackdrop');
   if (sb) sb.classList.remove('open');
+  if (bd) bd.classList.remove('open');
 }
 
 // ============================================================================

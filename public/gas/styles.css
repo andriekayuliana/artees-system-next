@@ -42,7 +42,7 @@
     color: var(--text-main);
     font-size: 14px;
     line-height: 1.5;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   /* App Wrapper */
@@ -1805,7 +1805,7 @@
   html,
   body {
     max-width: 100%;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   .main-wrapper,
@@ -2592,5 +2592,190 @@
       width: 28px;
       height: 28px;
       font-size: 11px;
+    }
+  }
+
+  /* ==========================================================================
+     MOBILE APK MODE: FIXED TOPBAR + BACKDROP + BOTTOM NAV BAR + TOUCH POLISH
+     ========================================================================== */
+  .mobile-sidebar-backdrop,
+  .mobile-bottom-nav {
+    display: none;
+  }
+
+  @media (max-width: 1024px) {
+    .topbar {
+      position: fixed !important;
+      top: 0;
+      left: 0;
+      right: 0;
+      width: 100%;
+      z-index: 950 !important;
+      height: calc(56px + env(safe-area-inset-top, 0px));
+      padding: env(safe-area-inset-top, 0px) 12px 0 12px !important;
+      box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    }
+
+    .main-wrapper {
+      padding-top: calc(56px + env(safe-area-inset-top, 0px));
+    }
+
+    .mobile-menu-btn {
+      display: inline-flex !important;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: rgba(99, 102, 241, 0.12);
+      color: #4338ca;
+      flex-shrink: 0;
+    }
+
+    .mobile-menu-btn:active {
+      transform: scale(0.95);
+    }
+
+    .sidebar {
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    .mobile-sidebar-backdrop.open {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 995;
+      background: rgba(15, 23, 42, 0.45);
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+    }
+  }
+
+  @media (max-width: 768px) {
+    .main-wrapper {
+      padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .content-body {
+      padding: 12px 12px 24px 12px !important;
+    }
+
+    .mobile-bottom-nav {
+      display: flex !important;
+      align-items: stretch;
+      justify-content: space-around;
+      gap: 2px;
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 940;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-top: 1px solid rgba(203, 213, 225, 0.85);
+      box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.08);
+      padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px)) 6px;
+    }
+
+    .mobile-bottom-nav-item {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      background: transparent;
+      color: #64748b;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 5px 4px;
+      border-radius: 12px;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.16s ease, color 0.16s ease, transform 0.12s ease;
+    }
+
+    .mobile-bottom-nav-item:active {
+      transform: scale(0.95);
+    }
+
+    .mobile-bottom-nav-item.active {
+      color: #4f46e5;
+      background: rgba(99, 102, 241, 0.12);
+    }
+
+    .mobile-bottom-nav-icon {
+      font-size: 16px;
+      line-height: 1;
+    }
+
+    .mobile-bottom-nav-label {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    #teamChatFab {
+      bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
+      right: 12px !important;
+      padding: 9px 14px !important;
+      font-size: 12px !important;
+    }
+
+    #teamChatPanel {
+      bottom: calc(126px + env(safe-area-inset-bottom, 0px)) !important;
+      right: 10px !important;
+      max-height: 64vh !important;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .clock-pill {
+      display: none !important;
+    }
+
+    .page-title h1 {
+      font-size: 14px !important;
+      max-width: calc(100vw - 190px) !important;
+    }
+
+    .input-control,
+    .select-control,
+    textarea.input-control {
+      font-size: 15px;
+      min-height: 38px;
+    }
+
+    .btn {
+      min-height: 38px;
+    }
+
+    .btn-sm {
+      min-height: 32px;
+    }
+
+    .modal-overlay.active {
+      align-items: flex-end !important;
+      padding: 0 !important;
+    }
+
+    .modal-card {
+      width: 100vw !important;
+      max-width: 100vw !important;
+      max-height: 90vh !important;
+      border-radius: 20px 20px 0 0 !important;
+      margin: 0 !important;
+    }
+
+    .app-footer,
+    footer {
+      text-align: center;
+      padding: 12px 14px 20px 14px !important;
+      font-size: 11px !important;
     }
   }
