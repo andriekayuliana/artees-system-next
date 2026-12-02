@@ -12,6 +12,9 @@ import {
   handleDeleteUser,
   handleGetAppBranding,
   handleSaveAppLogo,
+  handleSaveUserAvatar,
+  handleSaveSignatureLogo,
+  handleSaveBusinessProfile,
   handleGetActivityLogs,
   handleGetDriveStatus,
   handleBackupDatabase,
@@ -128,9 +131,12 @@ import { ensureSeedUsers } from '@/lib/seed';
 
 const MUTATION_DOMAIN_MAP: Record<string, SyncDomainKey[]> = {
   apiSaveUser: ['master'],
+  apiSaveUserAvatar: ['master'],
   apiDeleteUser: ['master'],
   apiChangePassword: ['master'],
   apiSaveAppLogo: ['master'],
+  apiSaveSignatureLogo: ['master'],
+  apiSaveBusinessProfile: ['master'],
   apiSaveOrder: ['order', 'stage', 'finance', 'dashboard', 'customers'],
   apiSavePayment: ['order', 'finance', 'dashboard'],
   apiUpdateOrderPayment: ['order', 'finance', 'dashboard'],
@@ -257,6 +263,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
       case 'apiSaveUser':
         result = await handleSaveUser(param, token, cookieUser);
         break;
+      case 'apiSaveUserAvatar':
+        result = await handleSaveUserAvatar(param, token, cookieUser);
+        break;
       case 'apiDeleteUser':
         result = await handleDeleteUser(String(param || args[0] || ''), token, cookieUser);
         break;
@@ -265,6 +274,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         break;
       case 'apiSaveAppLogo':
         result = await handleSaveAppLogo(param, token, cookieUser);
+        break;
+      case 'apiSaveSignatureLogo':
+        result = await handleSaveSignatureLogo(param, token, cookieUser);
+        break;
+      case 'apiSaveBusinessProfile':
+        result = await handleSaveBusinessProfile(param, token, cookieUser);
         break;
       case 'apiGetActivityLogs':
         result = await handleGetActivityLogs(param, token, cookieUser);

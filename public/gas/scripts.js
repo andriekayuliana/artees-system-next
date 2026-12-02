@@ -427,7 +427,7 @@ function initAppSession(user) {
   // Pasang profil pengguna di sidebar
   document.getElementById('navUserName').innerText = user.namaLengkap;
   document.getElementById('navUserRole').innerText = user.role + ' - ' + user.departemen;
-  document.getElementById('navUserAvatar').innerText = (user.namaLengkap || 'U').charAt(0).toUpperCase();
+  applyUserSidebarAvatar_(user.avatarUrl || '', user.namaLengkap || 'U');
 
   // Filter menu berdasarkan Role & tentukan tab awal kerja
   var defaultHomeTab = filterNavByRole(user.role) || 'dashboard';
@@ -480,11 +480,71 @@ function applyTopAppLogo(logoUrl) {
   }
 }
 
+function applyUserSidebarAvatar_(avatarUrl, displayName) {
+  var el = document.getElementById('navUserAvatar');
+  if (!el) return;
+  var initial = String(displayName || 'U').trim().charAt(0).toUpperCase() || 'U';
+  if (avatarUrl) {
+    el.style.overflow = 'hidden';
+    el.style.padding = '0';
+    el.innerHTML = '<img src="' + escExcelHtml_(avatarUrl) + '" alt="' + escExcelHtml_(initial) + '" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;" onerror="var p=this.parentNode;if(p){p.innerText=\'' + initial.replace(/'/g, '') + '\';}">';
+  } else {
+    el.innerHTML = '';
+    el.innerText = initial;
+  }
+}
+
+function getBusinessProfileConfig_() {
+  var def = {
+    namaUsaha: 'ARTEES SUBLIME PRINTING',
+    tagline: 'Custom Jersey & Sublimation',
+    whatsapp: '0819-0220-0744',
+    alamat: 'RUKO B, Jl. Nagrog No.30, RT.03/RW.02, Kel. Pasirwangi, Kec. Ujung Berung, Kota Bandung, Jawa Barat 40618',
+    bankName: 'Bank BCA',
+    bankAccount: '2832989089',
+    bankHolder: 'Fitria Noviani',
+    termsPelanggan: 'Pembayaran DP minimal 50% sebelum produksi dimulai. Pelunasan wajib dilakukan sebelum pengiriman barang.',
+    termsJahit: 'Pembayaran upah jahit mingguan dihitung berdasarkan akumulasi global per model dari seluruh Surat Jalan yang telah diterima dan lolos verifikasi bagian Packing.'
+  };
+  var saved = window.cachedBusinessProfile;
+  if (saved && typeof saved === 'object') {
+    Object.keys(def).forEach(function(k) {
+      if (saved[k] && String(saved[k]).trim()) def[k] = String(saved[k]).trim();
+    });
+  }
+  return def;
+}
+
+function applyTopAppSignature(signatureUrl) {
+  var prev = document.getElementById('settingsSignaturePreview');
+  if (prev) {
+    prev.innerHTML = signatureUrl
+      ? '<img src="' + escExcelHtml_(signatureUrl) + '" style="max-height:64px;max-width:180px;object-fit:contain;border-radius:8px;">'
+      : '<span style="font-size:12px;color:var(--text-muted);font-weight:600;">Belum ada tanda tangan / stempel</span>';
+  }
+}
+
 function loadAppBrandingLogo() {
   callBackend('apiGetAppBranding').then(function(res) {
-    if (res && res.logoUrl !== undefined) {
+    if (!res) return;
+    if (res.logoUrl !== undefined) {
       window.cachedAppLogoUrl = res.logoUrl || '';
       applyTopAppLogo(window.cachedAppLogoUrl);
+    }
+    if (res.signatureUrl !== undefined) {
+      window.cachedSignatureUrl = res.signatureUrl || '';
+      applyTopAppSignature(window.cachedSignatureUrl);
+    }
+    if (res.businessProfile && typeof res.businessProfile === 'object') {
+      window.cachedBusinessProfile = res.businessProfile;
+    }
+    if (res.roleAvatars && typeof res.roleAvatars === 'object') {
+      window.cachedRoleAvatars = res.roleAvatars;
+      if (appState && appState.user && appState.user.userId) {
+        var curAv = res.roleAvatars[appState.user.userId] || '';
+        appState.user.avatarUrl = curAv;
+        applyUserSidebarAvatar_(curAv, appState.user.namaLengkap || 'U');
+      }
     }
   }).catch(function() {});
 }
@@ -8371,13 +8431,15 @@ function fetchActivityLogsTable() {
 
 function loadSettingsView(container) {
   var isOwner = appState.user && String(appState.user.role || '').toUpperCase() === 'OWNER';
+  var bp = getBusinessProfileConfig_();
+  var sigUrl = window.cachedSignatureUrl || '';
 
   container.innerHTML = 
     '<div class="content-card" style="margin-bottom:20px;">' +
       '<div class="card-header">' +
         '<div>' +
-          '<h3 style="margin:0;">Manajemen Akun Pengguna &amp; Hak Akses Petugas</h3>' +
-          (isOwner ? '<small style="color:var(--text-muted);">Info password login tiap role hanya dapat dilihat oleh Owner</small>' : '') +
+          '<h3 style="margin:0;">Manajemen Akun Pengguna &amp; Foto Profil Role</h3>' +
+          (isOwner ? '<small style="color:var(--text-muted);">Atur foto masing-masing role/akun, pantau login terakhir &amp; hak akses petugas (password hanya terlihat oleh Owner)</small>' : '') +
         '</div>' +
         '<button class="btn btn-primary" onclick="openUserModal()">' +
           '<svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Tambah Petugas Baru' +
@@ -8389,12 +8451,14 @@ function loadSettingsView(container) {
       '<div style="padding:16px 20px;border-top:1px solid var(--border-color);background:#f8fafc;">' +
         '<div style="font-size:12px;font-weight:800;color:#0f172a;margin-bottom:8px;">🛡️ Ringkasan Hak Akses Tiap Role</div>' +
         '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;font-size:11px;">' +
-          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>OWNER:</strong> Akses penuh + HPP Rahasia + Laba + Password Akun</div>' +
-          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>ADMIN:</strong> Semua menu operasional &amp; invoice (kecuali HPP Rahasia)</div>' +
-          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>SUBLIM:</strong> Lembar Kerja Produksi (Status Sublim ON/OFF)</div>' +
+          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>OWNER:</strong> Akses penuh + HPP Rahasia + Laba + Password &amp; Pengaturan</div>' +
+          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>ADMIN / ADMIN_ORDER:</strong> Semua menu operasional, order &amp; invoice (kecuali HPP Rahasia)</div>' +
+          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>SUBLIM:</strong> Lembar Kerja Produksi (Status Desain &amp; Sublim ON/OFF)</div>' +
           '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>CUTTING:</strong> Cutting Bahan &amp; Stok Kain (Kg)</div>' +
-          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>QC / PRESS:</strong> Lembar Kerja Produksi + Surat Jalan Konveksi</div>' +
-          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>PACKING:</strong> Lembar Kerja + Penerimaan Surat Jalan &amp; Kirim</div>' +
+          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>QC / PRESS:</strong> Lembar Kerja Produksi + Buat &amp; Kelola Surat Jalan Konveksi</div>' +
+          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>PACKING:</strong> Lembar Kerja + Cek &amp; Terima Surat Jalan + Kirim</div>' +
+          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>FINANCE:</strong> Keuangan, Arus Kas, Piutang &amp; Pusat Invoice</div>' +
+          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>HRD:</strong> HRD, Data Karyawan, Presensi, Kasbon &amp; Slip Gaji</div>' +
         '</div>' +
       '</div>' +
     '</div>' +
@@ -8402,59 +8466,121 @@ function loadSettingsView(container) {
     '<div class="content-card" style="margin-bottom:20px;">' +
       '<div class="card-header">' +
         '<div>' +
-          '<h3 style="margin:0;">🎨 Logo Aplikasi (Ikon Kotak Sidebar ARTEES SYSTEM)</h3>' +
-          '<small style="color:var(--text-muted);">Upload logo brand Anda (PNG/JPG/WebP, maksimal 1 MB)</small>' +
+          '<h3 style="margin:0;">🏢 Identitas Usaha, Kontak Workshop &amp; Rekening Invoice</h3>' +
+          '<small style="color:var(--text-muted);">Otomatis dipakai di Header, Footer, Info Pembayaran &amp; Syarat Ketentuan seluruh PDF Invoice &amp; Surat Jalan</small>' +
         '</div>' +
       '</div>' +
-      '<div style="padding:20px;display:flex;align-items:center;gap:18px;flex-wrap:wrap;">' +
-        '<div id="settingsLogoPreview" style="width:200px;height:78px;border-radius:12px;border:1px dashed #cbd5e1;background:#f8fafc;display:flex;align-items:center;justify-content:center;padding:8px;">' +
-          (window.cachedAppLogoUrl ? '<img src="' + window.cachedAppLogoUrl + '" style="max-height:64px;max-width:180px;object-fit:contain;border-radius:8px;">' : '<span style="font-size:15px;font-weight:900;color:#4f46e5;">ARTEES™ (Default)</span>') +
+      '<form onsubmit="handleSaveBusinessProfile(event)" style="padding:20px;">' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:12px;">' +
+          '<div><label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Nama Usaha / Brand *</label>' +
+            '<input type="text" id="bpNamaUsaha" class="input-control" style="width:100%;" required value="' + escExcelHtml_(bp.namaUsaha) + '">' +
+          '</div>' +
+          '<div><label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Tagline / Subjudul Usaha</label>' +
+            '<input type="text" id="bpTagline" class="input-control" style="width:100%;" value="' + escExcelHtml_(bp.tagline) + '">' +
+          '</div>' +
+          '<div><label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">No. WhatsApp Resmi</label>' +
+            '<input type="text" id="bpWhatsapp" class="input-control" style="width:100%;" value="' + escExcelHtml_(bp.whatsapp) + '">' +
+          '</div>' +
         '</div>' +
-        '<div style="display:flex;flex-direction:column;gap:8px;">' +
-          '<input type="file" id="appLogoFileInput" accept="image/*" class="input-control" style="max-width:300px;" onchange="handleAppLogoUpload(event)">' +
-          '<div style="display:flex;gap:8px;align-items:center;">' +
-            '<button type="button" class="btn btn-secondary btn-sm" onclick="handleResetAppLogo()">↺ Kembalikan Logo Default</button>' +
-            '<span style="font-size:11px;color:var(--text-muted);">Maksimal ukuran file gambar: <strong>1 MB</strong></span>' +
+        '<div style="margin-bottom:12px;">' +
+          '<label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Alamat Workshop / Toko</label>' +
+          '<input type="text" id="bpAlamat" class="input-control" style="width:100%;" value="' + escExcelHtml_(bp.alamat) + '">' +
+        '</div>' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:12px;padding:12px;background:#f8fafc;border-radius:10px;border:1px solid var(--border-color);">' +
+          '<div><label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Nama Bank (Invoice Pelanggan)</label>' +
+            '<input type="text" id="bpBankName" class="input-control" style="width:100%;" value="' + escExcelHtml_(bp.bankName) + '">' +
+          '</div>' +
+          '<div><label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Nomor Rekening</label>' +
+            '<input type="text" id="bpBankAccount" class="input-control" style="width:100%;" value="' + escExcelHtml_(bp.bankAccount) + '">' +
+          '</div>' +
+          '<div><label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Atas Nama Rekening</label>' +
+            '<input type="text" id="bpBankHolder" class="input-control" style="width:100%;" value="' + escExcelHtml_(bp.bankHolder) + '">' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-bottom:14px;">' +
+          '<div><label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Terms &amp; Conditions (Invoice Pelanggan)</label>' +
+            '<textarea id="bpTermsPelanggan" class="input-control" rows="2" style="width:100%;resize:vertical;">' + escExcelHtml_(bp.termsPelanggan) + '</textarea>' +
+          '</div>' +
+          '<div><label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Terms &amp; Conditions (Invoice Jahit Mingguan)</label>' +
+            '<textarea id="bpTermsJahit" class="input-control" rows="2" style="width:100%;resize:vertical;">' + escExcelHtml_(bp.termsJahit) + '</textarea>' +
+          '</div>' +
+        '</div>' +
+        '<button type="submit" id="btnSaveBizProfile" class="btn btn-primary">💾 Simpan Identitas Usaha &amp; Rekening</button>' +
+      '</form>' +
+    '</div>' +
+
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:16px;margin-bottom:20px;">' +
+      '<div class="content-card" style="margin:0;">' +
+        '<div class="card-header">' +
+          '<div>' +
+            '<h3 style="margin:0;">🎨 Logo Aplikasi Sidebar</h3>' +
+            '<small style="color:var(--text-muted);">PNG/JPG/WebP, maks 1 MB</small>' +
+          '</div>' +
+        '</div>' +
+        '<div style="padding:18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;">' +
+          '<div id="settingsLogoPreview" style="width:140px;height:72px;border-radius:12px;border:1px dashed #cbd5e1;background:#f8fafc;display:flex;align-items:center;justify-content:center;padding:8px;">' +
+            (window.cachedAppLogoUrl ? '<img src="' + escExcelHtml_(window.cachedAppLogoUrl) + '" style="max-height:58px;max-width:124px;object-fit:contain;border-radius:8px;">' : '<span style="font-size:14px;font-weight:900;color:#4f46e5;">ARTEES™ (Default)</span>') +
+          '</div>' +
+          '<div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:180px;">' +
+            '<input type="file" id="appLogoFileInput" accept="image/*" class="input-control" style="width:100%;" onchange="handleAppLogoUpload(event)">' +
+            '<button type="button" class="btn btn-secondary btn-sm" style="align-self:flex-start;" onclick="handleResetAppLogo()">↺ Kembalikan Logo Default</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="content-card" style="margin:0;">' +
+        '<div class="card-header">' +
+          '<div>' +
+            '<h3 style="margin:0;">✍️ Tanda Tangan / Stempel Invoice</h3>' +
+            '<small style="color:var(--text-muted);">Muncul di blok Signature PDF Invoice (PNG transparan disarankan, maks 1 MB)</small>' +
+          '</div>' +
+        '</div>' +
+        '<div style="padding:18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;">' +
+          '<div id="settingsSignaturePreview" style="width:140px;height:72px;border-radius:12px;border:1px dashed #cbd5e1;background:#f8fafc;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;">' +
+            (sigUrl ? '<img src="' + escExcelHtml_(sigUrl) + '" style="max-height:58px;max-width:124px;object-fit:contain;border-radius:8px;">' : '<span style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Belum ada tanda tangan / stempel</span>') +
+          '</div>' +
+          '<div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:180px;">' +
+            '<input type="file" id="appSignatureFileInput" accept="image/*" class="input-control" style="width:100%;" onchange="handleSignatureUpload(event)">' +
+            '<button type="button" class="btn btn-secondary btn-sm" style="align-self:flex-start;" onclick="handleResetSignatureLogo()">🗑️ Hapus Tanda Tangan</button>' +
           '</div>' +
         '</div>' +
       '</div>' +
     '</div>' +
 
-    (isOwner ? (
-      '<div class="content-card" style="margin-bottom:20px;border:1px solid #c7d2fe;">' +
-        '<div class="card-header" style="background:linear-gradient(135deg,#eef2ff,#f5f3ff);">' +
-          '<div>' +
-            '<h3 style="margin:0;color:#4338ca;">🔄 Migrasi &amp; Sinkronisasi Data Google Sheets → Neon PostgreSQL</h3>' +
-            '<small style="color:var(--text-muted);">Tarik seluruh data lama (Order, Pelanggan, Inventory, Purchasing, Keuangan, HRD, Pricelist, Logo) dari GAS secara Read-Only tanpa mengganggu aplikasi GAS.</small>' +
-          '</div>' +
-          '<a href="/migration" class="btn btn-secondary btn-sm" style="text-decoration:none;">Buka Halaman Migrasi ↗</a>' +
-        '</div>' +
-        '<form onsubmit="runGasToNeonSync(event)" style="padding:20px;">' +
-          '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:14px;">' +
-            '<div>' +
-              '<label style="display:block;font-size:12px;font-weight:700;color:#334155;margin-bottom:5px;">Username Owner (GAS)</label>' +
-              '<input type="text" id="migGasUser" class="input-control" style="width:100%;" value="owner" required>' +
-            '</div>' +
-            '<div>' +
-              '<label style="display:block;font-size:12px;font-weight:700;color:#334155;margin-bottom:5px;">Password Owner (GAS)</label>' +
-              '<input type="password" id="migGasPass" class="input-control" style="width:100%;" placeholder="Masukkan password owner di GAS..." required>' +
-            '</div>' +
-          '</div>' +
-          '<button type="submit" id="btnRunGasSync" class="btn btn-primary">⬇️ Tarik &amp; Sinkronkan Data Sekarang</button>' +
-          '<div id="migResultBox"></div>' +
-        '</form>' +
-      '</div>'
-    ) : '') +
-
     '<div class="content-card">' +
       '<div class="card-header">' +
-        '<h3>Pengaturan Database &amp; Sistem</h3>' +
+        '<div>' +
+          '<h3 style="margin:0;">🖥️ Status Infrastruktur Server &amp; Database VPS</h3>' +
+          '<small style="color:var(--text-muted);">Hostinger VPS + PostgreSQL • Backup Harian Otomatis 02.00 WIB • Realtime Sync Aktif</small>' +
+        '</div>' +
+        '<button class="btn btn-primary btn-sm" id="btnRunSetup" onclick="runDatabaseSetup()">🔄 Verifikasi Akun &amp; DB</button>' +
       '</div>' +
-      '<div style="padding: 24px;">' +
-        '<p style="margin-bottom: 16px;">Jalankan Safe Migration untuk memastikan struktur database dan akun bawaan siap digunakan tanpa merusak data riil.</p>' +
-        '<button class="btn btn-primary" id="btnRunSetup" onclick="runDatabaseSetup()">' +
-          '<svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 14h-2v-2h2v2zm0-4h-2V7h2v5z"/></svg> Sinkronisasi Database (Safe Migrate)' +
-        '</button>' +
+      '<div style="padding:18px 20px;">' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:14px;font-size:12px;">' +
+          '<div style="padding:10px 12px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;"><div style="font-size:10.5px;font-weight:700;color:#15803d;">SERVER &amp; DOMAIN</div><strong style="color:#166534;">artees.my.id (HTTPS + HTTP/2)</strong></div>' +
+          '<div style="padding:10px 12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;"><div style="font-size:10.5px;font-weight:700;color:#1d4ed8;">DATABASE UTAMA</div><strong style="color:#1e3a8a;">PostgreSQL Lokal VPS</strong></div>' +
+          '<div style="padding:10px 12px;border-radius:10px;background:#faf5ff;border:1px solid #ddd6fe;"><div style="font-size:10.5px;font-weight:700;color:#6d28d9;">REALTIME &amp; CHAT</div><strong style="color:#4c1d95;">Ably Sync + Firebase Chat</strong></div>' +
+          '<div style="padding:10px 12px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa;"><div style="font-size:10.5px;font-weight:700;color:#c2410c;">CADANGAN DATA</div><strong style="color:#9a3412;">Backup Otomatis 02.00 WIB</strong></div>' +
+        '</div>' +
+        (isOwner ? (
+          '<details style="border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;">' +
+            '<summary style="padding:10px 14px;cursor:pointer;font-size:12px;font-weight:700;color:#475569;">⚙️ Opsi Lanjutan: Arsip Tarik Data dari Google Sheets (GAS)</summary>' +
+            '<div style="padding:14px;border-top:1px solid #e2e8f0;background:#fff;">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">' +
+                '<small style="color:var(--text-muted);">Gunakan hanya jika perlu menarik ulang arsip lama dari Google Apps Script.</small>' +
+                '<a href="/migration" class="btn btn-secondary btn-sm" style="text-decoration:none;">Buka Halaman Migrasi ↗</a>' +
+              '</div>' +
+              '<form onsubmit="runGasToNeonSync(event)">' +
+                '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:10px;">' +
+                  '<div><label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Username Owner (GAS)</label><input type="text" id="migGasUser" class="input-control" style="width:100%;" value="owner" required></div>' +
+                  '<div><label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Password Owner (GAS)</label><input type="password" id="migGasPass" class="input-control" style="width:100%;" placeholder="Password owner di GAS..." required></div>' +
+                '</div>' +
+                '<button type="submit" id="btnRunGasSync" class="btn btn-secondary btn-sm">⬇️ Tarik &amp; Sinkronkan Data GAS</button>' +
+                '<div id="migResultBox"></div>' +
+              '</form>' +
+            '</div>' +
+          '</details>'
+        ) : '') +
       '</div>' +
     '</div>';
 
@@ -8464,11 +8590,13 @@ function loadSettingsView(container) {
     window.cachedUsersList = users || [];
 
     var html = '<table class="data-table"><thead><tr>' +
+      '<th style="width:68px;text-align:center;">Foto</th>' +
       '<th>Username</th>' +
       '<th>Nama Lengkap</th>' +
       '<th>Departemen</th>' +
       '<th>Role</th>' +
       (isOwner ? '<th>Password Login (Khusus Owner)</th>' : '') +
+      '<th>Login Terakhir</th>' +
       '<th>Status</th>' +
       '<th>Aksi</th>' +
       '</tr></thead><tbody>';
@@ -8476,6 +8604,11 @@ function loadSettingsView(container) {
     for (var i = 0; i < users.length; i++) {
       var u = users[i];
       var pwdTxt = u.loginPassword || '';
+      var initial = String(u.namaLengkap || u.username || 'U').trim().charAt(0).toUpperCase() || 'U';
+      var avatarHtml = u.avatarUrl
+        ? '<img src="' + escExcelHtml_(u.avatarUrl) + '" alt="' + escExcelHtml_(initial) + '" style="width:38px;height:38px;border-radius:50%;object-fit:cover;border:2px solid #e2e8f0;display:block;margin:0 auto;">'
+        : '<div style="width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#4f46e5);color:#fff;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;margin:0 auto;">' + escExcelHtml_(initial) + '</div>';
+
       var pwdCell = '';
       if (isOwner) {
         pwdCell = '<td>' +
@@ -8488,22 +8621,107 @@ function loadSettingsView(container) {
         '</td>';
       }
       html += '<tr>' +
-        '<td class="cell-highlight">' + u.username + '</td>' +
-        '<td><strong>' + u.namaLengkap + '</strong><br><small>' + (u.nomorHp || '-') + '</small></td>' +
-        '<td>' + u.departemen + '</td>' +
-        '<td><span class="status-pill sublim">' + u.role + '</span></td>' +
+        '<td style="text-align:center;">' +
+          '<div style="display:flex;flex-direction:column;align-items:center;gap:4px;">' +
+            avatarHtml +
+            (isOwner ? '<label style="font-size:10px;color:#4f46e5;font-weight:700;cursor:pointer;margin:0;" title="Upload Foto Profil Role Ini">' +
+              '<input type="file" accept="image/*" style="display:none;" onchange="handleQuickUserAvatarUpload(event, \'' + escExcelHtml_(u.userId) + '\')">📷 Ubah</label>' : '') +
+          '</div>' +
+        '</td>' +
+        '<td class="cell-highlight">' + escExcelHtml_(u.username) + '</td>' +
+        '<td><strong>' + escExcelHtml_(u.namaLengkap) + '</strong><br><small>' + escExcelHtml_(u.nomorHp || '-') + '</small></td>' +
+        '<td>' + escExcelHtml_(u.departemen) + '</td>' +
+        '<td><span class="status-pill sublim">' + escExcelHtml_(u.role) + '</span></td>' +
         pwdCell +
-        '<td><span class="status-pill ' + (u.status === 'Aktif' ? 'success' : 'neutral') + '">' + u.status + '</span></td>' +
+        '<td><small style="color:var(--text-muted);">' + escExcelHtml_(u.lastLogin || '-') + '</small></td>' +
+        '<td><span class="status-pill ' + (u.status === 'Aktif' ? 'success' : 'neutral') + '">' + escExcelHtml_(u.status) + '</span></td>' +
         '<td>' +
           '<div style="display:flex;gap:4px;">' +
-            '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openUserModal(\'' + u.userId + '\')">Edit</button>' +
-            (u.role !== 'OWNER' ? '<button class="btn btn-secondary btn-sm" style="color:#dc2626;" onclick="handleDeleteUser(\'' + u.userId + '\', \'' + u.namaLengkap + '\')">Hapus</button>' : '') +
+            '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openUserModal(\'' + escExcelHtml_(u.userId) + '\')">Edit</button>' +
+            (u.role !== 'OWNER' ? '<button class="btn btn-secondary btn-sm" style="color:#dc2626;" onclick="handleDeleteUser(\'' + escExcelHtml_(u.userId) + '\', \'' + escExcelHtml_(u.namaLengkap) + '\')">Hapus</button>' : '') +
           '</div>' +
         '</td>' +
       '</tr>';
     }
     html += '</tbody></table>';
     box.innerHTML = html;
+  });
+}
+
+function handleQuickUserAvatarUpload(event, userId) {
+  var file = event.target && event.target.files && event.target.files[0];
+  if (!file) return;
+  if (file.size > 1048576) {
+    showToast('Ukuran foto terlalu besar (' + (file.size / 1048576).toFixed(2) + ' MB). Maksimal 1 MB!', 'error');
+    event.target.value = '';
+    return;
+  }
+  showToast('Mengunggah foto profil role...', 'info');
+  var reader = new FileReader();
+  reader.onload = function(e) {
+    callBackend('apiSaveUserAvatar', { userId: userId, base64Data: e.target.result, mimeType: file.type || 'image/png' }).then(function(res) {
+      if (appState && appState.user && appState.user.userId === userId) {
+        appState.user.avatarUrl = res.avatarUrl || '';
+        localStorage.setItem('artees_user', JSON.stringify(appState.user));
+        applyUserSidebarAvatar_(appState.user.avatarUrl, appState.user.namaLengkap);
+      }
+      showToast(res.message || 'Foto profil disimpan!', 'success');
+      loadSettingsView(document.getElementById('viewContainer'));
+    }).catch(function(err) {
+      showToast('Gagal upload foto: ' + (err.message || err), 'error');
+    });
+  };
+  reader.readAsDataURL(file);
+}
+
+function handleSaveBusinessProfile(e) {
+  e.preventDefault();
+  var btn = document.getElementById('btnSaveBizProfile');
+  var payload = {
+    namaUsaha: document.getElementById('bpNamaUsaha').value.trim(),
+    tagline: document.getElementById('bpTagline').value.trim(),
+    whatsapp: document.getElementById('bpWhatsapp').value.trim(),
+    alamat: document.getElementById('bpAlamat').value.trim(),
+    bankName: document.getElementById('bpBankName').value.trim(),
+    bankAccount: document.getElementById('bpBankAccount').value.trim(),
+    bankHolder: document.getElementById('bpBankHolder').value.trim(),
+    termsPelanggan: document.getElementById('bpTermsPelanggan').value.trim(),
+    termsJahit: document.getElementById('bpTermsJahit').value.trim()
+  };
+  callBackend('apiSaveBusinessProfile', payload, btn).then(function(res) {
+    window.cachedBusinessProfile = (res && res.businessProfile) ? res.businessProfile : payload;
+    showToast((res && res.message) || 'Identitas usaha berhasil disimpan!', 'success');
+  });
+}
+
+function handleSignatureUpload(event) {
+  var file = event.target && event.target.files && event.target.files[0];
+  if (!file) return;
+  if (file.size > 1048576) {
+    showToast('Ukuran gambar tanda tangan terlalu besar (' + (file.size / 1048576).toFixed(2) + ' MB). Maksimal 1 MB!', 'error');
+    event.target.value = '';
+    return;
+  }
+  showToast('Mengunggah tanda tangan / stempel invoice...', 'info');
+  var reader = new FileReader();
+  reader.onload = function(e) {
+    callBackend('apiSaveSignatureLogo', { base64Data: e.target.result, mimeType: file.type || 'image/png' }).then(function(res) {
+      window.cachedSignatureUrl = (res && res.signatureUrl) || '';
+      applyTopAppSignature(window.cachedSignatureUrl);
+      showToast((res && res.message) || 'Tanda tangan/stempel berhasil disimpan!', 'success');
+    }).catch(function(err) {
+      showToast('Gagal upload tanda tangan: ' + (err.message || err), 'error');
+    });
+  };
+  reader.readAsDataURL(file);
+}
+
+function handleResetSignatureLogo() {
+  if (!confirm('Hapus gambar tanda tangan / stempel pada cetakan Invoice PDF?')) return;
+  callBackend('apiSaveSignatureLogo', { reset: true }).then(function(res) {
+    window.cachedSignatureUrl = '';
+    applyTopAppSignature('');
+    showToast((res && res.message) || 'Gambar tanda tangan dihapus.', 'success');
   });
 }
 
@@ -12449,12 +12667,17 @@ function openUserModal(userId) {
   }
   var u = userId ? (window.cachedUsersList || []).find(function(x) { return x.userId === userId; }) : null;
   var isEdit = !!u;
+  window._editingUserAvatarState = { base64Data: '', mimeType: '', reset: false, existingUrl: (u && u.avatarUrl) ? u.avatarUrl : '' };
   var roles = ['OWNER', 'ADMIN', 'ADMIN_ORDER', 'SUBLIM', 'CUTTING', 'QC', 'PACKING', 'FINANCE', 'HRD'];
   var roleOpts = roles.map(function(r) {
     var sel = (u && u.role === r) ? ' selected' : (!u && r === 'ADMIN' ? ' selected' : '');
     return '<option value="' + r + '"' + sel + '>' + r + '</option>';
   }).join('');
   var statusVal = (u && u.status) ? u.status : 'Aktif';
+  var initChar = u ? String(u.namaLengkap || u.username || 'U').trim().charAt(0).toUpperCase() : 'U';
+  var curAvatarHtml = (u && u.avatarUrl)
+    ? '<img src="' + escExcelHtml_(u.avatarUrl) + '" style="width:62px;height:62px;border-radius:50%;object-fit:cover;border:2px solid #cbd5e1;display:block;">'
+    : '<div style="width:62px;height:62px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#4f46e5);color:#fff;font-weight:800;font-size:22px;display:flex;align-items:center;justify-content:center;">' + escExcelHtml_(initChar) + '</div>';
 
   openModal(
     '<div class="modal-header">' +
@@ -12463,6 +12686,17 @@ function openUserModal(userId) {
     '</div>' +
     '<form onsubmit="handleSaveUser(event, \'' + (isEdit ? u.userId : '') + '\')">' +
       '<div class="modal-body">' +
+        '<div style="display:flex;align-items:center;gap:14px;padding:12px;background:#f8fafc;border:1px solid var(--border-color);border-radius:10px;margin-bottom:14px;flex-wrap:wrap;">' +
+          '<div id="modalUserAvatarPreview">' + curAvatarHtml + '</div>' +
+          '<div style="flex:1;min-width:190px;">' +
+            '<div style="font-size:12px;font-weight:800;color:#0f172a;margin-bottom:4px;">📷 Foto Profil Akun / Role</div>' +
+            '<input type="file" id="usrAvatarFileInput" accept="image/*" class="input-control" style="width:100%;font-size:11.5px;padding:4px;" onchange="previewModalUserAvatar(event)">' +
+            '<div style="display:flex;align-items:center;gap:8px;margin-top:6px;">' +
+              '<button type="button" class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;" onclick="resetModalUserAvatar(\'' + escExcelHtml_(initChar) + '\')">🗑️ Hapus Foto</button>' +
+              '<small style="color:var(--text-muted);font-size:10.5px;">PNG/JPG/WebP, maks 1 MB</small>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
         '<div class="form-row">' +
           '<div class="form-group">' +
             '<label>Username *</label>' +
@@ -12514,9 +12748,43 @@ function openUserModal(userId) {
   );
 }
 
+function previewModalUserAvatar(event) {
+  var file = event.target && event.target.files && event.target.files[0];
+  if (!file) return;
+  if (file.size > 1048576) {
+    showToast('Ukuran foto terlalu besar (' + (file.size / 1048576).toFixed(2) + ' MB). Maksimal 1 MB!', 'error');
+    event.target.value = '';
+    return;
+  }
+  var reader = new FileReader();
+  reader.onload = function(e) {
+    window._editingUserAvatarState = {
+      base64Data: e.target.result,
+      mimeType: file.type || 'image/png',
+      reset: false
+    };
+    var prev = document.getElementById('modalUserAvatarPreview');
+    if (prev) {
+      prev.innerHTML = '<img src="' + e.target.result + '" style="width:62px;height:62px;border-radius:50%;object-fit:cover;border:2px solid #4f46e5;display:block;">';
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+function resetModalUserAvatar(initChar) {
+  window._editingUserAvatarState = { base64Data: '', mimeType: '', reset: true };
+  var inp = document.getElementById('usrAvatarFileInput');
+  if (inp) inp.value = '';
+  var prev = document.getElementById('modalUserAvatarPreview');
+  if (prev) {
+    prev.innerHTML = '<div style="width:62px;height:62px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#4f46e5);color:#fff;font-weight:800;font-size:22px;display:flex;align-items:center;justify-content:center;">' + escExcelHtml_(initChar || 'U') + '</div>';
+  }
+}
+
 function handleSaveUser(e, userId) {
   e.preventDefault();
   var btn = document.getElementById('btnSaveUser');
+  var avState = window._editingUserAvatarState || {};
   var payload = {
     userId: userId || undefined,
     username: document.getElementById('usrUsername').value.trim(),
@@ -12525,9 +12793,17 @@ function handleSaveUser(e, userId) {
     departemen: document.getElementById('usrDept').value.trim(),
     role: document.getElementById('usrRole').value,
     status: document.getElementById('usrStatus').value || 'Aktif',
-    password: document.getElementById('usrPassword').value.trim()
+    password: document.getElementById('usrPassword').value.trim(),
+    avatarBase64: avState.base64Data || '',
+    avatarMimeType: avState.mimeType || '',
+    resetAvatar: !!avState.reset
   };
   callBackend('apiSaveUser', payload, btn).then(function(res) {
+    if (appState && appState.user && userId && appState.user.userId === userId && res && res.avatarUrl !== undefined) {
+      appState.user.avatarUrl = res.avatarUrl || '';
+      localStorage.setItem('artees_user', JSON.stringify(appState.user));
+      applyUserSidebarAvatar_(appState.user.avatarUrl, appState.user.namaLengkap);
+    }
     showToast(res.message || 'Data pengguna berhasil disimpan!', 'success');
     closeModal();
     loadSettingsView(document.getElementById('viewContainer'));
@@ -14749,6 +15025,10 @@ function printInvoiceJahitSabtu() {
   var periodeRange = (minDate && maxDate) ? (minDate === maxDate ? minDate : (minDate + ' s/d ' + maxDate)) : todayLabel;
   var isLunasAll = (stat === 'paid') || grouped.every(function(g) { return g.isLunas; });
   var konvDisplay = selKonvKeys.length === 1 ? selKonvKeys[0] : ((konv === 'all') ? 'Semua Mitra Konveksi' : konv);
+  var bp = getBusinessProfileConfig_();
+  var sigImgHtml = window.cachedSignatureUrl
+    ? '<div style="height:54px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;"><img src="' + escExcelHtml_(window.cachedSignatureUrl) + '" style="max-height:50px;max-width:155px;object-fit:contain;"></div>'
+    : '<div style="height:42px;"></div>';
 
   var invHtml =
     '<div id="jahitInvoicePrintArea" style="font-family:\'Inter\',Arial,sans-serif;color:#1e293b;background:#ffffff;position:relative;overflow:hidden;min-height:920px;display:flex;flex-direction:column;justify-content:space-between;font-size:12px;">' +
@@ -14758,8 +15038,8 @@ function printInvoiceJahitSabtu() {
         '<div style="position:relative;background:#073042;color:#ffffff;padding:28px 34px 48px;overflow:hidden;">' +
           '<div style="display:flex;justify-content:space-between;align-items:flex-start;position:relative;z-index:2;">' +
             '<div>' +
-              '<div style="font-size:20px;font-weight:900;letter-spacing:0.6px;color:#ffffff;">ARTEES SUBLIME PRINTING</div>' +
-              '<div style="font-size:12px;color:#cbd5e1;margin-top:2px;">Custom Jersey &amp; Sublimation</div>' +
+              '<div style="font-size:20px;font-weight:900;letter-spacing:0.6px;color:#ffffff;">' + escExcelHtml_(bp.namaUsaha) + '</div>' +
+              '<div style="font-size:12px;color:#cbd5e1;margin-top:2px;">' + escExcelHtml_(bp.tagline) + '</div>' +
               '<div style="margin-top:14px;font-size:12px;line-height:1.65;color:#e2e8f0;">' +
                 '<div><span style="display:inline-block;width:62px;color:#94a3b8;">Invoice</span>: <strong style="color:#fff;">#' + escExcelHtml_(docCode) + '</strong></div>' +
                 '<div><span style="display:inline-block;width:62px;color:#94a3b8;">Date</span>: ' + escExcelHtml_(todayLabel) + '</div>' +
@@ -14782,7 +15062,7 @@ function printInvoiceJahitSabtu() {
           '<div>' +
             '<div style="font-size:13px;font-weight:800;color:#073042;margin-bottom:6px;">Payment Info:</div>' +
             '<div style="font-size:11px;line-height:1.7;color:#475569;">' +
-              '<div><span style="display:inline-block;width:82px;color:#64748b;">Penerbit</span>: <strong style="color:#0f172a;">ARTEES SUBLIME PRINTING</strong></div>' +
+              '<div><span style="display:inline-block;width:82px;color:#64748b;">Penerbit</span>: <strong style="color:#0f172a;">' + escExcelHtml_(bp.namaUsaha) + '</strong></div>' +
               '<div><span style="display:inline-block;width:82px;color:#64748b;">Kategori</span>: <strong style="color:#0f172a;">Jasa Jahit Mingguan (Sabtu)</strong></div>' +
               '<div><span style="display:inline-block;width:82px;color:#64748b;">Metode</span>: <strong style="color:#0f172a;">Transfer / Tunai (Kas ARTEES)</strong></div>' +
             '</div>' +
@@ -14834,12 +15114,12 @@ function printInvoiceJahitSabtu() {
       '<div style="display:grid;grid-template-columns:1.15fr 0.85fr;align-items:end;margin-top:28px;">' +
         '<div style="position:relative;background:#073042;color:#ffffff;padding:34px 28px 24px 34px;border-top-right-radius:110px;">' +
           '<div style="font-size:10.5px;line-height:1.65;color:#e2e8f0;margin-bottom:14px;">' +
-            '<div><strong style="display:inline-block;width:62px;color:#fff;">WhatsApp</strong>: 0819-0220-0744</div>' +
-            '<div><strong style="display:inline-block;width:62px;color:#fff;">Address</strong>: RUKO B, Jl. Nagrog No.30, RT.03/RW.02, Kel. Pasirwangi, Kec. Ujung Berung, Kota Bandung, Jawa Barat 40618</div>' +
+            '<div><strong style="display:inline-block;width:62px;color:#fff;">WhatsApp</strong>: ' + escExcelHtml_(bp.whatsapp) + '</div>' +
+            '<div><strong style="display:inline-block;width:62px;color:#fff;">Address</strong>: ' + escExcelHtml_(bp.alamat) + '</div>' +
           '</div>' +
           '<div style="font-size:12px;font-weight:800;color:#ffffff;margin-bottom:4px;">Terms &amp; Conditions</div>' +
           '<div style="font-size:10px;line-height:1.5;color:#cbd5e1;">' +
-            'Pembayaran upah jahit mingguan dihitung berdasarkan akumulasi global per model dari seluruh Surat Jalan yang telah diterima dan lolos verifikasi bagian Packing.' +
+            escExcelHtml_(bp.termsJahit) +
           '</div>' +
         '</div>' +
 
@@ -14863,9 +15143,9 @@ function printInvoiceJahitSabtu() {
           '</table>' +
 
           '<div style="text-align:center;margin-top:16px;">' +
-            '<div style="height:42px;"></div>' +
+            sigImgHtml +
             '<div style="border-top:1px solid #94a3b8;width:160px;margin:0 auto;padding-top:5px;font-size:11px;font-weight:700;color:#475569;">Signature</div>' +
-            '<div style="font-size:10px;color:#64748b;margin-top:2px;">ARTEES SUBLIME PRINTING</div>' +
+            '<div style="font-size:10px;color:#64748b;margin-top:2px;">' + escExcelHtml_(bp.namaUsaha) + '</div>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -17000,6 +17280,10 @@ function openCustomerInvoicePDF(orderId) {
     var totalTagihanVal = parseFloat(ord.totalTagihan) || 0;
     var sudahBayarVal = parseFloat(ord.totalBayar) || 0;
     var sisaVal = parseFloat(ord.sisaTagihan) || 0;
+    var bp = getBusinessProfileConfig_();
+    var sigImgHtml = window.cachedSignatureUrl
+      ? '<div style="height:54px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;"><img src="' + escExcelHtml_(window.cachedSignatureUrl) + '" style="max-height:50px;max-width:155px;object-fit:contain;"></div>'
+      : '<div style="height:42px;"></div>';
 
     var invHtml =
       '<div id="customerInvoicePrintArea" style="font-family:\'Inter\',Arial,sans-serif;color:#1e293b;background:#ffffff;position:relative;overflow:hidden;min-height:920px;display:flex;flex-direction:column;justify-content:space-between;font-size:12px;">' +
@@ -17009,8 +17293,8 @@ function openCustomerInvoicePDF(orderId) {
           '<div style="position:relative;background:#073042;color:#ffffff;padding:28px 34px 48px;overflow:hidden;">' +
             '<div style="display:flex;justify-content:space-between;align-items:flex-start;position:relative;z-index:2;">' +
               '<div>' +
-                '<div style="font-size:20px;font-weight:900;letter-spacing:0.6px;color:#ffffff;">ARTEES SUBLIME PRINTING</div>' +
-                '<div style="font-size:12px;color:#cbd5e1;margin-top:2px;">Custom Jersey &amp; Sublimation</div>' +
+                '<div style="font-size:20px;font-weight:900;letter-spacing:0.6px;color:#ffffff;">' + escExcelHtml_(bp.namaUsaha) + '</div>' +
+                '<div style="font-size:12px;color:#cbd5e1;margin-top:2px;">' + escExcelHtml_(bp.tagline) + '</div>' +
                 '<div style="margin-top:14px;font-size:12px;line-height:1.65;color:#e2e8f0;">' +
                   '<div><span style="display:inline-block;width:62px;color:#94a3b8;">Invoice</span>: <strong style="color:#fff;">#' + (ord.nomorOrder || ord.orderId) + '</strong></div>' +
                   '<div><span style="display:inline-block;width:62px;color:#94a3b8;">Date</span>: ' + (ord.tanggalOrder || '-') + '</div>' +
@@ -17034,9 +17318,9 @@ function openCustomerInvoicePDF(orderId) {
             '<div>' +
               '<div style="font-size:13px;font-weight:800;color:#073042;margin-bottom:6px;">Payment Info:</div>' +
               '<div style="font-size:11px;line-height:1.7;color:#475569;">' +
-                '<div><span style="display:inline-block;width:82px;color:#64748b;">Account No</span>: <strong style="color:#0f172a;">2832989089</strong></div>' +
-                '<div><span style="display:inline-block;width:82px;color:#64748b;">A/C Name</span>: <strong style="color:#0f172a;">Fitria Noviani</strong></div>' +
-                '<div><span style="display:inline-block;width:82px;color:#64748b;">Bank Details</span>: <strong style="color:#0f172a;">Bank BCA</strong></div>' +
+                '<div><span style="display:inline-block;width:82px;color:#64748b;">Account No</span>: <strong style="color:#0f172a;">' + escExcelHtml_(bp.bankAccount) + '</strong></div>' +
+                '<div><span style="display:inline-block;width:82px;color:#64748b;">A/C Name</span>: <strong style="color:#0f172a;">' + escExcelHtml_(bp.bankHolder) + '</strong></div>' +
+                '<div><span style="display:inline-block;width:82px;color:#64748b;">Bank Details</span>: <strong style="color:#0f172a;">' + escExcelHtml_(bp.bankName) + '</strong></div>' +
               '</div>' +
             '</div>' +
             '<div>' +
@@ -17085,12 +17369,12 @@ function openCustomerInvoicePDF(orderId) {
         '<div style="display:grid;grid-template-columns:1.15fr 0.85fr;align-items:end;margin-top:28px;">' +
           '<div style="position:relative;background:#073042;color:#ffffff;padding:34px 28px 24px 34px;border-top-right-radius:110px;">' +
             '<div style="font-size:10.5px;line-height:1.65;color:#e2e8f0;margin-bottom:14px;">' +
-              '<div><strong style="display:inline-block;width:62px;color:#fff;">WhatsApp</strong>: 0819-0220-0744</div>' +
-              '<div><strong style="display:inline-block;width:62px;color:#fff;">Address</strong>: RUKO B, Jl. Nagrog No.30, RT.03/RW.02, Kel. Pasirwangi, Kec. Ujung Berung, Kota Bandung, Jawa Barat 40618</div>' +
+              '<div><strong style="display:inline-block;width:62px;color:#fff;">WhatsApp</strong>: ' + escExcelHtml_(bp.whatsapp) + '</div>' +
+              '<div><strong style="display:inline-block;width:62px;color:#fff;">Address</strong>: ' + escExcelHtml_(bp.alamat) + '</div>' +
             '</div>' +
             '<div style="font-size:12px;font-weight:800;color:#ffffff;margin-bottom:4px;">Terms &amp; Conditions</div>' +
             '<div style="font-size:10px;line-height:1.5;color:#cbd5e1;">' +
-              'Pembayaran DP minimal 50% sebelum produksi dimulai. Pelunasan wajib dilakukan sebelum pengiriman barang.' +
+              escExcelHtml_(bp.termsPelanggan) +
             '</div>' +
           '</div>' +
 
@@ -17121,9 +17405,9 @@ function openCustomerInvoicePDF(orderId) {
             '</table>' +
 
             '<div style="text-align:center;margin-top:16px;">' +
-              '<div style="height:42px;"></div>' +
+              sigImgHtml +
               '<div style="border-top:1px solid #94a3b8;width:160px;margin:0 auto;padding-top:5px;font-size:11px;font-weight:700;color:#475569;">Signature</div>' +
-              '<div style="font-size:10px;color:#64748b;margin-top:2px;">ARTEES SUBLIME PRINTING</div>' +
+              '<div style="font-size:10px;color:#64748b;margin-top:2px;">' + escExcelHtml_(bp.namaUsaha) + '</div>' +
             '</div>' +
           '</div>' +
         '</div>' +

@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 
 export type MediaSlot = 'fotoDepan' | 'fotoBelakang' | 'fotoKerah' | 'fotoBawah';
-export type MediaRefType = 'item' | 'retur' | 'payment' | 'branding';
+export type MediaRefType = 'item' | 'retur' | 'payment' | 'branding' | 'avatar';
 
 export type OrderItemPhotoUrls = {
   fotoDepan: string;
@@ -184,6 +184,36 @@ export async function getAppBrandingLogoMeta(): Promise<string> {
   if (!chosen) return '/gas/logo.svg';
   const chosenKey = appLogo ? 'APP_LOGO_URL' : 'BRAND_LOGO_DATA_URI';
   return dehydratePhotoMeta(chosen, { type: 'branding', id: chosenKey });
+}
+
+export async function getAppSignatureMeta(): Promise<string> {
+  const rows = await prisma.$queryRaw<Array<{ val: string }>>(Prisma.sql`
+    SELECT
+      CASE WHEN COALESCE("value", '') = '' THEN '' WHEN "value" LIKE 'data:%' THEN 'DATA:' || md5("value") ELSE "value" END AS val
+    FROM "AppSetting"
+    WHERE "key" = 'APP_SIGNATURE_URL'
+    LIMIT 1
+  `);
+  const val = rows[0]?.val || '';
+  if (!val) return '';
+  return dehydratePhotoMeta(val, { type: 'branding', id: 'APP_SIGNATURE_URL' });
+}
+
+export async function getUserAvatarMetaMap(): Promise<Record<string, string>> {
+  const rows = await prisma.$queryRaw<Array<{ key: string; val: string }>>(Prisma.sql`
+    SELECT
+      "key",
+      CASE WHEN COALESCE("value", '') = '' THEN '' WHEN "value" LIKE 'data:%' THEN 'DATA:' || md5("value") ELSE "value" END AS val
+    FROM "AppSetting"
+    WHERE "key" LIKE 'USER_AVATAR_%'
+  `);
+  const map: Record<string, string> = {};
+  for (const r of rows) {
+    const uid = String(r.key || '').slice('USER_AVATAR_'.length);
+    if (!uid || !r.val) continue;
+    map[uid] = dehydratePhotoMeta(r.val, { type: 'avatar', id: uid });
+  }
+  return map;
 }
 
 // ============================================================================

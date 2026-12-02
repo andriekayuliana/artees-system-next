@@ -15,7 +15,52 @@ import {
   setSettingJson,
 } from './context';
 import { ensureSeedUsers } from '@/lib/seed';
-import { getAppBrandingLogoMeta, dehydrateRawPhotoValue, withServerMicroCache } from './mediaCache';
+import {
+  getAppBrandingLogoMeta,
+  getAppSignatureMeta,
+  getUserAvatarMetaMap,
+  dehydrateRawPhotoValue,
+  withServerMicroCache,
+} from './mediaCache';
+
+export const DEFAULT_BUSINESS_PROFILE = {
+  namaUsaha: 'ARTEES SUBLIME PRINTING',
+  tagline: 'Custom Jersey & Sublimation',
+  whatsapp: '0819-0220-0744',
+  alamat: 'RUKO B, Jl. Nagrog No.30, RT.03/RW.02, Kel. Pasirwangi, Kec. Ujung Berung, Kota Bandung, Jawa Barat 40618',
+  bankName: 'Bank BCA',
+  bankAccount: '2832989089',
+  bankHolder: 'Fitria Noviani',
+  termsPelanggan: 'Pembayaran DP minimal 50% sebelum produksi dimulai. Pelunasan wajib dilakukan sebelum pengiriman barang.',
+  termsJahit: 'Pembayaran upah jahit mingguan dihitung berdasarkan akumulasi global per model dari seluruh Surat Jalan yang telah diterima dan lolos verifikasi bagian Packing.',
+};
+
+function sanitizeBusinessProfileInput(raw: any) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const pick = (key: keyof typeof DEFAULT_BUSINESS_PROFILE) => {
+    const v = String(src[key] ?? '').trim();
+    return v || DEFAULT_BUSINESS_PROFILE[key];
+  };
+  return {
+    namaUsaha: pick('namaUsaha'),
+    tagline: pick('tagline'),
+    whatsapp: pick('whatsapp'),
+    alamat: pick('alamat'),
+    bankName: pick('bankName'),
+    bankAccount: pick('bankAccount'),
+    bankHolder: pick('bankHolder'),
+    termsPelanggan: pick('termsPelanggan'),
+    termsJahit: pick('termsJahit'),
+  };
+}
+
+function normalizeImageDataUri(base64Data: unknown, mimeType?: unknown): string {
+  const s = String(base64Data || '').trim();
+  if (!s) throw new Error('Data gambar tidak ditemukan.');
+  if (s.length > 2_000_000) throw new Error('Ukuran file gambar maksimal 1 MB.');
+  const mime = String(mimeType || 'image/png').trim() || 'image/png';
+  return s.includes('base64,') ? s : `data:${mime};base64,${s}`;
+}
 
 export async function handleAuthLogin(username: string, password: string) {
   await ensureSeedUsers();
@@ -43,13 +88,15 @@ export async function handleAuthLogin(username: string, password: string) {
     data: { lastLogin: nowStr, loginPwdRef: password },
   });
 
-  const sessionProfile: GasUser = {
+  const avatarMap = await getUserAvatarMetaMap();
+  const sessionProfile: GasUser & { avatarUrl?: string } = {
     userId: user.id,
     username: user.username,
     namaLengkap: user.namaLengkap,
     departemen: user.departemen,
     role: user.role,
     loginAt: nowStr,
+    avatarUrl: avatarMap[user.id] || '',
   };
 
   const token = await signGasToken(sessionProfile);
@@ -64,11 +111,13 @@ export async function handleAuthLogin(username: string, password: string) {
 }
 
 export async function handleVerifySession(token?: string | null, cookieUser?: GasUser | null) {
-  if (token) {
-    const v = await verifyGasToken(token);
-    if (v) return v;
-  }
-  return cookieUser || null;
+  const resolved = (token ? await verifyGasToken(token) : null) || cookieUser || null;
+  if (!resolved) return null;
+  const avatarMap = await getUserAvatarMetaMap();
+  return {
+    ...resolved,
+    avatarUrl: avatarMap[resolved.userId] || '',
+  };
 }
 
 export async function handleLogout(token?: string | null, cookieUser?: GasUser | null) {
@@ -109,7 +158,10 @@ export async function handleGetUsers(token?: string | null, cookieUser?: GasUser
     throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat mengelola pengguna.');
   }
   const isOwner = isOwnerRole(user.role);
-  const rows = await prisma.user.findMany({ orderBy: { id: 'asc' } });
+  const [rows, avatarMap] = await Promise.all([
+    prisma.user.findMany({ orderBy: { id: 'asc' } }),
+    getUserAvatarMetaMap(),
+  ]);
   return rows.map((u) => {
     const obj: Record<string, unknown> = {
       userId: u.id,
@@ -121,6 +173,7 @@ export async function handleGetUsers(token?: string | null, cookieUser?: GasUser
       status: u.status,
       createdAt: u.createdAt || '-',
       lastLogin: u.lastLogin || '-',
+      avatarUrl: avatarMap[u.id] || '',
     };
     if (isOwner) {
       obj.loginPassword = u.loginPwdRef || '';
@@ -151,8 +204,17 @@ export async function handleSaveUser(userData: any, token?: string | null, cooki
         ...(pwd ? { passwordHash: hashGasPassword(pwd), loginPwdRef: pwd } : {}),
       },
     });
-    await logGasActivity(user.userId, user.username, 'Edit Pengguna', 'Users', userData.userId, '-', JSON.stringify(userData), 'Update profil pengguna');
-    return { success: true, message: 'Data pengguna berhasil diperbarui.' };
+    let avatarUrl: string | undefined;
+    if (userData?.resetAvatar) {
+      await prisma.appSetting.deleteMany({ where: { key: `USER_AVATAR_${userData.userId}` } });
+      avatarUrl = '';
+    } else if (userData?.avatarBase64) {
+      const dataUri = normalizeImageDataUri(userData.avatarBase64, userData.avatarMimeType);
+      await setSettingJson(`USER_AVATAR_${userData.userId}`, dataUri);
+      avatarUrl = dehydrateRawPhotoValue(dataUri, { type: 'avatar', id: userData.userId });
+    }
+    await logGasActivity(user.userId, user.username, 'Edit Pengguna', 'Users', userData.userId, '-', existing.username, 'Update profil pengguna');
+    return { success: true, userId: userData.userId, avatarUrl, message: 'Data pengguna berhasil diperbarui.' };
   }
 
   const uname = String(userData.username || '').trim().toLowerCase();
@@ -178,8 +240,38 @@ export async function handleSaveUser(userData: any, token?: string | null, cooki
       lastLogin: '-',
     },
   });
+  let newAvatarUrl = '';
+  if (userData?.avatarBase64) {
+    const dataUri = normalizeImageDataUri(userData.avatarBase64, userData.avatarMimeType);
+    await setSettingJson(`USER_AVATAR_${newId}`, dataUri);
+    newAvatarUrl = dehydrateRawPhotoValue(dataUri, { type: 'avatar', id: newId });
+  }
   await logGasActivity(user.userId, user.username, 'Tambah Pengguna', 'Users', newId, '-', uname, 'Membuat akun baru');
-  return { success: true, message: 'Pengguna baru berhasil ditambahkan dengan ID: ' + newId };
+  return { success: true, userId: newId, avatarUrl: newAvatarUrl, message: 'Pengguna baru berhasil ditambahkan dengan ID: ' + newId };
+}
+
+export async function handleSaveUserAvatar(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const targetUserId = String(payload?.userId || user.userId || '').trim();
+  if (!targetUserId) throw new Error('ID pengguna tidak ditemukan.');
+  if (!isOwnerRole(user.role) && user.userId !== targetUserId) {
+    throw new Error('Akses ditolak: Hanya Owner atau pemilik akun yang dapat mengganti foto profil ini.');
+  }
+  const targetUser = await prisma.user.findUnique({ where: { id: targetUserId }, select: { id: true, username: true } });
+  if (!targetUser) throw new Error('Akun pengguna tidak ditemukan.');
+
+  const key = `USER_AVATAR_${targetUserId}`;
+  if (payload?.reset) {
+    await prisma.appSetting.deleteMany({ where: { key } });
+    await logGasActivity(user.userId, user.username, 'Hapus Foto Role', 'Users', targetUserId, '-', 'Default Inisial', `Reset foto profil ${targetUser.username}`);
+    return { success: true, userId: targetUserId, avatarUrl: '', message: 'Foto profil berhasil dihapus.' };
+  }
+
+  const dataUri = normalizeImageDataUri(payload?.base64Data, payload?.mimeType);
+  await setSettingJson(key, dataUri);
+  const avatarUrl = dehydrateRawPhotoValue(dataUri, { type: 'avatar', id: targetUserId });
+  await logGasActivity(user.userId, user.username, 'Upload Foto Role', 'Users', targetUserId, '-', 'Custom Avatar', `Update foto profil ${targetUser.username}`);
+  return { success: true, userId: targetUserId, avatarUrl, message: `Foto profil @${targetUser.username} berhasil disimpan!` };
 }
 
 export async function handleDeleteUser(userId: string, token?: string | null, cookieUser?: GasUser | null) {
@@ -195,15 +287,61 @@ export async function handleDeleteUser(userId: string, token?: string | null, co
   if (target.role === 'OWNER') throw new Error('Akun Owner utama tidak dapat dihapus.');
 
   await prisma.user.delete({ where: { id: userId } });
+  await prisma.appSetting.deleteMany({ where: { key: `USER_AVATAR_${userId}` } });
   await logGasActivity(user.userId, user.username, 'Hapus Pengguna', 'Users', userId, target.namaLengkap, 'Dihapus', 'Hapus akun pengguna');
   return { success: true, message: 'Akun "' + target.namaLengkap + '" berhasil dihapus.' };
 }
 
 export async function handleGetAppBranding() {
   return withServerMicroCache('appBranding', ['master'], 60000, async () => {
-    const logoUrl = await getAppBrandingLogoMeta();
-    return { logoUrl };
+    const [logoUrl, signatureUrl, savedProfile, avatarMap] = await Promise.all([
+      getAppBrandingLogoMeta(),
+      getAppSignatureMeta(),
+      getSettingJson<Record<string, unknown> | null>('APP_BUSINESS_PROFILE', null),
+      getUserAvatarMetaMap(),
+    ]);
+    return {
+      logoUrl,
+      signatureUrl,
+      businessProfile: sanitizeBusinessProfileInput(savedProfile),
+      roleAvatars: avatarMap,
+    };
   });
+}
+
+export async function handleSaveSignatureLogo(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat mengubah tanda tangan / stempel invoice.');
+  }
+  if (payload && payload.reset) {
+    await prisma.appSetting.deleteMany({ where: { key: 'APP_SIGNATURE_URL' } });
+    await logGasActivity(user.userId, user.username, 'Reset Tanda Tangan Invoice', 'Settings', 'APP_SIGNATURE', '-', 'Kosong', 'Reset tanda tangan invoice');
+    return { success: true, signatureUrl: '', message: 'Gambar tanda tangan/stempel invoice dihapus.' };
+  }
+  const dataUri = normalizeImageDataUri(payload?.base64Data, payload?.mimeType);
+  await setSettingJson('APP_SIGNATURE_URL', dataUri);
+  await logGasActivity(user.userId, user.username, 'Upload Tanda Tangan Invoice', 'Settings', 'APP_SIGNATURE', '-', 'Custom Signature', 'Update tanda tangan/stempel invoice');
+  return {
+    success: true,
+    signatureUrl: dehydrateRawPhotoValue(dataUri, { type: 'branding', id: 'APP_SIGNATURE_URL' }),
+    message: 'Tanda tangan / stempel invoice berhasil disimpan!',
+  };
+}
+
+export async function handleSaveBusinessProfile(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat mengubah profil usaha.');
+  }
+  const clean = sanitizeBusinessProfileInput(payload);
+  await setSettingJson('APP_BUSINESS_PROFILE', clean);
+  await logGasActivity(user.userId, user.username, 'Update Profil Usaha', 'Settings', 'APP_BUSINESS_PROFILE', '-', clean.namaUsaha, 'Update identitas usaha & rekening invoice');
+  return {
+    success: true,
+    businessProfile: clean,
+    message: 'Identitas usaha, kontak workshop & info rekening berhasil disimpan!',
+  };
 }
 
 export async function handleSaveAppLogo(payload: any, token?: string | null, cookieUser?: GasUser | null) {

@@ -75,9 +75,23 @@ export async function GET(req: NextRequest) {
     });
     rawVal = String(row?.buktiUrl || '');
   } else if (type === 'branding') {
-    const key = id === 'BRAND_LOGO_DATA_URI' ? 'BRAND_LOGO_DATA_URI' : 'APP_LOGO_URL';
+    const key =
+      id === 'BRAND_LOGO_DATA_URI'
+        ? 'BRAND_LOGO_DATA_URI'
+        : id === 'APP_SIGNATURE_URL'
+          ? 'APP_SIGNATURE_URL'
+          : 'APP_LOGO_URL';
     const row = await prisma.appSetting.findUnique({
       where: { key },
+      select: { value: true },
+    });
+    rawVal = String(row?.value || '');
+  } else if (type === 'avatar') {
+    if (!/^[a-zA-Z0-9_.:-]{1,120}$/.test(id)) {
+      return NextResponse.json({ error: 'Invalid avatar id' }, { status: 400 });
+    }
+    const row = await prisma.appSetting.findUnique({
+      where: { key: `USER_AVATAR_${id}` },
       select: { value: true },
     });
     rawVal = String(row?.value || '');
