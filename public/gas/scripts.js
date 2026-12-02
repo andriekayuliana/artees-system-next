@@ -3461,6 +3461,28 @@ function loadProductionWorksheetView(container) {
       '</div>' +
     '</div>' +
 
+    // BULK ACTION BAR (WORKSHEET ONLINE)
+    (function() {
+      var perms = getStagePermissions();
+      var canAnyWsBulk = perms.canSublim || perms.canQc || perms.canPacking;
+      if (!canAnyWsBulk) return '';
+      return '<div id="floorBulkActionBar" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;padding:10px 14px;background:#f8fafc;border:1px solid var(--border-color);border-radius:10px;">' +
+        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+          '<label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer;margin:0;color:var(--text-main);">' +
+            '<input type="checkbox" id="wsFloorChkAll" onchange="toggleAllFloorCards(this.checked)" style="width:17px;height:17px;cursor:pointer;">' +
+            '<span>Centang Semua di Halaman Ini</span>' +
+          '</label>' +
+          '<span id="wsFloorSelCount" style="font-size:11.5px;font-weight:700;color:var(--primary);background:#eef2ff;padding:2px 9px;border-radius:999px;">0 dipilih</span>' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+          (perms.canSublim ? '<button type="button" class="btn btn-sm ws-floor-bulk-btn" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-weight:700;" disabled onclick="handleBulkFloorAction(this, \'desain\')">🎨 DESAIN OK</button>' : '') +
+          (perms.canSublim ? '<button type="button" class="btn btn-sm ws-floor-bulk-btn" style="background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-weight:700;" disabled onclick="handleBulkFloorAction(this, \'sublim\')">🖨️ SUBLIM OK</button>' : '') +
+          (perms.canQc ? '<button type="button" class="btn btn-sm ws-floor-bulk-btn" style="background:#fef2f2;color:#b91c1c;border:1px solid #fca5a5;font-weight:700;" disabled onclick="handleBulkFloorAction(this, \'qc\')">🔍 QC OK</button>' : '') +
+          (perms.canPacking ? '<button type="button" class="btn btn-sm ws-floor-bulk-btn" style="background:#eef2ff;color:#4338ca;border:1px solid #a5b4fc;font-weight:700;" disabled onclick="handleBulkFloorAction(this, \'kirim\')">📦 KIRIM OK</button>' : '') +
+        '</div>' +
+      '</div>';
+    })() +
+
     // 5-COLUMN FLOOR KANBAN CARD GRID CONTAINER
     '<div id="floorCardsContainer">' +
       '<p style="padding:36px;text-align:center;color:var(--text-muted);"><span class="spinner"></span> Memuat antrean lantai produksi berfoto...</p>' +
@@ -3779,6 +3801,10 @@ function renderFloorCardsGrid(orders) {
     }
 
     // Normal 1-Pcs / Regular Order Card
+    var canCardBulkCheck = (function() {
+      var p = getStagePermissions();
+      return (p.canSublim || p.canQc || p.canPacking);
+    })();
     html += 
       '<div class="floor-card">' +
         '<div class="floor-card-img-box">' +
@@ -3787,7 +3813,10 @@ function renderFloorCardsGrid(orders) {
           (photoUrl ? '<button class="btn-card-zoom" onclick="openLightbox(\'' + photoUrl + '\', \'Jersey ' + ord.nomorOrder + '\')">🔍 Zoom</button>' : '<button class="btn-card-zoom" onclick="openOrderDetailModal(\'' + ord.orderId + '\', \'' + ord.nomorOrder + '\')">👁 Detail</button>') +
         '</div>' +
         '<div class="floor-card-meta">' +
-          '<span class="floor-card-code">' + ord.nomorOrder + '</span>' +
+          '<span style="display:flex;align-items:center;gap:6px;min-width:0;">' +
+            (canCardBulkCheck ? '<input type="checkbox" class="ws-floor-chk" data-ord-id="' + escExcelHtml_(ord.orderId) + '" onchange="syncFloorBulkBarState()" style="width:16px;height:16px;cursor:pointer;margin:0;flex-shrink:0;" title="Pilih order untuk aksi massal">' : '') +
+            '<span class="floor-card-code">' + ord.nomorOrder + '</span>' +
+          '</span>' +
           '<span class="floor-card-badge">' + (ord.statusOrder || 'Siap Produksi') + '</span>' +
         '</div>' +
         '<div class="floor-card-cust">' + ord.namaPelanggan + '</div>' +
@@ -3902,6 +3931,164 @@ function renderFloorCardsGrid(orders) {
 
   html += '</div>';
   container.innerHTML = html;
+  if (typeof syncFloorBulkBarState === 'function') syncFloorBulkBarState();
+}
+
+function runSequentialTasks_(items, workerFn) {
+  var list = Array.isArray(items) ? items : [];
+  var idx = 0;
+  var okCount = 0;
+  var errList = [];
+  function step() {
+    if (idx >= list.length) {
+      return Promise.resolve({ okCount: okCount, total: list.length, errors: errList });
+    }
+    var curIdx = idx;
+    var curItem = list[curIdx];
+    idx++;
+    return Promise.resolve()
+      .then(function() { return workerFn(curItem, curIdx, list.length); })
+      .then(function(res) {
+        okCount++;
+        return { item: curItem, res: res };
+      })
+      .catch(function(err) {
+        errList.push({ item: curItem, error: (err && err.message) ? err.message : String(err || 'Error') });
+      })
+      .then(step);
+  }
+  return step();
+}
+
+function toggleAllFloorCards(checked) {
+  var chks = document.querySelectorAll('.ws-floor-chk');
+  for (var i = 0; i < chks.length; i++) {
+    chks[i].checked = !!checked;
+  }
+  syncFloorBulkBarState();
+}
+
+function syncFloorBulkBarState() {
+  var chks = document.querySelectorAll('.ws-floor-chk');
+  var selCount = 0;
+  for (var i = 0; i < chks.length; i++) {
+    if (chks[i].checked) selCount++;
+  }
+  var allChk = document.getElementById('wsFloorChkAll');
+  if (allChk) {
+    allChk.disabled = chks.length === 0;
+    allChk.checked = (chks.length > 0 && selCount === chks.length);
+    allChk.indeterminate = (selCount > 0 && selCount < chks.length);
+  }
+  var cntEl = document.getElementById('wsFloorSelCount');
+  if (cntEl) cntEl.innerText = selCount + ' dipilih';
+  var btns = document.querySelectorAll('.ws-floor-bulk-btn');
+  for (var b = 0; b < btns.length; b++) {
+    btns[b].disabled = (selCount === 0);
+  }
+}
+
+function handleBulkFloorAction(btnEl, stageKey) {
+  var perms = getStagePermissions();
+  if ((stageKey === 'desain' || stageKey === 'sublim') && !perms.canSublim) {
+    showToast('Akses ditolak: Khusus Operator Sublim / Admin / Owner.', 'error');
+    return;
+  }
+  if (stageKey === 'qc' && !perms.canQc) {
+    showToast('Akses ditolak: Khusus Petugas QC / Admin / Owner.', 'error');
+    return;
+  }
+  if (stageKey === 'kirim' && !perms.canPacking) {
+    showToast('Akses ditolak: Khusus Bagian Packing / Admin / Owner.', 'error');
+    return;
+  }
+
+  var chks = document.querySelectorAll('.ws-floor-chk:checked');
+  var ordMap = {};
+  (window.rawFloorOrders || []).forEach(function(o) { ordMap[o.orderId] = o; });
+
+  var targets = [];
+  for (var i = 0; i < chks.length; i++) {
+    var oid = chks[i].getAttribute('data-ord-id');
+    var ord = ordMap[oid];
+    if (!ord) continue;
+    var lockedBySJ = isOrderLockedBySJ_(ord);
+    if (stageKey === 'desain') {
+      if (ord.tipeOrder === 'Online' && !lockedBySJ && !ord.desainSent) targets.push(ord);
+    } else if (stageKey === 'sublim') {
+      if (!lockedBySJ && !(ord.sublim && ord.sublim.status === 'Selesai')) targets.push(ord);
+    } else if (stageKey === 'qc') {
+      if (!lockedBySJ && !(ord.qc && ord.qc.siapJahit > 0)) targets.push(ord);
+    } else if (stageKey === 'kirim') {
+      if (!(ord.statusOrder === 'Dikirim' || ord.statusOrder === 'Selesai')) targets.push(ord);
+    }
+  }
+
+  if (targets.length === 0) {
+    showToast('Tidak ada pesanan tercentang yang perlu diproses pada tahap ini (atau terkunci Surat Jalan).', 'info');
+    return;
+  }
+
+  var labelMap = { desain: 'DESAIN OK', sublim: 'SUBLIM OK', qc: 'QC OK', kirim: 'TERKIRIM (PACKING)' };
+  if (!confirm('Tandai ' + targets.length + ' pesanan sekaligus sebagai ' + (labelMap[stageKey] || stageKey) + '?')) return;
+
+  var origLabel = btnEl ? btnEl.innerHTML : '';
+  var allBtns = document.querySelectorAll('.ws-floor-bulk-btn');
+  for (var k = 0; k < allBtns.length; k++) allBtns[k].disabled = true;
+
+  runSequentialTasks_(targets, function(ord, idx, total) {
+    if (btnEl) btnEl.innerText = '⏳ ' + (idx + 1) + '/' + total + '...';
+    if (stageKey === 'desain') {
+      return callBackend('apiToggleDesainSent', { orderId: ord.orderId, desainSent: true }).then(function() {
+        ord.desainSent = true;
+      });
+    }
+    if (stageKey === 'sublim') {
+      return callBackend('apiToggleSublim', { orderId: ord.orderId, nomorOrder: ord.nomorOrder, newStatus: 'Selesai' }).then(function() {
+        if (!ord.sublim) ord.sublim = {};
+        ord.sublim.status = 'Selesai';
+      });
+    }
+    if (stageKey === 'qc') {
+      var pcs = parseInt(ord.totalPcs, 10) || 1;
+      return callBackend('apiSaveQC', { orderId: ord.orderId, nomorOrder: ord.nomorOrder, jumlahDiperiksa: pcs, jumlahReject: 0, catatan: 'Bulk Action QC Floor' }).then(function() {
+        if (!ord.qc) ord.qc = {};
+        ord.qc.status = 'Lolos QC';
+        ord.qc.siapJahit = pcs;
+      });
+    }
+    var totOrdPcs = parseInt(ord.totalPcs, 10) || 1;
+    var targetItemId = (ord.itemDetail && ord.itemDetail.itemId) || (ord.allItems && ord.allItems[0] && ord.allItems[0].itemId) || '';
+    return callBackend('apiToggleItemProgress', {
+      orderId: ord.orderId,
+      nomorOrder: ord.nomorOrder,
+      itemId: targetItemId,
+      itemIndex: 0,
+      stage: 'packing',
+      unitIndex: 0,
+      active: true
+    }).then(function(res) {
+      ord.statusOrder = 'Dikirim';
+      if (ord.itemDetail) {
+        if (!ord.itemDetail.stageProgress) ord.itemDetail.stageProgress = { sublim: false, qc: false, packing: false };
+        ord.itemDetail.stageProgress.packing = true;
+      }
+      if (res && res.summary) {
+        ord.itemProgressSummary = { hasProgress: true, sublimCount: res.summary.sublimPcs, qcCount: res.summary.qcPcs, packingCount: res.summary.packingPcs };
+      } else {
+        ord.itemProgressSummary = Object.assign({}, ord.itemProgressSummary || {}, { hasProgress: true, packingCount: totOrdPcs });
+      }
+    });
+  }).then(function(summary) {
+    if (btnEl) btnEl.innerHTML = origLabel;
+    if (typeof recalculateFloorKPIDynamically === 'function') recalculateFloorKPIDynamically();
+    if (typeof applyFloorFilters === 'function') applyFloorFilters();
+    if (summary.errors.length > 0) {
+      showToast('Berhasil ' + summary.okCount + ' order, gagal ' + summary.errors.length + ' order.', 'warning');
+    } else {
+      showToast('✅ ' + summary.okCount + ' pesanan berhasil ditandai ' + (labelMap[stageKey] || stageKey) + '!', 'success');
+    }
+  });
 }
 
 // ============================================================================
@@ -4440,6 +4627,13 @@ function renderOfflineWorksheetContent(res) {
           '</h3>' +
           '<small style="color:var(--text-muted);">Sistem Toggle 2-Arah Terkunci Per Bagian • Sinkron Real-Time ke Server</small>' +
         '</div>' +
+        ((players.length > 0 && (perms.canSublim || perms.canQc || perms.canPacking)) ?
+          '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+            '<span id="wsOffSelCount" style="font-size:11.5px;font-weight:700;color:var(--primary);background:#eef2ff;padding:3px 9px;border-radius:999px;">0 dipilih</span>' +
+            (perms.canSublim ? '<button type="button" class="btn btn-sm ws-off-bulk-btn" style="background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-weight:700;" disabled onclick="handleBulkOfflineStep(this, \'sublim\')">✔ Sublim Tercentang</button>' : '') +
+            (perms.canQc ? '<button type="button" class="btn btn-sm ws-off-bulk-btn" style="background:#fef2f2;color:#b91c1c;border:1px solid #fca5a5;font-weight:700;" disabled onclick="handleBulkOfflineStep(this, \'qc\')">✔ QC Tercentang</button>' : '') +
+            (perms.canPacking ? '<button type="button" class="btn btn-sm ws-off-bulk-btn" style="background:#eef2ff;color:#4338ca;border:1px solid #a5b4fc;font-weight:700;" disabled onclick="handleBulkOfflineStep(this, \'packing\')">✔ Packing Tercentang</button>' : '') +
+          '</div>' : '') +
       '</div>' +
 
       // TABEL CHECKLIST PEMAIN
@@ -4447,6 +4641,7 @@ function renderOfflineWorksheetContent(res) {
         '<table class="checklist-table">' +
           '<thead>' +
             '<tr>' +
+              '<th style="width:36px;text-align:center;"><input type="checkbox" id="wsOffChkAll" onchange="toggleAllOfflinePlayers(this.checked)" style="width:16px;height:16px;cursor:pointer;" title="Centang Semua Pemain"></th>' +
               '<th>NO</th>' +
               '<th>NAMA DI BAJU (NAMESET)</th>' +
               '<th>NO PUNGGUNG</th>' +
@@ -4463,12 +4658,13 @@ function renderOfflineWorksheetContent(res) {
   var lockPlyAttr = ' disabled style="cursor:not-allowed;opacity:0.6;" title="Terkunci: Khusus petugas bagian terkait"';
 
   if (players.length === 0) {
-    html += '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--text-muted);">Belum ada daftar nameset pemain untuk PO ini.</td></tr>';
+    html += '<tr><td colspan="10" style="text-align:center;padding:24px;color:var(--text-muted);">Belum ada daftar nameset pemain untuk PO ini.</td></tr>';
   } else {
     for (var pl = 0; pl < players.length; pl++) {
       var ply = players[pl];
       html += 
         '<tr>' +
+          '<td style="text-align:center;"><input type="checkbox" class="ws-off-chk" data-ns-id="' + escExcelHtml_(ply.namesetId) + '" onchange="syncOfflineBulkState()" style="width:16px;height:16px;cursor:pointer;"></td>' +
           '<td><strong>' + ply.noUrut + '</strong></td>' +
           '<td><strong style="font-size:13px;color:var(--text-main);">' + ply.namaPemain + '</strong></td>' +
           '<td><span style="font-size:14px;font-weight:800;color:var(--primary);">' + ply.nomorPunggung + '</span></td>' +
@@ -4478,7 +4674,7 @@ function renderOfflineWorksheetContent(res) {
 
           // TOGGLE STEP 1: SUBLIMASI
           '<td style="text-align:center;">' +
-            '<button class="btn-step-toggle ' + (ply.stepSublim ? 'done-sublim' : '') + '" ' +
+            '<button id="btnOffSub_' + escExcelHtml_(ply.namesetId) + '" class="btn-step-toggle ' + (ply.stepSublim ? 'done-sublim' : '') + '" ' +
               (perms.canSublim ? 'onclick="togglePlayerChecklist(this, \'' + ply.namesetId + '\', \'sublim\')"' : lockPlyAttr) + '>' +
               (ply.stepSublim ? '✔ SUBLIM OK' : '○ Sublim') +
             '</button>' +
@@ -4486,7 +4682,7 @@ function renderOfflineWorksheetContent(res) {
 
           // TOGGLE STEP 2: QC JAHIT
           '<td style="text-align:center;">' +
-            '<button class="btn-step-toggle ' + (ply.stepQC ? 'done-qc' : '') + '" ' +
+            '<button id="btnOffQc_' + escExcelHtml_(ply.namesetId) + '" class="btn-step-toggle ' + (ply.stepQC ? 'done-qc' : '') + '" ' +
               (perms.canQc ? 'onclick="togglePlayerChecklist(this, \'' + ply.namesetId + '\', \'qc\')"' : lockPlyAttr) + '>' +
               (ply.stepQC ? '✔ QC OK' : '○ Cek QC') +
             '</button>' +
@@ -4494,7 +4690,7 @@ function renderOfflineWorksheetContent(res) {
 
           // TOGGLE STEP 3: PACKING
           '<td style="text-align:center;">' +
-            '<button class="btn-step-toggle ' + (ply.stepPacking ? 'done-pack' : '') + '" ' +
+            '<button id="btnOffPack_' + escExcelHtml_(ply.namesetId) + '" class="btn-step-toggle ' + (ply.stepPacking ? 'done-pack' : '') + '" ' +
               (perms.canPacking ? 'onclick="togglePlayerChecklist(this, \'' + ply.namesetId + '\', \'packing\')"' : lockPlyAttr) + '>' +
               (ply.stepPacking ? '✔ PACKING OK' : '○ Packing') +
             '</button>' +
@@ -4585,6 +4781,103 @@ function togglePlayerChecklist(btn, namesetId, stepKey) {
     if (ply) ply[propKey] = wasDone;
     updateOfflineMetricsStrip_();
     showToast('Gagal menyimpan status: ' + (err.message || err), 'error');
+  });
+}
+
+function toggleAllOfflinePlayers(checked) {
+  var chks = document.querySelectorAll('.ws-off-chk');
+  for (var i = 0; i < chks.length; i++) {
+    chks[i].checked = !!checked;
+  }
+  syncOfflineBulkState();
+}
+
+function syncOfflineBulkState() {
+  var chks = document.querySelectorAll('.ws-off-chk');
+  var selCount = 0;
+  for (var i = 0; i < chks.length; i++) {
+    if (chks[i].checked) selCount++;
+  }
+  var allChk = document.getElementById('wsOffChkAll');
+  if (allChk) {
+    allChk.disabled = chks.length === 0;
+    allChk.checked = (chks.length > 0 && selCount === chks.length);
+    allChk.indeterminate = (selCount > 0 && selCount < chks.length);
+  }
+  var cntEl = document.getElementById('wsOffSelCount');
+  if (cntEl) cntEl.innerText = selCount + ' dipilih';
+  var btns = document.querySelectorAll('.ws-off-bulk-btn');
+  for (var b = 0; b < btns.length; b++) {
+    btns[b].disabled = (selCount === 0);
+  }
+}
+
+function handleBulkOfflineStep(btnEl, stepKey) {
+  var perms = getStagePermissions();
+  if ((stepKey === 'sublim' && !perms.canSublim) || (stepKey === 'qc' && !perms.canQc) || (stepKey === 'packing' && !perms.canPacking)) {
+    showToast('Akses ditolak: Khusus petugas bagian terkait.', 'error');
+    return;
+  }
+
+  var chks = document.querySelectorAll('.ws-off-chk:checked');
+  var players = (window._offlineWorksheetData && window._offlineWorksheetData.players) || [];
+  var propKey = stepKey === 'sublim' ? 'stepSublim' : (stepKey === 'qc' ? 'stepQC' : 'stepPacking');
+  var cls = stepKey === 'sublim' ? 'done-sublim' : (stepKey === 'qc' ? 'done-qc' : 'done-pack');
+  var okText = stepKey === 'sublim' ? '✔ SUBLIM OK' : (stepKey === 'qc' ? '✔ QC OK' : '✔ PACKING OK');
+  var btnPrefix = stepKey === 'sublim' ? 'btnOffSub_' : (stepKey === 'qc' ? 'btnOffQc_' : 'btnOffPack_');
+
+  var plyMap = {};
+  players.forEach(function(p) { plyMap[p.namesetId] = p; });
+
+  var targets = [];
+  for (var i = 0; i < chks.length; i++) {
+    var nsId = chks[i].getAttribute('data-ns-id');
+    var ply = plyMap[nsId];
+    if (ply && !ply[propKey]) targets.push(ply);
+  }
+
+  if (targets.length === 0) {
+    showToast('Semua pemain yang dicentang sudah selesai pada tahap ' + stepKey.toUpperCase() + '.', 'info');
+    return;
+  }
+  if (!confirm('Tandai ' + targets.length + ' pemain tercentang sekaligus sebagai ' + okText + '?')) return;
+
+  var origLabel = btnEl ? btnEl.innerHTML : '';
+  var allBtns = document.querySelectorAll('.ws-off-bulk-btn');
+  for (var k = 0; k < allBtns.length; k++) allBtns[k].disabled = true;
+
+  var anyPoCompleted = false;
+  var completedMsg = '';
+
+  runSequentialTasks_(targets, function(ply, idx, total) {
+    if (btnEl) btnEl.innerText = '⏳ ' + (idx + 1) + '/' + total + '...';
+    return callBackend('apiTogglePlayerStep', { namesetId: ply.namesetId, stepKey: stepKey }).then(function(res) {
+      ply[propKey] = true;
+      var rowBtn = document.getElementById(btnPrefix + ply.namesetId);
+      if (rowBtn) {
+        rowBtn.classList.add(cls);
+        rowBtn.textContent = okText;
+      }
+      updateOfflineMetricsStrip_();
+      if (res && res.poCompleted) {
+        anyPoCompleted = true;
+        completedMsg = res.message || '';
+      }
+    });
+  }).then(function(summary) {
+    if (btnEl) btnEl.innerHTML = origLabel;
+    toggleAllOfflinePlayers(false);
+    if (anyPoCompleted) {
+      showToast(completedMsg || 'Semua pemain selesai & PO otomatis ditandai Selesai!', 'success');
+      window.currentOfflinePO = null;
+      loadProductionWorksheetOfflineView(document.getElementById('viewContainer'), null);
+      return;
+    }
+    if (summary.errors.length > 0) {
+      showToast('Berhasil ' + summary.okCount + ' baris, gagal ' + summary.errors.length + ' baris.', 'warning');
+    } else {
+      showToast('✅ ' + summary.okCount + ' pemain berhasil ditandai ' + okText + '!', 'success');
+    }
   });
 }
 
@@ -12504,6 +12797,20 @@ function renderSuratJalanListTab() {
     return;
   }
 
+  if (perms.canPacking || perms.canSeeFinance) {
+    html +=
+      '<div id="sjListBulkBar" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;padding:9px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;">' +
+        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+          '<label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer;margin:0;color:#166534;">' +
+            '<input type="checkbox" id="sjListChkAll" onchange="toggleAllSJListCards(this.checked)" style="width:17px;height:17px;cursor:pointer;">' +
+            '<span>Centang Semua SJ Belum Lengkap (Halaman Ini)</span>' +
+          '</label>' +
+          '<span id="sjListSelCount" style="font-size:11.5px;font-weight:700;color:#15803d;background:#dcfce7;padding:2px 9px;border-radius:999px;">0 SJ dipilih</span>' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary btn-sm" id="btnBulkTerimaSJ" disabled onclick="handleBulkTerimaSuratJalan(this)">✅ Terima Lengkap Massal</button>' +
+      '</div>';
+  }
+
   var todayMid = new Date();
   todayMid.setHours(0, 0, 0, 0);
 
@@ -12542,9 +12849,15 @@ function renderSuratJalanListTab() {
     var sesiBadgeHtml = getSjSesiBadgeHtml_(sesiKey);
     var sesiSearchText = getSjSesiLabel_(sesiKey).toLowerCase();
 
+    var canBulkAcceptCard = (perms.canPacking || perms.canSeeFinance) && sj.statusPenerimaan !== 'LENGKAP';
+    var sjSisaPcs = Math.max(0, (Number(sj.totalKirim) || 0) - (Number(sj.totalKembali) || 0));
+
     html +=
-      '<div class="sj-row-card" data-date="' + sjYMD + '" data-status="' + sj.statusPenerimaan + '" data-konveksi="' + String(sj.namaKonveksi || '').trim().toLowerCase() + '" data-sesi="' + sesiKey + '" data-search="' + (sj.noSuratJalan + ' ' + sj.namaKonveksi + ' ' + tipeTag + (sesiSearchText ? ' ' + sesiSearchText : '') + ' ' + sj.lines.map(function(l) { return l.nomorOrder + ' ' + l.namaPelanggan + ' ' + l.namaModel; }).join(' ')).toLowerCase() + '" style="border:1px solid var(--border-color);border-radius:10px;padding:10px 14px;background:#fff;box-shadow:var(--shadow-sm);">' +
+      '<div class="sj-row-card" data-sj="' + escExcelHtml_(sj.noSuratJalan) + '" data-date="' + sjYMD + '" data-status="' + sj.statusPenerimaan + '" data-konveksi="' + String(sj.namaKonveksi || '').trim().toLowerCase() + '" data-sesi="' + sesiKey + '" data-search="' + (sj.noSuratJalan + ' ' + sj.namaKonveksi + ' ' + tipeTag + (sesiSearchText ? ' ' + sesiSearchText : '') + ' ' + sj.lines.map(function(l) { return l.nomorOrder + ' ' + l.namaPelanggan + ' ' + l.namaModel; }).join(' ')).toLowerCase() + '" style="border:1px solid var(--border-color);border-radius:10px;padding:10px 14px;background:#fff;box-shadow:var(--shadow-sm);">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">' +
+          (canBulkAcceptCard ?
+            '<input type="checkbox" class="sj-list-chk" data-sj="' + escExcelHtml_(sj.noSuratJalan) + '" data-pcs="' + sjSisaPcs + '" onchange="syncSJListSelectAllState()" style="width:18px;height:18px;cursor:pointer;margin:0;flex-shrink:0;" title="Pilih Surat Jalan untuk Terima Lengkap Massal">' : ''
+          ) +
           '<div style="display:flex;flex-direction:column;gap:5px;flex:1;min-width:240px;">' +
             '<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">' +
               '<strong style="font-size:13.5px;color:var(--primary);">' + sj.noSuratJalan + '</strong>' +
@@ -12765,6 +13078,117 @@ function applySJFilters() {
       }
     });
   }
+  syncSJListSelectAllState();
+}
+
+function getVisibleSJListCheckboxes_() {
+  var out = [];
+  var chks = document.querySelectorAll('.sj-list-chk');
+  for (var i = 0; i < chks.length; i++) {
+    var card = chks[i].closest ? chks[i].closest('.sj-row-card') : null;
+    if (!card || card.style.display !== 'none') out.push(chks[i]);
+  }
+  return out;
+}
+
+function toggleAllSJListCards(checked) {
+  var vis = getVisibleSJListCheckboxes_();
+  for (var i = 0; i < vis.length; i++) {
+    vis[i].checked = !!checked;
+  }
+  syncSJListSelectAllState();
+}
+
+function syncSJListSelectAllState() {
+  var vis = getVisibleSJListCheckboxes_();
+  var allChks = document.querySelectorAll('.sj-list-chk');
+  var selCount = 0;
+  var selPcs = 0;
+  for (var i = 0; i < allChks.length; i++) {
+    if (allChks[i].checked) {
+      selCount++;
+      selPcs += (parseInt(allChks[i].getAttribute('data-pcs'), 10) || 0);
+    }
+  }
+  var visChecked = 0;
+  for (var v = 0; v < vis.length; v++) {
+    if (vis[v].checked) visChecked++;
+  }
+  var master = document.getElementById('sjListChkAll');
+  if (master) {
+    master.disabled = vis.length === 0;
+    master.checked = (vis.length > 0 && visChecked === vis.length);
+    master.indeterminate = (visChecked > 0 && visChecked < vis.length);
+  }
+  var cntEl = document.getElementById('sjListSelCount');
+  if (cntEl) cntEl.innerText = selCount + ' SJ dipilih (' + selPcs + ' PCS)';
+  var btn = document.getElementById('btnBulkTerimaSJ');
+  if (btn) {
+    btn.disabled = (selCount === 0);
+    btn.innerText = selCount > 0 ? ('✅ Terima Lengkap Massal (' + selCount + ' SJ)') : '✅ Terima Lengkap Massal';
+  }
+}
+
+function handleBulkTerimaSuratJalan(btnEl) {
+  var perms = getStagePermissions();
+  if (!perms.canPacking && !perms.canSeeFinance) {
+    showToast('Akses ditolak: Khusus Bagian Packing / Admin / Owner.', 'error');
+    return;
+  }
+  var chks = document.querySelectorAll('.sj-list-chk:checked');
+  var sjList = (window.cachedSJData && window.cachedSJData.suratJalanList) || [];
+  var sjMap = {};
+  sjList.forEach(function(s) { sjMap[s.noSuratJalan] = s; });
+
+  var targets = [];
+  var totalSisaAll = 0;
+  for (var i = 0; i < chks.length; i++) {
+    var noSj = chks[i].getAttribute('data-sj');
+    var sj = sjMap[noSj];
+    if (!sj || sj.statusPenerimaan === 'LENGKAP') continue;
+    var linesPayload = [];
+    (sj.lines || []).forEach(function(ln) {
+      if ((parseInt(ln.sisaBelum, 10) || 0) > 0) {
+        linesPayload.push({
+          kirimId: ln.kirimId,
+          orderId: ln.orderId,
+          jmlTerimaBaru: parseInt(ln.sisaBelum, 10) || 0
+        });
+        totalSisaAll += (parseInt(ln.sisaBelum, 10) || 0);
+      }
+    });
+    if (linesPayload.length > 0) {
+      targets.push({ noSuratJalan: sj.noSuratJalan, lines: linesPayload });
+    }
+  }
+
+  if (targets.length === 0) {
+    showToast('Centang minimal 1 Surat Jalan yang belum lengkap.', 'error');
+    return;
+  }
+  if (!confirm('Konfirmasi TERIMA LENGKAP MASSAL untuk ' + targets.length + ' Surat Jalan (' + totalSisaAll + ' PCS)?\nSeluruh sisa item pada Surat Jalan tercentang akan otomatis ditandai LENGKAP hari ini.')) return;
+
+  var todayStr = getWibTodayYMD_();
+  var origText = btnEl ? btnEl.innerText : '✅ Terima Lengkap Massal';
+  if (btnEl) btnEl.disabled = true;
+
+  runSequentialTasks_(targets, function(t, idx, total) {
+    if (btnEl) btnEl.innerText = '⏳ Menerima ' + (idx + 1) + '/' + total + '...';
+    return callBackend('apiTerimaSuratJalan', {
+      noSuratJalan: t.noSuratJalan,
+      tanggalTerima: todayStr,
+      catatan: 'Terima Lengkap Massal (Checklist Packing)',
+      lines: t.lines
+    });
+  }).then(function(summary) {
+    if (btnEl) btnEl.innerText = origText;
+    if (summary.errors.length > 0) {
+      showToast('Berhasil ' + summary.okCount + ' SJ, gagal ' + summary.errors.length + ' SJ.', 'warning');
+    } else {
+      showToast('✅ ' + summary.okCount + ' Surat Jalan (' + totalSisaAll + ' PCS) berhasil diterima lengkap!', 'success');
+    }
+    loadSuratJalanView(document.getElementById('viewContainer'));
+  });
 }
 
 // MODAL BUAT SURAT JALAN (DIPISAH ANTARA ORDER ONLINE & ORDER OFFLINE SPK)
@@ -13128,6 +13552,13 @@ function openTerimaSuratJalanModal(noSJ) {
               '</div>' : '') +
           '</div>' +
           '<div style="border:1px solid var(--border-color);border-radius:10px;max-height:290px;overflow-y:auto;margin-bottom:10px;background:#fff;">' +
+            (pendingLinesCount > 0 ?
+              '<div style="position:sticky;top:0;z-index:2;display:grid;grid-template-columns:28px 1.7fr 1fr 78px;gap:8px;align-items:center;padding:8px 10px;background:#f8fafc;border-bottom:1px solid #cbd5e1;font-size:11px;font-weight:800;color:#475569;">' +
+                '<input type="checkbox" id="chkTerimaHeaderAll" onchange="toggleAllTerimaRows(this.checked)" style="width:18px;height:18px;cursor:pointer;" title="Centang Semua Item Datang Lengkap">' +
+                '<label for="chkTerimaHeaderAll" style="cursor:pointer;margin:0;">CENTANG SEMUA ITEM (' + pendingLinesCount + ' Baris)</label>' +
+                '<div>INFO KIRIM</div>' +
+                '<div style="text-align:center;">TERIMA</div>' +
+              '</div>' : '') +
             rowsHtml +
           '</div>' +
           '<div id="terimaSJSummaryBar" style="background:#f8fafc;border:1px solid var(--border-color);border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;"></div>' +
@@ -13178,6 +13609,8 @@ function onTerimaPcsInput(idx, rawVal) {
 function toggleAllTerimaRows(selectAll) {
   var chks = document.querySelectorAll('.sj-terima-chk');
   for (var i = 0; i < chks.length; i++) {
+    var row = chks[i].closest ? chks[i].closest('.sj-terima-row') : null;
+    if (row && row.style.display === 'none') continue;
     var idx = parseInt(chks[i].getAttribute('data-idx'), 10);
     chks[i].checked = !!selectAll;
     var inp = document.getElementById('terimaPcs_' + idx);
@@ -13201,6 +13634,7 @@ function filterTerimaSJRows(q) {
       rows[i].style.display = 'none';
     }
   }
+  updateTerimaSJSummary();
 }
 
 function updateTerimaSJSummary() {
@@ -13215,6 +13649,21 @@ function updateTerimaSJSummary() {
     totalSisa += maxSisa;
     totalNow += val;
     if (val > 0) checkedItems++;
+  }
+  var visChks = [];
+  var allChks = document.querySelectorAll('.sj-terima-chk');
+  var visChecked = 0;
+  for (var c = 0; c < allChks.length; c++) {
+    var r = allChks[c].closest ? allChks[c].closest('.sj-terima-row') : null;
+    if (r && r.style.display === 'none') continue;
+    visChks.push(allChks[c]);
+    if (allChks[c].checked) visChecked++;
+  }
+  var hdrChk = document.getElementById('chkTerimaHeaderAll');
+  if (hdrChk) {
+    hdrChk.disabled = visChks.length === 0;
+    hdrChk.checked = (visChks.length > 0 && visChecked === visChks.length);
+    hdrChk.indeterminate = (visChecked > 0 && visChecked < visChks.length);
   }
   var menyusul = Math.max(0, totalSisa - totalNow);
   if (sumBar) {
@@ -13840,6 +14289,7 @@ function buildGroupedRekapJahitLines_(rekapLines) {
 
     if (!gMap[key]) {
       gMap[key] = {
+        groupKey: key,
         namaKonveksi: konvName,
         namaModel: modelName,
         jmlKembali: 0,
@@ -13984,15 +14434,34 @@ function computeRekapInvoiceSabtu(keepPage) {
     return;
   }
 
+  window.sjRekapCheckedMap = window.sjRekapCheckedMap || {};
   var grandTotal = 0;
   var totalPcs = 0;
+  var pricedCountAll = 0;
+  var unpricedCountAll = 0;
   groupedLines.forEach(function(grp) {
     grandTotal += grp.subtotal;
     totalPcs += grp.jmlKembali;
+    if ((parseFloat(grp.tarifPcs) || 0) > 0) pricedCountAll++;
+    else unpricedCountAll++;
   });
 
   var rSlice = getClientPageSlice(groupedLines, window.sjRekapPageState);
-  var html = '<div class="table-responsive"><table class="data-table" style="font-size:12px;"><thead><tr>' +
+  var html =
+    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;padding:9px 14px;background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;">' +
+      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+        '<label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer;margin:0;color:#3730a3;">' +
+          '<input type="checkbox" id="sjRekapChkAllTop" onchange="toggleAllRekapRows(this.checked)" style="width:17px;height:17px;cursor:pointer;">' +
+          '<span>Centang Semua (' + groupedLines.length + ' Model)</span>' +
+        '</label>' +
+        (unpricedCountAll > 0 && pricedCountAll > 0
+          ? '<button type="button" class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 9px;" onclick="selectValidRekapRows()">☑️ Pilih Bertarif Saja (' + pricedCountAll + ')</button>'
+          : '') +
+      '</div>' +
+      '<div id="rekBulkSummary" style="font-size:12px;font-weight:700;color:#312e81;">Terpilih: 0 Model (0 PCS) • Rp 0</div>' +
+    '</div>' +
+    '<div class="table-responsive"><table class="data-table" style="font-size:12px;"><thead><tr>' +
+    '<th style="width:36px;text-align:center;"><input type="checkbox" id="sjRekapChkAll" onchange="toggleAllRekapRows(this.checked)" style="width:16px;height:16px;cursor:pointer;" title="Centang / Lepas Semua Model"></th>' +
     '<th style="width:42px;text-align:center;">No</th>' +
     '<th>Mitra Konveksi</th>' +
     '<th>Model Jersey (Akumulasi)</th>' +
@@ -14003,6 +14472,7 @@ function computeRekapInvoiceSabtu(keepPage) {
 
   rSlice.pageItems.forEach(function(grp, localIdx) {
     var idx = rSlice.startIdx + localIdx;
+    var isChecked = !!window.sjRekapCheckedMap[grp.groupKey];
     var dateRange = (grp.minTanggal && grp.maxTanggal)
       ? (grp.minTanggal === grp.maxTanggal ? grp.minTanggal : (grp.minTanggal + ' s/d ' + grp.maxTanggal))
       : '-';
@@ -14012,6 +14482,7 @@ function computeRekapInvoiceSabtu(keepPage) {
       : '<input type="number" class="input-control" style="width:110px;padding:4px 8px;font-size:12px;font-weight:700;" value="' + grp.tarifPcs + '" min="0" oninput="updateRekapTarif(' + idx + ', this.value)">';
 
     html += '<tr>' +
+      '<td style="text-align:center;"><input type="checkbox" class="sj-rek-chk" data-idx="' + idx + '" data-key="' + escExcelHtml_(grp.groupKey) + '" ' + (isChecked ? 'checked ' : '') + 'onchange="toggleRekapRowCheck(' + idx + ', this.checked)" style="width:16px;height:16px;cursor:pointer;"></td>' +
       '<td style="text-align:center;color:var(--text-muted);font-weight:700;">' + (idx + 1) + '</td>' +
       '<td><strong>' + escExcelHtml_(grp.namaKonveksi) + '</strong>' +
         (grp.isLunas && grp.invoiceNos.length > 0 ? '<br><small style="color:#16a34a;font-weight:700;">✓ ' + escExcelHtml_(grp.invoiceNos.join(', ')) + '</small>' : '') +
@@ -14030,7 +14501,7 @@ function computeRekapInvoiceSabtu(keepPage) {
   });
 
   html += '</tbody><tfoot><tr style="background:#f8fafc;font-size:14px;">' +
-    '<th colspan="3" style="text-align:right;">TOTAL REKAP JASA JAHIT MINGGUAN (' + groupedLines.length + ' Model):</th>' +
+    '<th colspan="4" style="text-align:right;">TOTAL REKAP JASA JAHIT MINGGUAN (' + groupedLines.length + ' Model):</th>' +
     '<th style="text-align:center;">' + totalPcs + ' PCS</th>' +
     '<th></th>' +
     '<th id="rekGrandTotal" style="text-align:right;color:var(--primary);">Rp ' + grandTotal.toLocaleString('id-ID') + '</th>' +
@@ -14049,6 +14520,71 @@ function computeRekapInvoiceSabtu(keepPage) {
   });
 
   box.innerHTML = html;
+  syncRekapSelectAllState_();
+}
+
+function toggleRekapRowCheck(idx, checked) {
+  var grp = (window.currentRekapGroupedLines || [])[idx];
+  if (!grp) return;
+  window.sjRekapCheckedMap = window.sjRekapCheckedMap || {};
+  if (checked) window.sjRekapCheckedMap[grp.groupKey] = true;
+  else delete window.sjRekapCheckedMap[grp.groupKey];
+  syncRekapSelectAllState_();
+}
+
+function toggleAllRekapRows(checked) {
+  var grouped = window.currentRekapGroupedLines || [];
+  window.sjRekapCheckedMap = window.sjRekapCheckedMap || {};
+  grouped.forEach(function(g) {
+    if (checked) window.sjRekapCheckedMap[g.groupKey] = true;
+    else delete window.sjRekapCheckedMap[g.groupKey];
+  });
+  var chks = document.querySelectorAll('.sj-rek-chk');
+  for (var i = 0; i < chks.length; i++) chks[i].checked = !!checked;
+  syncRekapSelectAllState_();
+}
+
+function selectValidRekapRows() {
+  var grouped = window.currentRekapGroupedLines || [];
+  window.sjRekapCheckedMap = {};
+  grouped.forEach(function(g) {
+    if ((parseFloat(g.tarifPcs) || 0) > 0) window.sjRekapCheckedMap[g.groupKey] = true;
+  });
+  var chks = document.querySelectorAll('.sj-rek-chk');
+  for (var i = 0; i < chks.length; i++) {
+    var k = chks[i].getAttribute('data-key');
+    chks[i].checked = !!(k && window.sjRekapCheckedMap[k]);
+  }
+  syncRekapSelectAllState_();
+}
+
+function syncRekapSelectAllState_() {
+  var grouped = window.currentRekapGroupedLines || [];
+  var map = window.sjRekapCheckedMap || {};
+  var selModels = 0;
+  var selPcs = 0;
+  var selRp = 0;
+
+  grouped.forEach(function(g) {
+    if (map[g.groupKey]) {
+      selModels++;
+      selPcs += g.jmlKembali;
+      selRp += g.subtotal;
+    }
+  });
+
+  ['sjRekapChkAll', 'sjRekapChkAllTop'].forEach(function(elId) {
+    var m = document.getElementById(elId);
+    if (!m) return;
+    m.disabled = grouped.length === 0;
+    m.checked = (grouped.length > 0 && selModels === grouped.length);
+    m.indeterminate = (selModels > 0 && selModels < grouped.length);
+  });
+
+  var sumEl = document.getElementById('rekBulkSummary');
+  if (sumEl) {
+    sumEl.innerHTML = 'Terpilih: <strong>' + selModels + ' Model (' + selPcs + ' PCS)</strong> • Nominal Terpilih: <strong style="color:#4f46e5;">Rp ' + selRp.toLocaleString('id-ID') + '</strong>';
+  }
 }
 
 function openRekapGroupDetailModal(groupIdx) {
@@ -14090,8 +14626,18 @@ function updateRekapTarif(idx, val) {
   var parsed = parseFloat(val) || 0;
   grp.tarifPcs = parsed;
   grp.subtotal = grp.jmlKembali * parsed;
+  var updatedKirimIds = {};
   (grp.rawLines || []).forEach(function(raw) {
-    if (!raw.isLunas) raw.tarifPcs = parsed;
+    if (!raw.isLunas) {
+      raw.tarifPcs = parsed;
+      if (raw.kirimId) updatedKirimIds[raw.kirimId] = true;
+    }
+  });
+  // Persist edited tarif into cachedSJData so pagination/search/filter changes preserve unsaved edits
+  ((window.cachedSJData && window.cachedSJData.suratJalanList) || []).forEach(function(sj) {
+    (sj.lines || []).forEach(function(ln) {
+      if (!ln.isLunas && updatedKirimIds[ln.kirimId]) ln.tarifPcs = parsed;
+    });
   });
 
   var subEl = document.getElementById('rekSub_' + idx);
@@ -14102,32 +14648,68 @@ function updateRekapTarif(idx, val) {
   if (gEl) gEl.innerText = 'Rp ' + grand.toLocaleString('id-ID');
 
   renderRekapJahitDashboard_(window.currentRekapGroupedLines);
+  syncRekapSelectAllState_();
 }
 
 function handleBayarInvoiceSabtu() {
-  var lines = (window.currentRekapInvoiceLines || []).filter(function(x) { return !x.isLunas; });
-  if (lines.length === 0) { showToast('Tidak ada tagihan belum dibayar.', 'error'); return; }
-  var konv = document.getElementById('invFilterKonveksi').value;
+  var allGrouped = window.currentRekapGroupedLines || [];
+  var checkedMap = window.sjRekapCheckedMap || {};
+  var selectedGroups = allGrouped.filter(function(g) { return !g.isLunas && !!checkedMap[g.groupKey]; });
+
+  if (selectedGroups.length === 0) {
+    showToast('Centang minimal 1 model yang akan dibayar (atau klik Centang Semua di header tabel).', 'error');
+    return;
+  }
+
+  var zeroPriceGroups = selectedGroups.filter(function(g) { return (parseFloat(g.tarifPcs) || 0) <= 0; });
+  if (zeroPriceGroups.length > 0) {
+    showToast('Ada ' + zeroPriceGroups.length + ' model tercentang yang tarifnya masih Rp 0. Isi tarifnya atau lepas centangnya dulu.', 'error');
+    return;
+  }
+
+  var lines = [];
+  var konvSet = {};
   var grand = 0;
   var totPcs = 0;
-  lines.forEach(function(x) {
-    var qty = parseInt(x.jmlKembali, 10) || 0;
-    totPcs += qty;
-    grand += (qty * (parseFloat(x.tarifPcs) || 0));
+
+  selectedGroups.forEach(function(g) {
+    if (g.namaKonveksi) konvSet[g.namaKonveksi] = true;
+    (g.rawLines || []).forEach(function(raw) {
+      if (raw.isLunas) return;
+      lines.push(raw);
+      var q = parseInt(raw.jmlKembali, 10) || 0;
+      totPcs += q;
+      grand += (q * (parseFloat(raw.tarifPcs) || 0));
+    });
   });
-  var modelCount = (window.currentRekapGroupedLines || []).filter(function(g) { return !g.isLunas; }).length;
-  if (!confirm('Konfirmasi pembayaran jasa jahit (' + modelCount + ' model / ' + totPcs + ' PCS) sebesar Rp ' + grand.toLocaleString('id-ID') + '?\nSemua Surat Jalan terkait akan ditandai LUNAS dan dicatat otomatis sebagai Pengeluaran Kas!')) return;
+
+  if (lines.length === 0 || grand <= 0) {
+    showToast('Nominal pembayaran harus lebih besar dari Rp 0.', 'error');
+    return;
+  }
+
+  var konvKeys = Object.keys(konvSet);
+  var konvLabel = konvKeys.length === 1 ? konvKeys[0] : (document.getElementById('invFilterKonveksi').value === 'all' ? 'Semua Mitra' : document.getElementById('invFilterKonveksi').value);
+  if (!confirm('Konfirmasi pembayaran jasa jahit (' + selectedGroups.length + ' model terpilih / ' + totPcs + ' PCS) sebesar Rp ' + grand.toLocaleString('id-ID') + '?\nSemua Surat Jalan terkait akan ditandai LUNAS dan dicatat otomatis sebagai Pengeluaran Kas!')) return;
 
   var btn = document.getElementById('btnBayarInvoiceSabtu');
-  callBackend('apiBayarInvoiceJahit', { namaKonveksi: konv === 'all' ? 'Semua Mitra' : konv, periodeLabel: 'Rekap Sabtu', lines: lines }, btn).then(function(res) {
+  callBackend('apiBayarInvoiceJahit', { namaKonveksi: konvLabel, periodeLabel: 'Rekap Sabtu', lines: lines }, btn).then(function(res) {
+    window.sjRekapCheckedMap = {};
     showToast(res.message, 'success');
     loadSuratJalanView(document.getElementById('viewContainer'));
   });
 }
 
 function printInvoiceJahitSabtu() {
-  var grouped = window.currentRekapGroupedLines || [];
-  if (grouped.length === 0) { showToast('Tidak ada data invoice untuk dicetak.', 'error'); return; }
+  var allGrouped = window.currentRekapGroupedLines || [];
+  if (allGrouped.length === 0) { showToast('Tidak ada data invoice untuk dicetak.', 'error'); return; }
+
+  var checkedMap = window.sjRekapCheckedMap || {};
+  var grouped = allGrouped.filter(function(g) { return !!checkedMap[g.groupKey]; });
+  if (grouped.length === 0) {
+    showToast('Centang minimal 1 model yang akan dicetak (atau klik Centang Semua di header tabel).', 'error');
+    return;
+  }
 
   var konvEl = document.getElementById('invFilterKonveksi');
   var statEl = document.getElementById('invFilterStatus');
@@ -14138,12 +14720,14 @@ function printInvoiceJahitSabtu() {
   var totPcs = 0;
   var uniqueSj = {};
   var invNoSet = {};
+  var selectedKonvSet = {};
   var minDate = '';
   var maxDate = '';
 
   grouped.forEach(function(g) {
     grand += g.subtotal;
     totPcs += g.jmlKembali;
+    if (g.namaKonveksi) selectedKonvSet[g.namaKonveksi] = true;
     (g.sjDetails || []).forEach(function(d) { uniqueSj[d.noSuratJalan] = true; });
     (g.invoiceNos || []).forEach(function(no) { if (no) invNoSet[no] = true; });
     if (g.minTanggal && (!minDate || g.minTanggal < minDate)) minDate = g.minTanggal;
@@ -14152,6 +14736,7 @@ function printInvoiceJahitSabtu() {
 
   var sjTotalCount = Object.keys(uniqueSj).length;
   var invNoList = Object.keys(invNoSet);
+  var selKonvKeys = Object.keys(selectedKonvSet);
   var nowWib = new Date();
   var yyyy = nowWib.getFullYear();
   var mm = String(nowWib.getMonth() + 1).padStart(2, '0');
@@ -14160,7 +14745,7 @@ function printInvoiceJahitSabtu() {
   var todayLabel = yyyy + '-' + mm + '-' + dd;
   var periodeRange = (minDate && maxDate) ? (minDate === maxDate ? minDate : (minDate + ' s/d ' + maxDate)) : todayLabel;
   var isLunasAll = (stat === 'paid') || grouped.every(function(g) { return g.isLunas; });
-  var konvDisplay = (konv === 'all') ? 'Semua Mitra Konveksi' : konv;
+  var konvDisplay = selKonvKeys.length === 1 ? selKonvKeys[0] : ((konv === 'all') ? 'Semua Mitra Konveksi' : konv);
 
   var invHtml =
     '<div id="jahitInvoicePrintArea" style="font-family:\'Inter\',Arial,sans-serif;color:#1e293b;background:#ffffff;position:relative;overflow:hidden;min-height:920px;display:flex;flex-direction:column;justify-content:space-between;font-size:12px;">' +
