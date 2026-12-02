@@ -13501,6 +13501,108 @@ function renderRekapInvoiceSabtuTab() {
 
 window.sjRekapPageState = window.sjRekapPageState || { page: 1, pageSize: 25 };
 
+function buildGroupedRekapJahitLines_(rekapLines) {
+  var gMap = {};
+  var grouped = [];
+
+  (rekapLines || []).forEach(function(rl) {
+    var konvName = String(rl.namaKonveksi || '-').trim() || '-';
+    var modelName = String(rl.namaModel || 'Model Jersey').trim() || 'Model Jersey';
+    var key = konvName.toLowerCase() + '||' + modelName.toLowerCase();
+
+    if (!gMap[key]) {
+      gMap[key] = {
+        namaKonveksi: konvName,
+        namaModel: modelName,
+        jmlKembali: 0,
+        tarifPcs: 0,
+        subtotal: 0,
+        isLunas: true,
+        mixedTarif: false,
+        _tarifSet: {},
+        _invSet: {},
+        invoiceNos: [],
+        _sjMap: {},
+        sjDetails: [],
+        minTanggal: '',
+        maxTanggal: '',
+        rawLines: []
+      };
+      grouped.push(gMap[key]);
+    }
+
+    var grp = gMap[key];
+    var qty = parseInt(rl.jmlKembali, 10) || 0;
+    var tarif = parseFloat(rl.tarifPcs) || 0;
+    grp.rawLines.push(rl);
+    grp.jmlKembali += qty;
+    if (!rl.isLunas) grp.isLunas = false;
+    if (rl.invoiceNo && !grp._invSet[rl.invoiceNo]) {
+      grp._invSet[rl.invoiceNo] = true;
+      grp.invoiceNos.push(rl.invoiceNo);
+    }
+    if (tarif > 0 && grp.tarifPcs <= 0) grp.tarifPcs = tarif;
+    grp._tarifSet[String(tarif)] = true;
+
+    var tgl = String(rl.tanggal || '').trim();
+    if (tgl) {
+      if (!grp.minTanggal || tgl < grp.minTanggal) grp.minTanggal = tgl;
+      if (!grp.maxTanggal || tgl > grp.maxTanggal) grp.maxTanggal = tgl;
+    }
+
+    var sjNo = String(rl.noSuratJalan || '-').trim();
+    if (!grp._sjMap[sjNo]) {
+      grp._sjMap[sjNo] = {
+        noSuratJalan: sjNo,
+        tanggal: tgl || '-',
+        tipeOrder: rl.tipeOrder || 'Online',
+        sesiKirim: rl.sesiKirim || '',
+        jmlKembali: 0,
+        tarifPcs: tarif,
+        isLunas: !!rl.isLunas,
+        invoiceNo: rl.invoiceNo || ''
+      };
+      grp.sjDetails.push(grp._sjMap[sjNo]);
+    }
+    grp._sjMap[sjNo].jmlKembali += qty;
+  });
+
+  grouped.forEach(function(grp) {
+    var tarifKeys = Object.keys(grp._tarifSet);
+    if (!grp.isLunas) {
+      // Pada tagihan berjalan, seragamkan tarif per model agar akumulasi qty x tarif konsisten
+      grp.rawLines.forEach(function(raw) {
+        if (!raw.isLunas) raw.tarifPcs = grp.tarifPcs;
+      });
+      grp.subtotal = grp.jmlKembali * grp.tarifPcs;
+      grp.mixedTarif = false;
+    } else {
+      grp.mixedTarif = tarifKeys.length > 1;
+      var exactSub = 0;
+      grp.rawLines.forEach(function(raw) {
+        exactSub += (parseInt(raw.jmlKembali, 10) || 0) * (parseFloat(raw.tarifPcs) || 0);
+      });
+      grp.subtotal = exactSub;
+      if (!grp.mixedTarif && tarifKeys.length === 1) {
+        grp.tarifPcs = parseFloat(tarifKeys[0]) || 0;
+      } else if (grp.jmlKembali > 0) {
+        grp.tarifPcs = Math.round(exactSub / grp.jmlKembali);
+      }
+    }
+    delete grp._tarifSet;
+    delete grp._invSet;
+    delete grp._sjMap;
+  });
+
+  grouped.sort(function(a, b) {
+    var kCmp = a.namaKonveksi.localeCompare(b.namaKonveksi, 'id');
+    if (kCmp !== 0) return kCmp;
+    return a.namaModel.localeCompare(b.namaModel, 'id');
+  });
+
+  return grouped;
+}
+
 function computeRekapInvoiceSabtu(keepPage) {
   var box = document.getElementById('invRekapTableBox');
   if (!box || !window.cachedSJData) return;
@@ -13535,46 +13637,64 @@ function computeRekapInvoiceSabtu(keepPage) {
   });
 
   window.currentRekapInvoiceLines = rekapLines;
-  if (rekapLines.length === 0) {
+  var groupedLines = buildGroupedRekapJahitLines_(rekapLines);
+  window.currentRekapGroupedLines = groupedLines;
+
+  if (groupedLines.length === 0) {
     box.innerHTML = '<p style="text-align:center;color:var(--text-muted);padding:32px;">Tidak ada tagihan jasa jahit untuk filter ini (Pastikan Packing sudah klik Cek & Terima Jahitan).</p>';
     return;
   }
 
   var grandTotal = 0;
   var totalPcs = 0;
-  rekapLines.forEach(function(rl) {
-    grandTotal += (rl.jmlKembali * rl.tarifPcs);
-    totalPcs += rl.jmlKembali;
+  groupedLines.forEach(function(grp) {
+    grandTotal += grp.subtotal;
+    totalPcs += grp.jmlKembali;
   });
 
-  var rSlice = getClientPageSlice(rekapLines, window.sjRekapPageState);
+  var rSlice = getClientPageSlice(groupedLines, window.sjRekapPageState);
   var html = '<div class="table-responsive"><table class="data-table" style="font-size:12px;"><thead><tr>' +
-    '<th>No. Surat Jalan</th><th>Tanggal</th><th>Konveksi</th><th>Tipe Order</th><th>Model Jersey</th><th>PCS Selesai</th><th>Tarif / PCS (Rp)</th><th>Subtotal</th>' +
+    '<th style="width:42px;text-align:center;">No</th>' +
+    '<th>Mitra Konveksi</th>' +
+    '<th>Model Jersey (Akumulasi)</th>' +
+    '<th style="text-align:center;">Total PCS</th>' +
+    '<th>Tarif / PCS (Rp)</th>' +
+    '<th style="text-align:right;">Subtotal</th>' +
     '</tr></thead><tbody>';
 
-  rSlice.pageItems.forEach(function(rl, localIdx) {
+  rSlice.pageItems.forEach(function(grp, localIdx) {
     var idx = rSlice.startIdx + localIdx;
-    var sub = rl.jmlKembali * rl.tarifPcs;
+    var dateRange = (grp.minTanggal && grp.maxTanggal)
+      ? (grp.minTanggal === grp.maxTanggal ? grp.minTanggal : (grp.minTanggal + ' s/d ' + grp.maxTanggal))
+      : '-';
+    var sjCount = grp.sjDetails.length;
+    var tarifCell = grp.isLunas
+      ? ('Rp ' + grp.tarifPcs.toLocaleString('id-ID') + (grp.mixedTarif ? ' <small style="color:var(--text-muted);">(rata-rata)</small>' : ''))
+      : '<input type="number" class="input-control" style="width:110px;padding:4px 8px;font-size:12px;font-weight:700;" value="' + grp.tarifPcs + '" min="0" oninput="updateRekapTarif(' + idx + ', this.value)">';
+
     html += '<tr>' +
-      '<td class="cell-highlight">' + rl.noSuratJalan +
-        ' ' + getSjSesiBadgeHtml_(rl.sesiKirim) +
-        (rl.isLunas ? '<br><small style="color:#16a34a;">' + rl.invoiceNo + '</small>' : '') +
+      '<td style="text-align:center;color:var(--text-muted);font-weight:700;">' + (idx + 1) + '</td>' +
+      '<td><strong>' + escExcelHtml_(grp.namaKonveksi) + '</strong>' +
+        (grp.isLunas && grp.invoiceNos.length > 0 ? '<br><small style="color:#16a34a;font-weight:700;">✓ ' + escExcelHtml_(grp.invoiceNos.join(', ')) + '</small>' : '') +
       '</td>' +
-      '<td>' + rl.tanggal + '</td>' +
-      '<td><strong>' + rl.namaKonveksi + '</strong></td>' +
-      '<td><span class="status-pill ' + (rl.tipeOrder === 'Offline' ? 'sublim' : 'neutral') + '">Order ' + rl.tipeOrder + '</span></td>' +
-      '<td>' + rl.namaModel + '</td>' +
-      '<td><strong>' + rl.jmlKembali + ' PCS</strong></td>' +
-      '<td>' + (rl.isLunas ? ('Rp ' + rl.tarifPcs.toLocaleString('id-ID')) : '<input type="number" class="input-control" style="width:105px;padding:3px 6px;font-size:12px;" value="' + rl.tarifPcs + '" oninput="updateRekapTarif(' + idx + ', this.value)">') + '</td>' +
-      '<td id="rekSub_' + idx + '"><strong>Rp ' + sub.toLocaleString('id-ID') + '</strong></td>' +
+      '<td>' +
+        '<div style="font-weight:800;color:var(--text-main);">' + escExcelHtml_(grp.namaModel) + '</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+          '<span>Dari <strong>' + sjCount + ' Surat Jalan</strong> • ' + escExcelHtml_(dateRange) + '</span>' +
+          '<button type="button" onclick="openRekapGroupDetailModal(' + idx + ')" style="background:#eef2ff;color:#4f46e5;border:1px solid #c7d2fe;border-radius:999px;padding:1px 8px;font-size:10.5px;font-weight:700;cursor:pointer;">Rincian SJ</button>' +
+        '</div>' +
+      '</td>' +
+      '<td style="text-align:center;"><strong>' + grp.jmlKembali + ' PCS</strong></td>' +
+      '<td>' + tarifCell + '</td>' +
+      '<td id="rekSub_' + idx + '" style="text-align:right;"><strong>Rp ' + grp.subtotal.toLocaleString('id-ID') + '</strong></td>' +
     '</tr>';
   });
 
   html += '</tbody><tfoot><tr style="background:#f8fafc;font-size:14px;">' +
-    '<th colspan="5" style="text-align:right;">TOTAL REKAP JASA JAHIT MINGGUAN:</th>' +
-    '<th>' + totalPcs + ' PCS</th>' +
+    '<th colspan="3" style="text-align:right;">TOTAL REKAP JASA JAHIT MINGGUAN (' + groupedLines.length + ' Model):</th>' +
+    '<th style="text-align:center;">' + totalPcs + ' PCS</th>' +
     '<th></th>' +
-    '<th id="rekGrandTotal" style="color:var(--primary);">Rp ' + grandTotal.toLocaleString('id-ID') + '</th>' +
+    '<th id="rekGrandTotal" style="text-align:right;color:var(--primary);">Rp ' + grandTotal.toLocaleString('id-ID') + '</th>' +
   '</tr></tfoot></table></div>' +
   buildArteesPaginationHtml({
     key: 'sjRekapInvoice',
@@ -13592,14 +13712,53 @@ function computeRekapInvoiceSabtu(keepPage) {
   box.innerHTML = html;
 }
 
+function openRekapGroupDetailModal(groupIdx) {
+  var grp = (window.currentRekapGroupedLines || [])[groupIdx];
+  if (!grp) return;
+  var rowsHtml = (grp.sjDetails || []).map(function(d, i) {
+    var rLbl = getSjSesiLabel_(d.sesiKirim);
+    return '<tr>' +
+      '<td style="text-align:center;">' + (i + 1) + '</td>' +
+      '<td><strong>' + escExcelHtml_(d.noSuratJalan) + '</strong>' + (rLbl ? ' <small style="color:var(--text-muted);">(' + escExcelHtml_(rLbl) + ')</small>' : '') + '</td>' +
+      '<td>' + escExcelHtml_(d.tanggal) + '</td>' +
+      '<td>Order ' + escExcelHtml_(d.tipeOrder) + '</td>' +
+      '<td style="text-align:center;"><strong>' + d.jmlKembali + ' PCS</strong></td>' +
+    '</tr>';
+  }).join('');
+
+  openModal(
+    '<div class="modal-card" style="max-width:680px;">' +
+      '<div class="modal-header">' +
+        '<div>' +
+          '<h3 style="margin:0;">📋 Rincian Surat Jalan: ' + escExcelHtml_(grp.namaModel) + '</h3>' +
+          '<small style="color:var(--text-muted);">Mitra Konveksi: <strong>' + escExcelHtml_(grp.namaKonveksi) + '</strong> • Total Akumulasi: <strong>' + grp.jmlKembali + ' PCS</strong></small>' +
+        '</div>' +
+        '<button type="button" class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
+      '</div>' +
+      '<div class="modal-body">' +
+        '<div class="table-responsive"><table class="data-table" style="font-size:12px;">' +
+          '<thead><tr><th style="width:40px;text-align:center;">No</th><th>No. Surat Jalan</th><th>Tanggal</th><th>Tipe</th><th style="text-align:center;">PCS Selesai</th></tr></thead>' +
+          '<tbody>' + rowsHtml + '</tbody>' +
+        '</table></div>' +
+      '</div>' +
+    '</div>'
+  );
+}
+
 function updateRekapTarif(idx, val) {
-  if (!window.currentRekapInvoiceLines || !window.currentRekapInvoiceLines[idx]) return;
-  var rl = window.currentRekapInvoiceLines[idx];
-  rl.tarifPcs = parseFloat(val) || 0;
+  var grp = (window.currentRekapGroupedLines || [])[idx];
+  if (!grp) return;
+  var parsed = parseFloat(val) || 0;
+  grp.tarifPcs = parsed;
+  grp.subtotal = grp.jmlKembali * parsed;
+  (grp.rawLines || []).forEach(function(raw) {
+    if (!raw.isLunas) raw.tarifPcs = parsed;
+  });
+
   var subEl = document.getElementById('rekSub_' + idx);
-  if (subEl) subEl.innerHTML = '<strong>Rp ' + (rl.jmlKembali * rl.tarifPcs).toLocaleString('id-ID') + '</strong>';
+  if (subEl) subEl.innerHTML = '<strong>Rp ' + grp.subtotal.toLocaleString('id-ID') + '</strong>';
   var grand = 0;
-  window.currentRekapInvoiceLines.forEach(function(x) { grand += (x.jmlKembali * x.tarifPcs); });
+  (window.currentRekapGroupedLines || []).forEach(function(g) { grand += g.subtotal; });
   var gEl = document.getElementById('rekGrandTotal');
   if (gEl) gEl.innerText = 'Rp ' + grand.toLocaleString('id-ID');
 }
@@ -13609,8 +13768,14 @@ function handleBayarInvoiceSabtu() {
   if (lines.length === 0) { showToast('Tidak ada tagihan belum dibayar.', 'error'); return; }
   var konv = document.getElementById('invFilterKonveksi').value;
   var grand = 0;
-  lines.forEach(function(x) { grand += (x.jmlKembali * x.tarifPcs); });
-  if (!confirm('Konfirmasi pembayaran jasa jahit sebesar Rp ' + grand.toLocaleString('id-ID') + '?\nSemua Surat Jalan ini akan ditandai LUNAS dan dicatat otomatis sebagai Pengeluaran Kas!')) return;
+  var totPcs = 0;
+  lines.forEach(function(x) {
+    var qty = parseInt(x.jmlKembali, 10) || 0;
+    totPcs += qty;
+    grand += (qty * (parseFloat(x.tarifPcs) || 0));
+  });
+  var modelCount = (window.currentRekapGroupedLines || []).filter(function(g) { return !g.isLunas; }).length;
+  if (!confirm('Konfirmasi pembayaran jasa jahit (' + modelCount + ' model / ' + totPcs + ' PCS) sebesar Rp ' + grand.toLocaleString('id-ID') + '?\nSemua Surat Jalan terkait akan ditandai LUNAS dan dicatat otomatis sebagai Pengeluaran Kas!')) return;
 
   var btn = document.getElementById('btnBayarInvoiceSabtu');
   callBackend('apiBayarInvoiceJahit', { namaKonveksi: konv === 'all' ? 'Semua Mitra' : konv, periodeLabel: 'Rekap Sabtu', lines: lines }, btn).then(function(res) {
@@ -13620,30 +13785,192 @@ function handleBayarInvoiceSabtu() {
 }
 
 function printInvoiceJahitSabtu() {
-  var lines = window.currentRekapInvoiceLines || [];
-  if (lines.length === 0) { showToast('Tidak ada data invoice untuk dicetak.', 'error'); return; }
-  var konv = document.getElementById('invFilterKonveksi').value;
+  var grouped = window.currentRekapGroupedLines || [];
+  if (grouped.length === 0) { showToast('Tidak ada data invoice untuk dicetak.', 'error'); return; }
+
+  var konvEl = document.getElementById('invFilterKonveksi');
+  var statEl = document.getElementById('invFilterStatus');
+  var konv = konvEl ? konvEl.value : 'all';
+  var stat = statEl ? statEl.value : 'unpaid';
+
   var grand = 0;
   var totPcs = 0;
-  var rows = lines.map(function(rl, i) {
-    var sub = rl.jmlKembali * rl.tarifPcs;
-    grand += sub;
-    totPcs += rl.jmlKembali;
-    var rLbl = getSjSesiLabel_(rl.sesiKirim);
-    return '<tr><td>' + (i + 1) + '</td><td>' + rl.noSuratJalan + (rLbl ? ' <small>(' + rLbl + ')</small>' : '') + '</td><td>' + rl.tanggal + '</td><td>Order ' + (rl.tipeOrder || 'Online') + '</td><td>' + rl.namaModel + '</td><td style="text-align:center;">' + rl.jmlKembali + '</td><td style="text-align:right;">Rp ' + rl.tarifPcs.toLocaleString('id-ID') + '</td><td style="text-align:right;"><strong>Rp ' + sub.toLocaleString('id-ID') + '</strong></td></tr>';
-  }).join('');
+  var uniqueSj = {};
+  var invNoSet = {};
+  var minDate = '';
+  var maxDate = '';
 
+  grouped.forEach(function(g) {
+    grand += g.subtotal;
+    totPcs += g.jmlKembali;
+    (g.sjDetails || []).forEach(function(d) { uniqueSj[d.noSuratJalan] = true; });
+    (g.invoiceNos || []).forEach(function(no) { if (no) invNoSet[no] = true; });
+    if (g.minTanggal && (!minDate || g.minTanggal < minDate)) minDate = g.minTanggal;
+    if (g.maxTanggal && (!maxDate || g.maxTanggal > maxDate)) maxDate = g.maxTanggal;
+  });
+
+  var sjTotalCount = Object.keys(uniqueSj).length;
+  var invNoList = Object.keys(invNoSet);
+  var nowWib = new Date();
+  var yyyy = nowWib.getFullYear();
+  var mm = String(nowWib.getMonth() + 1).padStart(2, '0');
+  var dd = String(nowWib.getDate()).padStart(2, '0');
+  var docCode = (stat === 'paid' && invNoList.length === 1) ? invNoList[0] : ('JHT-' + yyyy + mm + dd);
+  var todayLabel = yyyy + '-' + mm + '-' + dd;
+  var periodeRange = (minDate && maxDate) ? (minDate === maxDate ? minDate : (minDate + ' s/d ' + maxDate)) : todayLabel;
+  var isLunasAll = (stat === 'paid') || grouped.every(function(g) { return g.isLunas; });
+  var konvDisplay = (konv === 'all') ? 'Semua Mitra Konveksi' : konv;
+
+  var invHtml =
+    '<div id="jahitInvoicePrintArea" style="font-family:\'Inter\',Arial,sans-serif;color:#1e293b;background:#ffffff;position:relative;overflow:hidden;min-height:920px;display:flex;flex-direction:column;justify-content:space-between;font-size:12px;">' +
+
+      // TOP NAVY WAVE HEADER + CONTENT (SERAGAM DENGAN INVOICE PELANGGAN)
+      '<div>' +
+        '<div style="position:relative;background:#073042;color:#ffffff;padding:28px 34px 48px;overflow:hidden;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:flex-start;position:relative;z-index:2;">' +
+            '<div>' +
+              '<div style="font-size:20px;font-weight:900;letter-spacing:0.6px;color:#ffffff;">ARTEES SUBLIME PRINTING</div>' +
+              '<div style="font-size:12px;color:#cbd5e1;margin-top:2px;">Custom Jersey &amp; Sublimation</div>' +
+              '<div style="margin-top:14px;font-size:12px;line-height:1.65;color:#e2e8f0;">' +
+                '<div><span style="display:inline-block;width:62px;color:#94a3b8;">Invoice</span>: <strong style="color:#fff;">#' + escExcelHtml_(docCode) + '</strong></div>' +
+                '<div><span style="display:inline-block;width:62px;color:#94a3b8;">Date</span>: ' + escExcelHtml_(todayLabel) + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div style="text-align:right;">' +
+              '<div style="font-size:36px;font-weight:900;letter-spacing:2px;color:#ffffff;line-height:1;">INVOICE</div>' +
+              '<div style="display:inline-block;margin-top:10px;padding:4px 12px;border-radius:20px;font-size:11px;font-weight:800;' + (isLunasAll ? 'background:#10b981;color:#fff;' : 'background:#ef4444;color:#fff;') + '">' +
+                (isLunasAll ? '✓ LUNAS / PAID' : 'BELUM DIBAYAR') +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<svg viewBox="0 0 1200 120" preserveAspectRatio="none" style="position:absolute;bottom:-1px;left:0;width:100%;height:56px;display:block;">' +
+            '<path d="M0,24 C220,110 460,5 760,42 C960,68 1100,98 1200,72 L1200,120 L0,120 Z" fill="#ffffff"></path>' +
+          '</svg>' +
+        '</div>' +
+
+        // PENERBIT / METODE PEMBAYARAN (KIRI) & MITRA KONVEKSI (KANAN)
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;padding:10px 34px 22px;">' +
+          '<div>' +
+            '<div style="font-size:13px;font-weight:800;color:#073042;margin-bottom:6px;">Payment Info:</div>' +
+            '<div style="font-size:11px;line-height:1.7;color:#475569;">' +
+              '<div><span style="display:inline-block;width:82px;color:#64748b;">Penerbit</span>: <strong style="color:#0f172a;">ARTEES SUBLIME PRINTING</strong></div>' +
+              '<div><span style="display:inline-block;width:82px;color:#64748b;">Kategori</span>: <strong style="color:#0f172a;">Jasa Jahit Mingguan (Sabtu)</strong></div>' +
+              '<div><span style="display:inline-block;width:82px;color:#64748b;">Metode</span>: <strong style="color:#0f172a;">Transfer / Tunai (Kas ARTEES)</strong></div>' +
+            '</div>' +
+          '</div>' +
+          '<div>' +
+            '<div style="font-size:13px;font-weight:800;color:#073042;margin-bottom:4px;">Mitra Konveksi:</div>' +
+            '<div style="font-size:15px;font-weight:800;color:#0f172a;">' + escExcelHtml_(konvDisplay) + '</div>' +
+            '<div style="font-size:11px;color:#475569;margin-top:4px;line-height:1.6;">' +
+              'Periode SJ: <strong>' + escExcelHtml_(periodeRange) + '</strong><br>' +
+              'Akumulasi: <strong>' + grouped.length + ' Model</strong> • <strong>' + sjTotalCount + ' Surat Jalan</strong> • Total: <strong>' + totPcs + ' PCS</strong>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+
+        // ZEBRA TABLE
+        '<div style="padding:0 34px;">' +
+          '<table style="width:100%;border-collapse:collapse;font-size:11.5px;">' +
+            '<thead>' +
+              '<tr style="background:#073042;color:#ffffff;">' +
+                '<th style="padding:10px 10px;text-align:center;width:44px;font-weight:700;">SL.</th>' +
+                '<th style="padding:10px 12px;text-align:left;font-weight:700;">Model Jersey</th>' +
+                '<th style="padding:10px 12px;text-align:right;width:115px;font-weight:700;">Tarif / PCS</th>' +
+                '<th style="padding:10px 10px;text-align:center;width:70px;font-weight:700;">Qty</th>' +
+                '<th style="padding:10px 12px;text-align:right;width:125px;font-weight:700;">Subtotal</th>' +
+              '</tr>' +
+            '</thead>' +
+            '<tbody>' +
+              grouped.map(function(g, idx) {
+                var bg = (idx % 2 === 0) ? '#ffffff' : '#f1f5f9';
+                var sl = (idx + 1 < 10 ? '0' : '') + (idx + 1) + '.';
+                var subMeta = (konv === 'all' ? ('Mitra: ' + g.namaKonveksi + ' • ') : '') + 'Akumulasi ' + g.sjDetails.length + ' Surat Jalan';
+                return '<tr style="background:' + bg + ';border-bottom:1px solid #e2e8f0;">' +
+                  '<td style="padding:10px;text-align:center;font-weight:700;color:#475569;">' + sl + '</td>' +
+                  '<td style="padding:10px 12px;">' +
+                    '<div style="font-weight:800;color:#0f172a;">' + escExcelHtml_(g.namaModel) + '</div>' +
+                    '<div style="font-size:10.5px;color:#64748b;margin-top:2px;">' + escExcelHtml_(subMeta) + '</div>' +
+                  '</td>' +
+                  '<td style="padding:10px 12px;text-align:right;">Rp ' + g.tarifPcs.toLocaleString('id-ID') + (g.mixedTarif ? '*' : '') + '</td>' +
+                  '<td style="padding:10px 10px;text-align:center;font-weight:700;">' + g.jmlKembali + ' PCS</td>' +
+                  '<td style="padding:10px 12px;text-align:right;font-weight:800;color:#0f172a;">Rp ' + g.subtotal.toLocaleString('id-ID') + '</td>' +
+                '</tr>';
+              }).join('') +
+            '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>' +
+
+      // BOTTOM SECTION: LEFT NAVY CURVED BOX + RIGHT SUMMARY & SIGNATURE
+      '<div style="display:grid;grid-template-columns:1.15fr 0.85fr;align-items:end;margin-top:28px;">' +
+        '<div style="position:relative;background:#073042;color:#ffffff;padding:34px 28px 24px 34px;border-top-right-radius:110px;">' +
+          '<div style="font-size:10.5px;line-height:1.65;color:#e2e8f0;margin-bottom:14px;">' +
+            '<div><strong style="display:inline-block;width:62px;color:#fff;">WhatsApp</strong>: 0819-0220-0744</div>' +
+            '<div><strong style="display:inline-block;width:62px;color:#fff;">Address</strong>: RUKO B, Jl. Nagrog No.30, RT.03/RW.02, Kel. Pasirwangi, Kec. Ujung Berung, Kota Bandung, Jawa Barat 40618</div>' +
+          '</div>' +
+          '<div style="font-size:12px;font-weight:800;color:#ffffff;margin-bottom:4px;">Terms &amp; Conditions</div>' +
+          '<div style="font-size:10px;line-height:1.5;color:#cbd5e1;">' +
+            'Pembayaran upah jahit mingguan dihitung berdasarkan akumulasi global per model dari seluruh Surat Jalan yang telah diterima dan lolos verifikasi bagian Packing.' +
+          '</div>' +
+        '</div>' +
+
+        '<div style="padding:0 34px 24px 20px;">' +
+          '<table style="width:100%;border-collapse:collapse;font-size:11.5px;margin-bottom:26px;">' +
+            '<tr style="background:#f1f5f9;">' +
+              '<td style="padding:7px 12px;font-weight:700;color:#334155;">Total Model</td>' +
+              '<td style="padding:7px 6px;width:12px;">:</td>' +
+              '<td style="padding:7px 12px;text-align:right;font-weight:700;">' + grouped.length + ' Model</td>' +
+            '</tr>' +
+            '<tr style="background:#ffffff;">' +
+              '<td style="padding:7px 12px;font-weight:700;color:#334155;">Total Qty</td>' +
+              '<td style="padding:7px 6px;">:</td>' +
+              '<td style="padding:7px 12px;text-align:right;font-weight:700;">' + totPcs + ' PCS</td>' +
+            '</tr>' +
+            '<tr style="background:#073042;color:#ffffff;">' +
+              '<td style="padding:9px 12px;font-weight:800;">' + (isLunasAll ? 'Total Dibayar' : 'Total Tagihan') + '</td>' +
+              '<td style="padding:9px 6px;font-weight:800;">:</td>' +
+              '<td style="padding:9px 12px;text-align:right;font-weight:900;font-size:13px;">Rp ' + grand.toLocaleString('id-ID') + '</td>' +
+            '</tr>' +
+          '</table>' +
+
+          '<div style="text-align:center;margin-top:16px;">' +
+            '<div style="height:42px;"></div>' +
+            '<div style="border-top:1px solid #94a3b8;width:160px;margin:0 auto;padding-top:5px;font-size:11px;font-weight:700;color:#475569;">Signature</div>' +
+            '<div style="font-size:10px;color:#64748b;margin-top:2px;">ARTEES SUBLIME PRINTING</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  openModal(
+    '<div class="modal-card" style="max-width:860px;">' +
+      '<div class="modal-header">' +
+        '<div><h3 style="margin:0;">🧾 Preview Invoice Jasa Jahit: #' + escExcelHtml_(docCode) + '</h3></div>' +
+        '<div style="display:flex;gap:8px;">' +
+          '<button type="button" class="btn btn-primary btn-sm" onclick="printJahitInvoicePDF(\'' + escExcelHtml_(docCode) + '\')">💾 Simpan PDF / Cetak</button>' +
+          '<button type="button" class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="modal-body" style="background:#e2e8f0;padding:16px;max-height:78vh;overflow-y:auto;">' +
+        '<div style="max-width:760px;margin:0 auto;box-shadow:0 4px 16px rgba(0,0,0,0.12);border-radius:8px;overflow:hidden;">' + invHtml + '</div>' +
+      '</div>' +
+    '</div>'
+  );
+}
+
+function printJahitInvoicePDF(docCode) {
+  var area = document.getElementById('jahitInvoicePrintArea');
+  if (!area) return;
   var win = window.open('', '_blank', 'width=850,height=700');
+  if (!win) {
+    window.print();
+    return;
+  }
   win.document.write(
-    '<html><head><title>Invoice Jasa Jahit Mingguan</title>' +
-    '<style>body{font-family:Arial,sans-serif;padding:24px;color:#0f172a;}table{width:100%;border-collapse:collapse;margin:16px 0;}th,td{border:1px solid #cbd5e1;padding:8px;font-size:12px;}th{background:#f1f5f9;}@media print{.no-print{display:none;}}</style></head><body>' +
-    '<div style="display:flex;justify-content:space-between;border-bottom:2px solid #0f172a;padding-bottom:10px;">' +
-      '<div><h2 style="margin:0;">INVOICE PEMBAYARAN JASA JAHIT MINGGUAN</h2><small>ARTEES PRINTING & KONVEKSI</small></div>' +
-      '<div style="text-align:right;"><strong>Mitra: ' + (konv === 'all' ? 'Semua Konveksi' : konv) + '</strong><br><small>Tanggal Cetak: ' + new Date().toLocaleDateString('id-ID') + '</small></div>' +
-    '</div>' +
-    '<table><thead><tr><th>No</th><th>Surat Jalan</th><th>Tgl</th><th>Tipe</th><th>Model</th><th>PCS</th><th>Tarif/PCS</th><th>Subtotal</th></tr></thead><tbody>' + rows + '</tbody>' +
-    '<tfoot><tr><th colspan="5" style="text-align:right;">GRAND TOTAL PEMBAYARAN</th><th style="text-align:center;">' + totPcs + ' PCS</th><th></th><th style="text-align:right;font-size:14px;">Rp ' + grand.toLocaleString('id-ID') + '</th></tr></tfoot></table>' +
-    '<div class="no-print" style="margin-top:20px;text-align:center;"><button onclick="window.print()" style="padding:10px 24px;background:#4f46e5;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:bold;">🖨️ Cetak / Simpan PDF</button></div>' +
+    '<!DOCTYPE html><html><head><title>Invoice_Jahit_' + (docCode || 'ARTEES') + '</title>' +
+    '<style>@page{size:A4;margin:10mm;} body{margin:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;}</style>' +
+    '</head><body>' + area.outerHTML +
+    '<script>window.onload=function(){setTimeout(function(){window.print();},400);};<\/script>' +
     '</body></html>'
   );
   win.document.close();
