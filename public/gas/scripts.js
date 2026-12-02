@@ -439,7 +439,9 @@ function initAppSession(user) {
 
   // Muat tab awal sesuai wewenang petugas (atau URL target jika diizinkan)
   var initialTab = defaultHomeTab;
-  var _reqTab = window.__INITIAL_GAS_TAB__;
+  var curPath = (typeof window !== 'undefined' && window.location && window.location.pathname) ? window.location.pathname : '';
+  var pathTab = (curPath && typeof PATH_TAB_MAP !== 'undefined') ? PATH_TAB_MAP[curPath] : '';
+  var _reqTab = window.__INITIAL_GAS_TAB__ || pathTab;
   if (_reqTab) {
     var _elT = document.querySelector('.sidebar-nav .nav-item[data-tab="' + _reqTab + '"]');
     if (_elT && _elT.style.display !== 'none') initialTab = _reqTab;
@@ -607,7 +609,8 @@ Object.keys(TAB_ROUTE_MAP).forEach(function(k) {
 });
 
 function isGasIframeEnvironment() {
-  return (typeof google !== 'undefined' && google.script && google.script.run);
+  if (typeof window !== 'undefined' && window.__ARTEES_NEXT_SHIM__) return false;
+  return Boolean(typeof google !== 'undefined' && google.script && google.script.run);
 }
 
 function getAllowedTabOrFallback(tabId) {

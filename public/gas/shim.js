@@ -70,6 +70,7 @@
     );
   }
 
+  window.__ARTEES_NEXT_SHIM__ = true;
   window.google = window.google || {};
   window.google.script = window.google.script || {};
   window.google.script.run = createRunner(null, null);
