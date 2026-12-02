@@ -939,12 +939,14 @@ function exportRejectCsv() {
   });
 }
 
-function loadRejectReportView(container) {
-  if (!container) return;
+function loadRejectReportView(container, silent) {
+  if (!container) return Promise.resolve();
   var canManageReject = getStagePermissions().canSeeFinance;
+  var isSilent = !!(silent && document.getElementById('rejectTableBox'));
 
   var st = window.rejectFilterState || { periode: 'all', bagian: 'all', search: '', tab: 'detail', chartMetric: 'lembar' };
-  container.innerHTML =
+  if (!isSilent) {
+    container.innerHTML =
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
         '<div>' +
@@ -993,8 +995,9 @@ function loadRejectReportView(container) {
         '<p style="padding:24px;color:var(--text-muted);">Memuat catatan reject...</p>' +
       '</div>' +
     '</div>';
+  }
 
-  callBackend('apiGetRejectDashboard', { periode: st.periode }).then(function(res) {
+  return callBackend('apiGetRejectDashboard', { periode: st.periode }).then(function(res) {
     if (!res) return;
     window.cachedRejectDashboard = res;
     renderRejectKPIAndCharts(res);
@@ -3213,7 +3216,7 @@ function renderCustomersTableContent() {
 }
 
 function fetchCustomersTable(query) {
-  callBackend('apiGetCustomers', query || '').then(function(res) {
+  return callBackend('apiGetCustomers', query || '').then(function(res) {
     window.customerMasterList = (res && res.customers) ? res.customers : [];
     renderCustomersTableContent();
   });
@@ -4610,10 +4613,12 @@ function onCuttingSearchChange(val) {
   renderCuttingTablesFromCache();
 }
 
-function loadCuttingView(container) {
-  if (!container) return;
+function loadCuttingView(container, silent) {
+  if (!container) return Promise.resolve();
   var st = window.cuttingFilterState || { periode: '30d', search: '', onlyLow: false };
-  container.innerHTML =
+  var isSilent = !!(silent && document.getElementById('cuttingStockBox'));
+  if (!isSilent) {
+    container.innerHTML =
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
         '<div>' +
@@ -4656,8 +4661,9 @@ function loadCuttingView(container) {
         '<p style="padding:24px;color:var(--text-muted);">Memuat riwayat pemotongan kain...</p>' +
       '</div>' +
     '</div>';
+  }
 
-  callBackend('apiGetCuttingDashboard', { periode: st.periode }).then(function(res) {
+  return callBackend('apiGetCuttingDashboard', { periode: st.periode }).then(function(res) {
     if (!res) return;
     window.cachedCuttingData = res;
     window.cachedCuttingKainList = res.kainList || [];
@@ -4957,11 +4963,13 @@ function toggleInvLowStockFilter() {
   renderInventoryTablesFromCache();
 }
 
-function loadInventoryView(container) {
-  if (!container) return;
+function loadInventoryView(container, silent) {
+  if (!container) return Promise.resolve();
   var st = window.invFilterState || { kategori: 'all', status: 'all', search: '' };
+  var isSilent = !!(silent && document.getElementById('inventoryFullBox'));
 
-  container.innerHTML =
+  if (!isSilent) {
+    container.innerHTML =
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
         '<div>' +
@@ -5009,8 +5017,9 @@ function loadInventoryView(container) {
         '<p style="padding: 24px; color: var(--text-muted);">Memuat riwayat mutasi...</p>' +
       '</div>' +
     '</div>';
+  }
 
-  Promise.all([
+  return Promise.all([
     callBackend('apiGetInventoryDashboard', {}),
     callBackend('apiGetReturStock', '')
   ]).then(function(results) {
@@ -5707,11 +5716,13 @@ function filterPurchasingQuick(key, val) {
   renderPurchasingTableFromCache();
 }
 
-function loadPurchasingView(container) {
-  if (!container) return;
+function loadPurchasingView(container, silent) {
+  if (!container) return Promise.resolve();
   var st = window.purchasingFilterState || { periode: 'all', statusBayar: 'all', statusTerima: 'all', search: '' };
+  var isSilent = !!(silent && document.getElementById('purchasingTableBox'));
 
-  container.innerHTML =
+  if (!isSilent) {
+    container.innerHTML =
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
         '<div>' +
@@ -5757,8 +5768,9 @@ function loadPurchasingView(container) {
         '<p style="padding: 24px; color: var(--text-muted);">Memuat riwayat PO...</p>' +
       '</div>' +
     '</div>';
+  }
 
-  callBackend('apiGetPurchasingDashboard', { periode: st.periode }).then(function(res) {
+  return callBackend('apiGetPurchasingDashboard', { periode: st.periode }).then(function(res) {
     if (!res) return;
     window.cachedPurchasingDashboard = res;
     window.cachedPurchasingList = res.poList || [];
@@ -6226,12 +6238,14 @@ function getFilteredFinanceKasList() {
   });
 }
 
-function loadFinanceView(container) {
-  if (!container) return;
+function loadFinanceView(container, silent) {
+  if (!container) return Promise.resolve();
   var st = window.financeFilterState || { periode: 'all', buku: 'all', jenis: 'all', kategori: 'all', search: '', tab: 'kas', chartMode: 'out' };
   var curBuku = st.buku || 'all';
+  var isSilent = !!(silent && document.getElementById('financeArusKasBox'));
 
-  container.innerHTML =
+  if (!isSilent) {
+    container.innerHTML =
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
         '<div>' +
@@ -6283,8 +6297,9 @@ function loadFinanceView(container) {
         '<p style="padding: 24px; color: var(--text-muted);">Memuat riwayat transaksi kas...</p>' +
       '</div>' +
     '</div>';
+  }
 
-  callBackend('apiGetFinanceSummary', { periode: st.periode, buku: curBuku }).then(function(res) {
+  return callBackend('apiGetFinanceSummary', { periode: st.periode, buku: curBuku }).then(function(res) {
     if (!res) return;
     window.cachedFinanceDashboard = res;
     window.cachedFinanceList = res.arusKasList || [];
@@ -6592,13 +6607,16 @@ function renderFinanceTablesFromCache() {
   arusBox.innerHTML = tHtml;
 }
 
-function loadHPPView(container) {
+function loadHPPView(container, silent) {
+  if (!container) return Promise.resolve();
   var r = (appState.user && appState.user.role ? appState.user.role : '').toUpperCase();
   if (r !== 'OWNER' && r !== 'SUPERADMIN') {
     container.innerHTML = '<div class="content-card"><p style="padding:24px;color:#dc2626;font-weight:600;">Akses ditolak: Modul HPP Rahasia hanya dapat diakses oleh Owner.</p></div>';
-    return;
+    return Promise.resolve();
   }
-  container.innerHTML =
+  var isSilent = !!(silent && document.getElementById('hppTableBox'));
+  if (!isSilent) {
+    container.innerHTML =
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
         '<div>' +
@@ -6623,8 +6641,9 @@ function loadHPPView(container) {
         '<p style="padding: 24px; color: var(--text-muted);">Menyinkronkan model dari Pricelist &amp; data HPP...</p>' +
       '</div>' +
     '</div>';
+  }
 
-  Promise.all([
+  return Promise.all([
     callBackend('apiGetHPP'),
     callBackend('apiGetPricelist', ''),
     callBackend('apiGetMasterModels', '')
@@ -6888,13 +6907,15 @@ function exportHRRecapCsv() {
   });
 }
 
-function loadHRDView(container) {
-  if (!container) return;
+function loadHRDView(container, silent) {
+  if (!container) return Promise.resolve();
   var st = window.hrFilterState || { periode: '30d', employeeId: 'all', status: 'all', search: '', tab: 'absensi' };
   var role = (appState.user && appState.user.role ? appState.user.role : '').toUpperCase();
   var isPriv = (role === 'OWNER' || role === 'ADMIN' || role === 'HRD');
+  var isSilent = !!(silent && document.getElementById('absensiHistoryBox'));
 
-  container.innerHTML =
+  if (!isSilent) {
+    container.innerHTML =
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
         '<div>' +
@@ -6953,8 +6974,9 @@ function loadHRDView(container) {
         '<p style="padding: 24px; color: var(--text-muted);">Memuat data HRD...</p>' +
       '</div>' +
     '</div>';
+  }
 
-  callBackend('apiGetHRDashboard', { periode: st.periode }).then(function(res) {
+  return callBackend('apiGetHRDashboard', { periode: st.periode }).then(function(res) {
     if (!res) return;
     window.cachedHRDashboard = res;
 
@@ -7998,7 +8020,7 @@ function loadActivityLogView(container) {
 
 function fetchActivityLogsTable() {
   var st = window.activityLogState || { page: 1, pageSize: 25, search: '' };
-  callBackend('apiGetActivityLogs', {
+  return callBackend('apiGetActivityLogs', {
     page: st.page || 1,
     pageSize: normalizeArteesPageSize(st.pageSize),
     search: st.search || ''
@@ -10680,6 +10702,45 @@ var TAB_SYNC_DOMAINS = {
   activityLog: ['global']
 };
 
+var TAB_MUTATION_FN_MAP = {
+  worksheet: ['apiCreateSuratJalanBatch', 'apiUpdateSuratJalanBatch', 'apiDeleteSuratJalanBatch', 'apiTerimaSuratJalan', 'apiDeleteKonveksiReturnBatch'],
+  suratJalan: ['apiCreateSuratJalanBatch', 'apiUpdateSuratJalanBatch', 'apiDeleteSuratJalanBatch', 'apiTerimaSuratJalan', 'apiDeleteKonveksiReturnBatch', 'apiBayarInvoiceJahit', 'apiSaveQC', 'apiCancelQC', 'apiCancelShipping', 'apiSaveMasterModel', 'apiDeleteMasterModel'],
+  rejectReport: ['apiSaveRejectReport', 'apiDeleteRejectReport'],
+  cutting: ['apiCuttingKain', 'apiSaveInventoryItem', 'apiDeleteInventoryItem', 'apiAdjustInventoryStock', 'apiUpdateInventoryMutasi', 'apiDeleteInventoryMutasi', 'apiTerimaPO', 'apiSaveOrder', 'apiToggleCuttingFlag'],
+  inventory: ['apiSaveInventoryItem', 'apiDeleteInventoryItem', 'apiAdjustInventoryStock', 'apiUpdateInventoryMutasi', 'apiDeleteInventoryMutasi', 'apiCuttingKain', 'apiTerimaPO', 'apiReturOrder', 'apiJualUlangRetur', 'apiMarkReturRusak', 'apiUploadReturPhoto'],
+  purchasing: ['apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO', 'apiTerimaPO', 'apiLunasiPO', 'apiSaveSupplier', 'apiSaveInventoryItem', 'apiAdjustInventoryStock', 'apiCuttingKain'],
+  finance: ['apiRecordBiaya', 'apiDeleteBiaya', 'apiSavePayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiLunasiPO', 'apiBayarInvoiceJahit', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice', 'apiProsesKasbon', 'apiLunasiKasbon', 'apiMarkSlipGajiLunas', 'apiBayarCicilan', 'apiSaveOrder', 'apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO'],
+  invoices: ['apiSaveOrder', 'apiSavePayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiCreateSuratJalanBatch', 'apiUpdateSuratJalanBatch', 'apiDeleteSuratJalanBatch', 'apiTerimaSuratJalan', 'apiBayarInvoiceJahit', 'apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO', 'apiLunasiPO', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice'],
+  hpp: ['apiSaveHPP', 'apiDeleteHPP', 'apiSavePricelistRule', 'apiDeletePricelistRule', 'apiSaveMasterModel', 'apiDeleteMasterModel'],
+  hrd: ['apiAbsenMasuk', 'apiAbsenPulang', 'apiRecordLembur', 'apiAjukanKasbon', 'apiProsesKasbon', 'apiLunasiKasbon', 'apiSaveAdminAbsensiBatch', 'apiDeleteAbsensi', 'apiSaveKaryawan', 'apiDeleteKaryawan', 'apiSaveSlipGaji', 'apiMarkSlipGajiLunas', 'apiDeleteSlipGaji', 'apiSaveCicilan', 'apiBayarCicilan', 'apiDeleteCicilan'],
+  customers: ['apiSaveCustomer', 'apiDeleteCustomer', 'apiSaveOrder', 'apiSavePayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment'],
+  pricelist: ['apiSavePricelistRule', 'apiDeletePricelistRule', 'apiSaveMasterModel', 'apiDeleteMasterModel'],
+  report: ['apiSaveOrder', 'apiSavePayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiRecordBiaya', 'apiDeleteBiaya', 'apiSaveRejectReport', 'apiDeleteRejectReport', 'apiCreateSuratJalanBatch', 'apiTerimaSuratJalan', 'apiBayarInvoiceJahit', 'apiLunasiPO']
+};
+
+function shouldRefreshTabForMutation_(tab, domains, fnName) {
+  if (!tab || tab === 'settings') return false;
+  var fnList = TAB_MUTATION_FN_MAP[tab];
+  if (fnList && fnName) {
+    return fnList.indexOf(fnName) !== -1;
+  }
+  var watchKeys = TAB_SYNC_DOMAINS[tab] || ['global'];
+  return Array.isArray(domains) && domains.some(function(dk) { return watchKeys.indexOf(dk) !== -1; });
+}
+
+window._tabSyncDebounceTimers = window._tabSyncDebounceTimers || {};
+function scheduleSilentTabSync_(tab, delayMs) {
+  if (!tab || tab === 'settings') return;
+  if (window._tabSyncDebounceTimers[tab]) {
+    clearTimeout(window._tabSyncDebounceTimers[tab]);
+  }
+  var ms = (typeof delayMs === 'number' && delayMs >= 0) ? delayMs : 380;
+  window._tabSyncDebounceTimers[tab] = setTimeout(function() {
+    window._tabSyncDebounceTimers[tab] = null;
+    silentSyncActiveTabInBackground(tab);
+  }, ms);
+}
+
 function isUserActivelyTypingInView() {
   var vc = document.getElementById('viewContainer');
   var ae = document.activeElement;
@@ -10760,9 +10821,43 @@ function silentSyncActiveTabInBackground(tab) {
     return;
   }
 
-  if (typeof renderActiveView === 'function' && TAB_SYNC_DOMAINS[tab]) {
-    var savedScroll = window.scrollY || 0;
-    renderActiveView(tab);
+  var vc = document.getElementById('viewContainer');
+  var savedScroll = window.scrollY || 0;
+  var p = null;
+
+  if (tab === 'customers' && typeof fetchCustomersTable === 'function') {
+    var crmQEl = document.getElementById('crmSearchInput');
+    p = fetchCustomersTable(crmQEl ? crmQEl.value : '');
+  } else if (tab === 'report' && typeof fetchReportData === 'function') {
+    p = fetchReportData(window.currentReportPeriod || '30days');
+  } else if (tab === 'activityLog' && typeof fetchActivityLogsTable === 'function') {
+    p = fetchActivityLogsTable();
+  } else {
+    var silentViewLoaders = {
+      suratJalan: typeof loadSuratJalanView === 'function' ? loadSuratJalanView : null,
+      rejectReport: typeof loadRejectReportView === 'function' ? loadRejectReportView : null,
+      cutting: typeof loadCuttingView === 'function' ? loadCuttingView : null,
+      inventory: typeof loadInventoryView === 'function' ? loadInventoryView : null,
+      purchasing: typeof loadPurchasingView === 'function' ? loadPurchasingView : null,
+      finance: typeof loadFinanceView === 'function' ? loadFinanceView : null,
+      invoices: typeof loadInvoicesHubView === 'function' ? loadInvoicesHubView : null,
+      hpp: typeof loadHPPView === 'function' ? loadHPPView : null,
+      hrd: typeof loadHRDView === 'function' ? loadHRDView : null,
+      pricelist: typeof loadPricelistView === 'function' ? loadPricelistView : null
+    };
+    var loaderFn = silentViewLoaders[tab];
+    if (loaderFn && vc) {
+      p = loaderFn(vc, true);
+    } else if (typeof renderActiveView === 'function' && TAB_SYNC_DOMAINS[tab]) {
+      p = renderActiveView(tab);
+    }
+  }
+
+  if (p && typeof p.then === 'function') {
+    p.then(function() {
+      if (appState.currentTab === tab) window.scrollTo(0, savedScroll);
+    }).catch(function() {});
+  } else if (TAB_SYNC_DOMAINS[tab]) {
     setTimeout(function() {
       if (appState.currentTab === tab) window.scrollTo(0, savedScroll);
     }, 120);
@@ -11095,16 +11190,13 @@ function handleRealtimeEventMessage(evt, isCatchup) {
   var curTab = appState.currentTab;
   if (!curTab || curTab === 'settings') return;
   if (curTab === 'worksheet') {
-    // Only refresh online worksheet from domain event if SJ changed konveksi status
-    if (p.fn && (p.fn === 'apiCreateSuratJalanBatch' || p.fn === 'apiUpdateSuratJalanBatch' || p.fn === 'apiDeleteSuratJalanBatch' || p.fn === 'apiTerimaSuratJalan' || p.fn === 'apiDeleteKonveksiReturnBatch')) {
+    if (shouldRefreshTabForMutation_('worksheet', domains, p.fn)) {
       silentSyncWorksheetInBackground();
     }
     return;
   }
-  var watchKeys = TAB_SYNC_DOMAINS[curTab] || ['global'];
-  var matched = domains.some(function(dk) { return watchKeys.indexOf(dk) !== -1; });
-  if (matched) {
-    silentSyncActiveTabInBackground(curTab);
+  if (shouldRefreshTabForMutation_(curTab, domains, p.fn)) {
+    scheduleSilentTabSync_(curTab, 380);
   }
 }
 
@@ -12196,12 +12288,15 @@ function closeMobileSidebar() {
 // ============================================================================
 window.suratJalanActiveTab = window.suratJalanActiveTab || 'list';
 
-function loadSuratJalanView(container) {
+function loadSuratJalanView(container, silent) {
+  if (!container) return Promise.resolve();
   var perms = getStagePermissions();
   var canSeeFinance = perms.canSeeFinance;
   var canCreateSJ = perms.canQc || perms.canSeeFinance;
+  var isSilent = !!(silent && document.getElementById('suratJalanContentBox'));
 
-  container.innerHTML =
+  if (!isSilent) {
+    container.innerHTML =
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:10px;">' +
         '<div>' +
@@ -12221,15 +12316,32 @@ function loadSuratJalanView(container) {
         '<p style="color:var(--text-muted);text-align:center;padding:24px;"><span class="spinner"></span> Memuat data Surat Jalan Konveksi...</p>' +
       '</div>' +
     '</div>';
+  }
 
-  callBackend('apiGetSuratJalanData').then(function(res) {
+  return callBackend('apiGetSuratJalanData').then(function(res) {
     if (!res) return;
+    var openSJNos = [];
+    if (isSilent && window.suratJalanActiveTab !== 'invoice' && window.cachedSJData && Array.isArray(window.cachedSJData.batches)) {
+      window.cachedSJData.batches.forEach(function(b, idx) {
+        var el = document.getElementById('sjDetailBody_' + idx);
+        if (el && el.style.display !== 'none' && b && b.noSuratJalan) {
+          openSJNos.push(String(b.noSuratJalan));
+        }
+      });
+    }
     window.cachedSJData = res;
     window.cachedMasterModels = res.masterModels || [];
     if (window.suratJalanActiveTab === 'invoice' && canSeeFinance) {
       renderRekapInvoiceSabtuTab();
     } else {
       renderSuratJalanListTab();
+      if (openSJNos.length > 0 && Array.isArray(res.batches)) {
+        res.batches.forEach(function(b, idx) {
+          if (b && openSJNos.indexOf(String(b.noSuratJalan)) !== -1) {
+            toggleSJDetailRow(idx);
+          }
+        });
+      }
     }
   });
 }
@@ -13984,19 +14096,23 @@ function buildPricelistBodyHtml(isPageMode) {
     '<div id="pricelistLegacyBox" style="margin-top:16px;"></div>';
 }
 
-function loadPricelistView(container) {
-  container.innerHTML =
-    '<div class="content-card">' +
-      '<div class="card-header">' +
-        '<div>' +
-          '<h3>💲 Master Pricelist Harga Jual (Online &amp; Offline)</h3>' +
-          '<small style="color:var(--text-muted);">Atur Harga Dasar Model, Database Bahan Kain, &amp; Tambahan Size secara terpisah agar mudah dikelola</small>' +
+function loadPricelistView(container, silent) {
+  if (!container) return Promise.resolve();
+  var isSilent = !!(silent && document.getElementById('pricelistBox1Table'));
+  if (!isSilent) {
+    container.innerHTML =
+      '<div class="content-card">' +
+        '<div class="card-header">' +
+          '<div>' +
+            '<h3>💲 Master Pricelist Harga Jual (Online &amp; Offline)</h3>' +
+            '<small style="color:var(--text-muted);">Atur Harga Dasar Model, Database Bahan Kain, &amp; Tambahan Size secara terpisah agar mudah dikelola</small>' +
+          '</div>' +
         '</div>' +
-      '</div>' +
-      '<div style="padding:16px 20px;">' + buildPricelistBodyHtml(true) + '</div>' +
-    '</div>';
+        '<div style="padding:16px 20px;">' + buildPricelistBodyHtml(true) + '</div>' +
+      '</div>';
+  }
 
-  callBackend('apiGetPricelist', '').then(function(res) {
+  return callBackend('apiGetPricelist', '').then(function(res) {
     window.cachedPricelistRules = (res && res.rules) ? res.rules : [];
     if (res && res.models && res.models.length > 0) {
       window.cachedMasterModels = res.models;
@@ -14518,7 +14634,7 @@ function fetchReportData(period) {
     }
   });
 
-  callBackend('apiGetDashboardAnalytics', { period: window.currentReportPeriod }).then(function(res) {
+  return callBackend('apiGetDashboardAnalytics', { period: window.currentReportPeriod }).then(function(res) {
     var box = document.getElementById('reportBodyBox');
     if (!box || !res || !res.kpi) return;
     var k = res.kpi;
@@ -14908,13 +15024,16 @@ function printJobsheetWindow(noPO) {
 window.invoicesHubTab = 'customer';
 window.invHubPageState = window.invHubPageState || { page: 1, pageSize: 25 };
 
-function loadInvoicesHubView(container) {
+function loadInvoicesHubView(container, silent) {
+  if (!container) return Promise.resolve();
   if (!getStagePermissions().canSeeFinance) {
     container.innerHTML = '<div class="content-card"><p style="padding:24px;color:#dc2626;font-weight:600;">Akses ditolak: Pusat Invoice hanya untuk Owner & Admin.</p></div>';
-    return;
+    return Promise.resolve();
   }
+  var isSilent = !!(silent && document.getElementById('invHubTableBox'));
 
-  container.innerHTML =
+  if (!isSilent) {
+    container.innerHTML =
     '<div class="metrics-grid" id="invHubMetrics" style="margin-bottom:16px;">' +
       '<div class="metric-card"><div class="metric-title">Memuat ringkasan invoice...</div></div>' +
     '</div>' +
@@ -14940,6 +15059,7 @@ function loadInvoicesHubView(container) {
         '<p style="color:var(--text-muted);">Memuat seluruh data invoice...</p>' +
       '</div>' +
     '</div>';
+  }
 
   if (window.pendingInvoiceFilter) {
     var pf = window.pendingInvoiceFilter;
@@ -14950,7 +15070,7 @@ function loadInvoicesHubView(container) {
     if (stSel && pf.status) stSel.value = pf.status;
   }
 
-  Promise.all([
+  return Promise.all([
     callBackend('apiGetOrders', { pageSize: 100 }),
     callBackend('apiGetSuratJalanData', ''),
     callBackend('apiGetPurchasing', {}),
