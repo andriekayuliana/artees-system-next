@@ -3,6 +3,7 @@ import {
   GasUser,
   requireGasUser,
   isOwnerRole,
+  isOwnerOrAdminRole,
   formatWibDateOnly,
   formatWibCompactDate,
   makeRand3,
@@ -107,6 +108,9 @@ export async function handleGetCuttingDashboard(filters: any, token?: string | n
         barangId: mr.barangId,
         kodeBarang: info.kodeBarang || mr.barangId,
         namaBarang: info.namaBarang || mr.barangId,
+        jenis: mr.jenis || 'Keluar (Cutting)',
+        isMasuk: false,
+        satuan: info.satuan || mr.satuan || 'Kg',
         jumlahKg: Math.round(jmlKg * 100) / 100,
         refTransaksi: mr.refTransaksi || 'Cutting Produksi',
         operator: mr.operator || '-',
@@ -265,6 +269,192 @@ export async function handleAdjustInventoryStock(payload: any, token?: string | 
   ]);
   await logGasActivity(user.userId, user.username, 'Penyesuaian Stok', 'Inventory', item.id, `${item.stok} ${item.satuan}`, `${newStok} ${item.satuan}`, `${jenisLabel}: ${jml} ${item.satuan}`);
   return { success: true, message: `Stok berhasil disesuaikan (${item.stok} → ${newStok} ${item.satuan}).`, sisaStok: newStok };
+}
+
+function assertEditableInventoryMutasi(jenis?: string | null, refTransaksi?: string | null) {
+  const j = String(jenis || '').toLowerCase();
+  const r = String(refTransaksi || '').trim().toUpperCase();
+  if (j.includes('terima po') || r.startsWith('PO-')) {
+    throw new Error('Mutasi penerimaan PO tidak dapat diubah/dihapus dari riwayat ini. Gunakan menu Purchasing & PO.');
+  }
+}
+
+export async function handleUpdateInventoryMutasi(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang berhak mengedit riwayat mutasi stok.');
+  }
+
+  const mutasiId = String(payload?.mutasiId || '').trim();
+  if (!mutasiId) throw new Error('ID mutasi wajib diisi.');
+
+  const newJumlah = Math.round((parseFloat(payload?.jumlah) || 0) * 100) / 100;
+  if (newJumlah <= 0) throw new Error('Jumlah mutasi harus lebih besar dari 0.');
+
+  const newBarangId = String(payload?.barangId || '').trim();
+  const rawTgl = String(payload?.tanggal || '').trim().slice(0, 10);
+  const newRefTransaksi = String(payload?.refTransaksi || '-').trim() || '-';
+  const newCatatan = String(payload?.catatan || '-').trim() || '-';
+
+  const txResult = await prisma.$transaction(async (tx) => {
+    const oldMut = await tx.inventoryMutasi.findUnique({ where: { id: mutasiId } });
+    if (!oldMut) throw new Error('Data mutasi tidak ditemukan atau sudah dihapus.');
+    assertEditableInventoryMutasi(oldMut.jenis, oldMut.refTransaksi);
+
+    const oldIsMasuk = (oldMut.jenis || '').toLowerCase().includes('masuk');
+    const oldQty = Number(oldMut.jumlah) || 0;
+    const oldSignedDelta = oldIsMasuk ? oldQty : -oldQty;
+
+    const targetBarangId = newBarangId || oldMut.barangId;
+    const newIsMasuk = typeof payload?.isMasuk === 'boolean' ? payload.isMasuk : oldIsMasuk;
+    const newSignedDelta = newIsMasuk ? newJumlah : -newJumlah;
+
+    let nextJenis = oldMut.jenis || (newIsMasuk ? 'Masuk (Opname/Restock)' : 'Keluar (Cutting)');
+    if (newIsMasuk !== oldIsMasuk) {
+      nextJenis = newIsMasuk ? 'Masuk (Opname/Restock)' : 'Keluar (Pemakaian/Opname)';
+    }
+
+    const nextTanggal = /^\d{4}-\d{2}-\d{2}$/.test(rawTgl) ? rawTgl : oldMut.tanggal;
+    let finalSatuan = oldMut.satuan;
+    let oldItemLabel = oldMut.barangId;
+    let newItemLabel = targetBarangId;
+
+    if (targetBarangId === oldMut.barangId) {
+      const item = await tx.inventoryItem.findUnique({ where: { id: targetBarangId } });
+      if (!item) throw new Error('Barang tidak ditemukan di inventaris.');
+      oldItemLabel = item.nama;
+      newItemLabel = item.nama;
+      finalSatuan = item.satuan;
+
+      const netDelta = newSignedDelta - oldSignedDelta;
+      const nextStok = Math.round((item.stok + netDelta) * 100) / 100;
+      if (nextStok < 0) {
+        throw new Error(`Stok fisik "${item.nama}" tidak mencukupi setelah perubahan (tersisa ${nextStok} ${item.satuan}).`);
+      }
+      await tx.inventoryItem.update({
+        where: { id: item.id },
+        data: { stok: nextStok, nilaiPersediaan: nextStok * item.hargaBeli },
+      });
+    } else {
+      const [oldItem, newItem] = await Promise.all([
+        tx.inventoryItem.findUnique({ where: { id: oldMut.barangId } }),
+        tx.inventoryItem.findUnique({ where: { id: targetBarangId } }),
+      ]);
+      if (!oldItem) throw new Error('Barang asal pada mutasi tidak ditemukan.');
+      if (!newItem) throw new Error('Barang pengganti tidak ditemukan di inventaris.');
+
+      oldItemLabel = oldItem.nama;
+      newItemLabel = newItem.nama;
+      finalSatuan = newItem.satuan;
+
+      const revertedOldStok = Math.round((oldItem.stok - oldSignedDelta) * 100) / 100;
+      if (revertedOldStok < 0) {
+        throw new Error(`Tidak bisa memindahkan mutasi karena stok "${oldItem.nama}" akan menjadi minus (${revertedOldStok} ${oldItem.satuan}).`);
+      }
+      const nextNewStok = Math.round((newItem.stok + newSignedDelta) * 100) / 100;
+      if (nextNewStok < 0) {
+        throw new Error(`Stok fisik "${newItem.nama}" tidak mencukupi (tersisa ${nextNewStok} ${newItem.satuan}).`);
+      }
+
+      await tx.inventoryItem.update({
+        where: { id: oldItem.id },
+        data: { stok: revertedOldStok, nilaiPersediaan: revertedOldStok * oldItem.hargaBeli },
+      });
+      await tx.inventoryItem.update({
+        where: { id: newItem.id },
+        data: { stok: nextNewStok, nilaiPersediaan: nextNewStok * newItem.hargaBeli },
+      });
+    }
+
+    await tx.inventoryMutasi.update({
+      where: { id: oldMut.id },
+      data: {
+        barangId: targetBarangId,
+        tanggal: nextTanggal,
+        jenis: nextJenis,
+        jumlah: newJumlah,
+        satuan: finalSatuan,
+        refTransaksi: newRefTransaksi,
+        catatan: newCatatan,
+      },
+    });
+
+    return {
+      mutasiId: oldMut.id,
+      oldDesc: `${oldItemLabel} (${oldIsMasuk ? '+' : '-'}${oldQty} ${oldMut.satuan})`,
+      newDesc: `${newItemLabel} (${newIsMasuk ? '+' : '-'}${newJumlah} ${finalSatuan})`,
+    };
+  });
+
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Edit Riwayat Mutasi Stok',
+    'Inventory',
+    txResult.mutasiId,
+    txResult.oldDesc,
+    txResult.newDesc,
+    `Koreksi mutasi stok oleh ${user.namaLengkap}`,
+  );
+  return {
+    success: true,
+    message: `Riwayat mutasi berhasil diperbarui (${txResult.newDesc}) & stok otomatis disesuaikan!`,
+  };
+}
+
+export async function handleDeleteInventoryMutasi(mutasiIdRaw: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang berhak menghapus riwayat mutasi stok.');
+  }
+  const mutasiId = String(mutasiIdRaw || '').trim();
+  if (!mutasiId) throw new Error('ID mutasi wajib diisi.');
+
+  const txResult = await prisma.$transaction(async (tx) => {
+    const mut = await tx.inventoryMutasi.findUnique({ where: { id: mutasiId } });
+    if (!mut) throw new Error('Data mutasi tidak ditemukan atau sudah dihapus.');
+    assertEditableInventoryMutasi(mut.jenis, mut.refTransaksi);
+
+    const item = await tx.inventoryItem.findUnique({ where: { id: mut.barangId } });
+    if (!item) throw new Error('Barang terkait mutasi tidak ditemukan di inventaris.');
+
+    const isMasuk = (mut.jenis || '').toLowerCase().includes('masuk');
+    const qty = Number(mut.jumlah) || 0;
+    const signedDelta = isMasuk ? qty : -qty;
+    const revertedStok = Math.round((item.stok - signedDelta) * 100) / 100;
+    if (revertedStok < 0) {
+      throw new Error(`Tidak dapat menghapus mutasi masuk karena stok "${item.nama}" sudah terpakai (sisa akan menjadi ${revertedStok} ${item.satuan}).`);
+    }
+
+    await tx.inventoryItem.update({
+      where: { id: item.id },
+      data: { stok: revertedStok, nilaiPersediaan: revertedStok * item.hargaBeli },
+    });
+    await tx.inventoryMutasi.delete({ where: { id: mut.id } });
+
+    return {
+      mutasiId: mut.id,
+      desc: `${item.nama} (${isMasuk ? '+' : '-'}${qty} ${mut.satuan})`,
+      prevStok: item.stok,
+      revertedStok,
+      satuan: item.satuan,
+    };
+  });
+
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Hapus Riwayat Mutasi Stok',
+    'Inventory',
+    txResult.mutasiId,
+    txResult.desc,
+    `Stok: ${txResult.prevStok} → ${txResult.revertedStok} ${txResult.satuan}`,
+    `Mutasi dibatalkan & stok dikembalikan oleh ${user.namaLengkap}`,
+  );
+  return {
+    success: true,
+    message: `Mutasi ${txResult.desc} berhasil dihapus & stok otomatis dikembalikan (${txResult.prevStok} → ${txResult.revertedStok} ${txResult.satuan}).`,
+  };
 }
 
 export async function handleCuttingKain(payload: any, token?: string | null, cookieUser?: GasUser | null) {

@@ -4899,6 +4899,7 @@ function renderCuttingTablesFromCache() {
       st.histPage = cutHistSlice.page;
       st.histPageSize = cutHistSlice.pageSize;
 
+      var canEditMutasi = getStagePermissions().canSeeFinance;
       var hHtml = '<table class="data-table"><thead><tr>' +
         '<th>Tanggal</th>' +
         '<th>Jenis Kain</th>' +
@@ -4906,6 +4907,7 @@ function renderCuttingTablesFromCache() {
         '<th>No. Order / Tujuan</th>' +
         '<th>Operator</th>' +
         '<th>Catatan</th>' +
+        (canEditMutasi ? '<th style="width:120px;">Aksi</th>' : '') +
         '</tr></thead><tbody>';
 
       for (var k = 0; k < cutHistSlice.pageItems.length; k++) {
@@ -4917,6 +4919,7 @@ function renderCuttingTablesFromCache() {
           '<td><span class="status-pill sublim">' + r.refTransaksi + '</span></td>' +
           '<td>' + r.operator + '</td>' +
           '<td style="font-size:12px;color:var(--text-muted);">' + r.catatan + '</td>' +
+          (canEditMutasi ? buildMutasiActionCellHtml_(r, 'cutting') : '') +
         '</tr>';
       }
       hHtml += '</tbody></table>' +
@@ -5427,6 +5430,7 @@ function renderInventoryTablesFromCache() {
       st.mutasiPage = invMutSlice.page;
       st.mutasiPageSize = invMutSlice.pageSize;
 
+      var canEditInvMutasi = getStagePermissions().canSeeFinance;
       var mHtml = '<table class="data-table"><thead><tr>' +
         '<th>Tanggal</th>' +
         '<th>Barang</th>' +
@@ -5435,6 +5439,7 @@ function renderInventoryTablesFromCache() {
         '<th>Referensi</th>' +
         '<th>Operator</th>' +
         '<th>Catatan</th>' +
+        (canEditInvMutasi ? '<th style="width:120px;">Aksi</th>' : '') +
         '</tr></thead><tbody>';
 
       for (var m = 0; m < invMutSlice.pageItems.length; m++) {
@@ -5449,6 +5454,7 @@ function renderInventoryTablesFromCache() {
           '<td>' + r.refTransaksi + '</td>' +
           '<td>' + r.operator + '</td>' +
           '<td style="font-size:12px;color:var(--text-muted);">' + r.catatan + '</td>' +
+          (canEditInvMutasi ? buildMutasiActionCellHtml_(r, 'inventory') : '') +
         '</tr>';
       }
       mHtml += '</tbody></table>' +
@@ -5529,6 +5535,148 @@ function handleSaveInventoryAdjust(e, barangId) {
     showToast(res.message, 'success');
     closeModal();
     loadInventoryView(document.getElementById('viewContainer'));
+  });
+}
+
+function buildMutasiActionCellHtml_(r, sourceView) {
+  var jenisLow = String(r.jenis || '').toLowerCase();
+  var refUp = String(r.refTransaksi || '').trim().toUpperCase();
+  var isPo = jenisLow.indexOf('terima po') !== -1 || refUp.indexOf('PO-') === 0;
+  if (isPo) {
+    return '<td><span style="font-size:11px;color:var(--text-muted);" title="Penerimaan PO dikelola di menu Purchasing & PO">🔒 PO</span></td>';
+  }
+  var safeId = String(r.mutasiId || '').replace(/'/g, "\\'");
+  return '<td><div style="display:flex;gap:4px;">' +
+    '<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 7px;color:#2563eb;" title="Edit Mutasi" onclick="openEditInventoryMutasiModal(\'' + safeId + '\', \'' + sourceView + '\')">✏️</button>' +
+    '<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 7px;color:#dc2626;" title="Hapus Mutasi & Kembalikan Stok" onclick="handleDeleteInventoryMutasi(\'' + safeId + '\', \'' + sourceView + '\')">🗑️</button>' +
+  '</div></td>';
+}
+
+function findInventoryMutasiRecord_(mutasiId) {
+  var invHist = (window.cachedInventoryDashboard && window.cachedInventoryDashboard.mutasiHistory) || [];
+  for (var i = 0; i < invHist.length; i++) {
+    if (invHist[i].mutasiId === mutasiId) return invHist[i];
+  }
+  var cutHist = (window.cachedCuttingData && window.cachedCuttingData.history) || [];
+  for (var j = 0; j < cutHist.length; j++) {
+    if (cutHist[j].mutasiId === mutasiId) return cutHist[j];
+  }
+  return null;
+}
+
+function openEditInventoryMutasiModal(mutasiId, sourceView) {
+  if (!getStagePermissions().canSeeFinance) {
+    showToast('Akses ditolak: Hanya Owner dan Admin yang dapat mengedit riwayat mutasi.', 'error');
+    return;
+  }
+  var mut = findInventoryMutasiRecord_(mutasiId);
+  if (!mut) {
+    showToast('Data mutasi tidak ditemukan.', 'error');
+    return;
+  }
+  var itemsPool = (sourceView === 'cutting' && window.cachedCuttingKainList && window.cachedCuttingKainList.length > 0)
+    ? window.cachedCuttingKainList
+    : (window.cachedInventoryList || window.cachedCuttingKainList || []);
+  var hasCurrentItem = itemsPool.some(function(it) { return it.barangId === mut.barangId; });
+  var itemOpts = itemsPool.map(function(it) {
+    return '<option value="' + it.barangId + '"' + (it.barangId === mut.barangId ? ' selected' : '') + '>' +
+      it.namaBarang + ' (' + (it.kodeBarang || it.barangId) + ' • Stok: ' + it.stok + ' ' + (it.satuan || '') + ')</option>';
+  }).join('');
+  if (!hasCurrentItem && mut.barangId) {
+    itemOpts = '<option value="' + mut.barangId + '" selected>' + (mut.namaBarang || mut.barangId) + ' (' + (mut.kodeBarang || mut.barangId) + ')</option>' + itemOpts;
+  }
+
+  var curQty = (mut.jumlah !== undefined ? mut.jumlah : mut.jumlahKg) || 0;
+  var curIsMasuk = !!mut.isMasuk;
+  var curSatuan = mut.satuan || 'Kg';
+  var curTgl = (mut.tanggal && mut.tanggal !== '-') ? mut.tanggal.slice(0, 10) : '';
+  var curRef = (mut.refTransaksi && mut.refTransaksi !== '-') ? mut.refTransaksi : '';
+  var curCat = (mut.catatan && mut.catatan !== '-') ? mut.catatan : '';
+
+  var content =
+    '<div class="modal-card" style="max-width:490px;width:95vw;">' +
+      '<div class="modal-header">' +
+        '<div>' +
+          '<h3 style="margin:0;">✏️ Edit Riwayat Mutasi Stok</h3>' +
+          '<small style="color:var(--text-muted);">Stok barang lama & baru akan dihitung ulang otomatis</small>' +
+        '</div>' +
+        '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
+      '</div>' +
+      '<div class="modal-body">' +
+        '<form onsubmit="handleSaveEditInventoryMutasi(event, \'' + String(mutasiId).replace(/'/g, "\\'") + '\', \'' + (sourceView || 'inventory') + '\')">' +
+          '<div style="margin-bottom:12px;">' +
+            '<label style="font-size:12px;font-weight:600;">Barang / Jenis Kain *</label>' +
+            '<select id="editMutBarang" class="select-control" style="width:100%;">' + itemOpts + '</select>' +
+          '</div>' +
+          '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px;">' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Arah Mutasi *</label>' +
+              '<select id="editMutArah" class="select-control" style="width:100%;">' +
+                '<option value="keluar"' + (!curIsMasuk ? ' selected' : '') + '>Keluar (-)</option>' +
+                '<option value="masuk"' + (curIsMasuk ? ' selected' : '') + '>Masuk (+)</option>' +
+              '</select>' +
+            '</div>' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Jumlah (' + curSatuan + ') *</label>' +
+              '<input type="number" id="editMutJumlah" class="input-control" style="width:100%;" step="0.01" min="0.01" required value="' + curQty + '">' +
+            '</div>' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Tanggal *</label>' +
+              '<input type="date" id="editMutTanggal" class="input-control" style="width:100%;" required value="' + curTgl + '">' +
+            '</div>' +
+          '</div>' +
+          '<div style="margin-bottom:12px;">' +
+            '<label style="font-size:12px;font-weight:600;">No. Order / Referensi</label>' +
+            '<input type="text" id="editMutRef" class="input-control" style="width:100%;" value="' + String(curRef).replace(/"/g, '&quot;') + '" placeholder="Contoh: ORD-20261202-0281 / Cutting Produksi">' +
+          '</div>' +
+          '<div style="margin-bottom:12px;">' +
+            '<label style="font-size:12px;font-weight:600;">Catatan</label>' +
+            '<input type="text" id="editMutCatatan" class="input-control" style="width:100%;" value="' + String(curCat).replace(/"/g, '&quot;') + '" placeholder="Keterangan mutasi">' +
+          '</div>' +
+          '<div class="modal-footer" style="padding:14px 0 0 0;background:transparent;">' +
+            '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
+            '<button type="submit" class="btn btn-primary" id="btnSaveEditMutasi">Simpan Koreksi</button>' +
+          '</div>' +
+        '</form>' +
+      '</div>' +
+    '</div>';
+  openModal(content);
+}
+
+function handleSaveEditInventoryMutasi(e, mutasiId, sourceView) {
+  e.preventDefault();
+  var btn = document.getElementById('btnSaveEditMutasi');
+  var payload = {
+    mutasiId: mutasiId,
+    barangId: document.getElementById('editMutBarang').value,
+    isMasuk: document.getElementById('editMutArah').value === 'masuk',
+    jumlah: document.getElementById('editMutJumlah').value,
+    tanggal: document.getElementById('editMutTanggal').value,
+    refTransaksi: document.getElementById('editMutRef').value.trim() || '-',
+    catatan: document.getElementById('editMutCatatan').value.trim() || '-'
+  };
+  callBackend('apiUpdateInventoryMutasi', payload, btn).then(function(res) {
+    showToast(res.message, 'success');
+    closeModal();
+    if (sourceView === 'cutting') loadCuttingView(document.getElementById('viewContainer'));
+    else loadInventoryView(document.getElementById('viewContainer'));
+  });
+}
+
+function handleDeleteInventoryMutasi(mutasiId, sourceView) {
+  if (!getStagePermissions().canSeeFinance) {
+    showToast('Akses ditolak: Hanya Owner dan Admin yang dapat menghapus riwayat mutasi.', 'error');
+    return;
+  }
+  var mut = findInventoryMutasiRecord_(mutasiId);
+  var qty = mut ? ((mut.jumlah !== undefined ? mut.jumlah : mut.jumlahKg) || 0) : 0;
+  var label = mut ? (mut.namaBarang + ' (' + (mut.isMasuk ? '+' : '-') + qty + ' ' + (mut.satuan || 'Kg') + ')') : mutasiId;
+  if (!confirm('Hapus riwayat mutasi ' + label + '?\nStok fisik barang di gudang akan otomatis dikembalikan ke keadaan semula.')) return;
+
+  callBackend('apiDeleteInventoryMutasi', mutasiId).then(function(res) {
+    showToast(res.message, 'success');
+    if (sourceView === 'cutting') loadCuttingView(document.getElementById('viewContainer'));
+    else loadInventoryView(document.getElementById('viewContainer'));
   });
 }
 

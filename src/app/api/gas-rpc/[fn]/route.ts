@@ -89,6 +89,8 @@ import {
   handleGetCuttingDashboard,
   handleGetInventoryDashboard,
   handleAdjustInventoryStock,
+  handleUpdateInventoryMutasi,
+  handleDeleteInventoryMutasi,
   handleCuttingKain,
   handleSaveInventoryItem,
   handleDeleteInventoryItem,
@@ -175,6 +177,8 @@ const MUTATION_DOMAIN_MAP: Record<string, SyncDomainKey[]> = {
   apiPayMakloonInvoice: ['finance', 'dashboard'],
   apiDeleteMakloonInvoice: ['finance', 'dashboard'],
   apiAdjustInventoryStock: ['inventory', 'dashboard'],
+  apiUpdateInventoryMutasi: ['inventory', 'dashboard'],
+  apiDeleteInventoryMutasi: ['inventory', 'dashboard'],
   apiCuttingKain: ['inventory', 'stage', 'dashboard'],
   apiSaveInventoryItem: ['inventory', 'dashboard'],
   apiDeleteInventoryItem: ['inventory', 'dashboard'],
@@ -493,6 +497,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         break;
       case 'apiAdjustInventoryStock':
         result = await handleAdjustInventoryStock(param, token, cookieUser);
+        break;
+      case 'apiUpdateInventoryMutasi':
+        result = await handleUpdateInventoryMutasi(param, token, cookieUser);
+        break;
+      case 'apiDeleteInventoryMutasi':
+        result = await handleDeleteInventoryMutasi(String(param || args[0] || ''), token, cookieUser);
         break;
       case 'apiCuttingKain':
         result = await handleCuttingKain(param, token, cookieUser);
