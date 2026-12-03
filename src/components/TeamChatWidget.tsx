@@ -37,6 +37,7 @@ type ChatMessage = {
 
 const ALL_ROOMS = [
   { id: 'ALL', label: '🌐 Umum' },
+  { id: 'KEPALA_PRODUKSI', label: '🏭 Kep. Produksi' },
   { id: 'SUBLIM', label: '🎨 Sublim' },
   { id: 'CUTTING', label: '✂️ Cutting' },
   { id: 'QC', label: '🔍 QC/Press' },
@@ -87,7 +88,17 @@ function compressImageDataUrl(dataUrl: string): Promise<string> {
 export default function TeamChatWidget({ user }: { user: SessionUser }) {
   const roleUp = (user.role || 'ADMIN').toUpperCase();
   const rooms = useMemo(() => {
-    if (roleUp === 'OWNER' || roleUp === 'ADMIN') return ALL_ROOMS;
+    if (roleUp === 'OWNER' || roleUp === 'ADMIN' || roleUp === 'SUPERADMIN' || roleUp === 'ADMIN_OPERASIONAL') {
+      return ALL_ROOMS;
+    }
+    if (
+      roleUp === 'KEPALA_PRODUKSI' ||
+      roleUp === 'HEAD_OF_PRODUCTION' ||
+      roleUp === 'KADIV_PRODUKSI' ||
+      roleUp === 'PRODUCTION_LEAD'
+    ) {
+      return ALL_ROOMS.filter((r) => r.id !== 'OWNER');
+    }
     const own = ALL_ROOMS.find((r) => r.id === roleUp);
     return own ? [ALL_ROOMS[0], own] : [ALL_ROOMS[0], { id: roleUp, label: `💬 ${roleUp}` }];
   }, [roleUp]);

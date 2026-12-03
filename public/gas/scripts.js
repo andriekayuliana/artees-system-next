@@ -18289,6 +18289,7 @@ function getTeamChatRoomsForRole_(role) {
   var r = String(role || '').toUpperCase();
   var allRooms = [
     { id: 'ALL', label: '🌐 Umum' },
+    { id: 'KEPALA_PRODUKSI', label: '🏭 Kep. Produksi' },
     { id: 'SUBLIM', label: '🎨 Sublim' },
     { id: 'CUTTING', label: '✂️ Cutting' },
     { id: 'QC', label: '🔍 QC/Press' },
@@ -18298,6 +18299,9 @@ function getTeamChatRoomsForRole_(role) {
   ];
   if (r === 'OWNER' || r === 'ADMIN' || r === 'SUPERADMIN' || r === 'ADMIN_OPERASIONAL') {
     return allRooms;
+  }
+  if (r === 'KEPALA_PRODUKSI' || r === 'HEAD_OF_PRODUCTION' || r === 'KADIV_PRODUKSI' || r === 'PRODUCTION_LEAD') {
+    return allRooms.filter(function(rm) { return rm.id !== 'OWNER'; });
   }
   var filtered = [allRooms[0]];
   var matched = allRooms.find(function(rm) { return rm.id === r; });
