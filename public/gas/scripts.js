@@ -1616,9 +1616,12 @@ function openDeadlineAlertsModal() {
   } else {
     rowsHtml = list.map(function(d) {
       var ordId = d.orderId || d.id || '';
-      var badge = d.isLate
-        ? '<span style="background:#fee2e2;color:#dc2626;font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;">TERLAMBAT</span>'
-        : '<span style="background:#fef3c7;color:#b45309;font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;">HARI INI</span>';
+      var dlMeta = getOrderDeadlineMeta_(d.deadline || '');
+      var badge = dlMeta.dlStr
+        ? dlMeta.badgeHtml
+        : (d.isLate
+            ? '<span style="background:#fee2e2;color:#dc2626;font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;">TERLAMBAT</span>'
+            : '<span style="background:#fef3c7;color:#b45309;font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;">HARI INI</span>');
       var detailBtn = ordId
         ? '<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:4px 8px;" onclick="closeModal();openOrderDetailModal(\'' + String(ordId).replace(/'/g, "\\'") + '\',\'' + String(d.nomorOrder || '').replace(/'/g, "\\'") + '\')">Detail</button>'
         : '';
@@ -3638,6 +3641,7 @@ function loadProductionWorksheetView(container) {
     '<div class="kpi-floor-grid" id="kpiFloorBox">' +
       '<div class="kpi-floor-card kpi-blue"><div class="kpi-floor-title">Memuat data...</div></div>' +
     '</div>' +
+    '<div id="wsDeadlineSubBar" style="display:none;margin:10px 0 6px;padding:9px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;"></div>' +
 
     // JUDUL TANGGAL OTOMATIS (CENTER, BOLD, WARNA MENYALA, UNDERLINE)
     '<div id="wsOnlineDateBanner" style="text-align:center;margin:14px 0 12px;">' +
@@ -3741,6 +3745,7 @@ function loadProductionWorksheetView(container) {
   var prevFloorPageSize = (window.floorFilter && window.floorFilter.pageSize) ? normalizeArteesPageSize(window.floorFilter.pageSize) : 25;
   window.floorFilter = {
     stage: 'all',
+    deadlineSub: 'all_urgent',
     date: 'today',
     customDate: '',
     customer: 'all',
@@ -3773,6 +3778,64 @@ function loadProductionWorksheetView(container) {
   });
 }
 
+function getOrderDeadlineMeta_(rawDeadline, refTodayStr) {
+  var dlStr = parseDateYMD(rawDeadline || '');
+  var todayStr = refTodayStr || getYMDOffset(0);
+  if (!dlStr || !/^\d{4}-\d{2}-\d{2}$/.test(dlStr)) {
+    return { dlStr: '', diffDays: null, bucket: 'none', shortDate: '-', label: 'Tanpa Deadline', badgeHtml: '' };
+  }
+  var pDl = dlStr.split('-');
+  var pTd = todayStr.split('-');
+  var dlUtc = Date.UTC(Number(pDl[0]), Number(pDl[1]) - 1, Number(pDl[2]));
+  var tdUtc = Date.UTC(Number(pTd[0]), Number(pTd[1]) - 1, Number(pTd[2]));
+  var diffDays = Math.round((dlUtc - tdUtc) / 86400000);
+  var months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  var shortDate = parseInt(pDl[2], 10) + ' ' + (months[Number(pDl[1]) - 1] || pDl[1]);
+
+  var bucket = 'normal';
+  var label = diffDays + ' hari lagi (' + shortDate + ')';
+  var bg = '#f1f5f9';
+  var fg = '#475569';
+  var border = '#cbd5e1';
+
+  if (diffDays <= -3) {
+    bucket = 'late3';
+    label = '🔴 TELAT ' + Math.abs(diffDays) + ' HARI • ' + shortDate;
+    bg = '#fef2f2';
+    fg = '#b91c1c';
+    border = '#fca5a5';
+  } else if (diffDays < 0) {
+    bucket = 'late1_2';
+    label = '🟠 TELAT ' + Math.abs(diffDays) + ' HARI • ' + shortDate;
+    bg = '#fff7ed';
+    fg = '#c2410c';
+    border = '#fdba74';
+  } else if (diffDays === 0) {
+    bucket = 'today';
+    label = '🟡 HARI INI (H-0) • ' + shortDate;
+    bg = '#fef3c7';
+    fg = '#b45309';
+    border = '#fcd34d';
+  } else if (diffDays === 1) {
+    bucket = 'soon';
+    label = '🔵 BESOK (1 HARI LAGI) • ' + shortDate;
+    bg = '#eff6ff';
+    fg = '#1d4ed8';
+    border = '#93c5fd';
+  } else if (diffDays <= 3) {
+    bucket = diffDays === 2 ? 'soon' : 'normal';
+    label = '🔵 ' + diffDays + ' HARI LAGI • ' + shortDate;
+    bg = '#eff6ff';
+    fg = '#1e40af';
+    border = '#bfdbfe';
+  } else {
+    label = '📅 ' + diffDays + ' hari lagi • ' + shortDate;
+  }
+
+  var badgeHtml = '<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:800;background:' + bg + ';color:' + fg + ';border:1px solid ' + border + ';line-height:1.3;">' + label + '</span>';
+  return { dlStr: dlStr, diffDays: diffDays, bucket: bucket, shortDate: shortDate, label: label, badgeHtml: badgeHtml };
+}
+
 function renderFloorKPI(k) {
   var box = document.getElementById('kpiFloorBox');
   if (!box || !k) return;
@@ -3787,8 +3850,14 @@ function renderFloorKPI(k) {
   var sKirimPcs = k.siapKirimPcs || 0;
   var dlOrd = k.deadlineOrders !== undefined ? k.deadlineOrders : 0;
   var dlPcs = k.deadlinePcs || 0;
+  var dlLate = k.dlLateOrders !== undefined ? k.dlLateOrders : dlOrd;
+  var dlLate3 = k.dlLate3Orders || 0;
+  var dlLate1_2 = k.dlLate1_2Orders || 0;
+  var dlToday = k.dlTodayOrders || 0;
+  var dlSoon = k.dlSoonOrders || 0;
 
   var curStage = (window.floorFilter && window.floorFilter.stage) ? window.floorFilter.stage : 'all';
+  var curDlSub = (window.floorFilter && window.floorFilter.deadlineSub) ? window.floorFilter.deadlineSub : 'all_urgent';
 
   box.innerHTML = 
     '<div class="kpi-floor-card kpi-blue clickable ' + (curStage === 'all' ? 'active' : '') + '" onclick="setFloorStageFilter(\'all\')" title="Klik untuk filter semua pesanan aktif">' +
@@ -3827,14 +3896,48 @@ function renderFloorKPI(k) {
       '<div class="kpi-floor-sub">Packing Polymailer • <em>Klik filter</em></div>' +
     '</div>' +
 
-    '<div class="kpi-floor-card kpi-amber clickable ' + (curStage === 'deadline' ? 'active' : '') + '" onclick="setFloorStageFilter(\'deadline\')" title="Klik untuk filter pesanan perhatian deadline">' +
+    '<div class="kpi-floor-card kpi-amber clickable ' + (curStage === 'deadline' ? 'active' : '') + '" onclick="setFloorStageFilter(\'deadline\')" title="Klik untuk filter & perinci pesanan perhatian deadline">' +
       '<div class="kpi-floor-header">' +
         '<span class="kpi-floor-title">PERHATIAN DEADLINE ' + (curStage === 'deadline' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
         '<span class="kpi-floor-badge" style="background:#fef3c7;color:#b45309;">DEADLINE</span>' +
       '</div>' +
       '<div class="kpi-floor-val" style="color:' + (dlOrd > 0 ? '#d97706' : '#16a34a') + ';">' + dlOrd + ' <small>Pesanan (' + dlPcs + ' Pcs)</small></div>' +
-      '<div class="kpi-floor-sub">Jatuh tempo hari ini / lewat • <em>Klik filter</em></div>' +
+      '<div class="kpi-floor-sub" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
+        '<span style="color:#dc2626;font-weight:700;">🔴 Telat: ' + dlLate + '</span>' +
+        '<span>•</span>' +
+        '<span style="color:#b45309;font-weight:700;">🟠 Hari Ini: ' + dlToday + '</span>' +
+        '<span>•</span>' +
+        '<span style="color:#1d4ed8;font-weight:700;">🔵 H+1..2: ' + dlSoon + '</span>' +
+      '</div>' +
     '</div>';
+
+  var subBar = document.getElementById('wsDeadlineSubBar');
+  if (subBar) {
+    if (curStage === 'deadline') {
+      subBar.style.display = 'block';
+      var pills = [
+        { id: 'all_urgent', lbl: '⚡ Semua Mendesak (' + dlOrd + ')', activeBg: '#d97706', bg: '#fff', fg: '#92400e', bd: '#fcd34d' },
+        { id: 'late3', lbl: '🔴 Telat ≥3 Hari (' + dlLate3 + ')', activeBg: '#dc2626', bg: '#fef2f2', fg: '#b91c1c', bd: '#fca5a5' },
+        { id: 'late1_2', lbl: '🟠 Telat 1–2 Hari (' + dlLate1_2 + ')', activeBg: '#ea580c', bg: '#fff7ed', fg: '#c2410c', bd: '#fdba74' },
+        { id: 'today', lbl: '🟡 Hari Ini / H-0 (' + dlToday + ')', activeBg: '#b45309', bg: '#fefce8', fg: '#a16207', bd: '#fde047' },
+        { id: 'soon', lbl: '🔵 Besok & 2 Hari Lagi (' + dlSoon + ')', activeBg: '#1d4ed8', bg: '#eff6ff', fg: '#1d4ed8', bd: '#93c5fd' }
+      ];
+      subBar.innerHTML =
+        '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">' +
+          '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+            '<span style="font-size:11px;font-weight:800;color:#92400e;margin-right:2px;">⏰ RINCIAN DEADLINE:</span>' +
+            pills.map(function(p) {
+              var isAct = curDlSub === p.id;
+              return '<button type="button" onclick="setFloorDeadlineSubFilter(\'' + p.id + '\')" style="border:1px solid ' + (isAct ? p.activeBg : p.bd) + ';background:' + (isAct ? p.activeBg : p.bg) + ';color:' + (isAct ? '#fff' : p.fg) + ';border-radius:999px;padding:4px 10px;font-size:11px;font-weight:800;cursor:pointer;transition:all 0.12s;">' + p.lbl + '</button>';
+            }).join('') +
+          '</div>' +
+          '<span style="font-size:10.5px;color:#78350f;font-weight:600;">Diurutkan dari yang paling terlambat</span>' +
+        '</div>';
+    } else {
+      subBar.style.display = 'none';
+      subBar.innerHTML = '';
+    }
+  }
 }
 
 function recalculateFloorKPIDynamically(sourceOrders) {
@@ -3899,15 +4002,36 @@ function recalculateFloorKPIDynamically(sourceOrders) {
   // Sinkronkan KPI PERHATIAN DEADLINE lintas semua tanggal & semua tipe (sama persis dengan Dashboard untuk semua role)
   dlOrd = 0;
   dlPcs = 0;
+  var dlLateOrders = 0;
+  var dlLate3Orders = 0;
+  var dlLate1_2Orders = 0;
+  var dlTodayOrders = 0;
+  var dlSoonOrders = 0;
   var allForDeadline = window.rawFloorOrders || orders;
   for (var di = 0; di < allForDeadline.length; di++) {
     var dOrd = allForDeadline[di];
     if (dOrd.statusOrder === 'Dibatalkan') continue;
-    if (dOrd.statusOrder === 'Dikirim' || dOrd.statusOrder === 'Selesai') continue;
-    var dStr = parseDateYMD(dOrd.deadline || '');
-    if (dStr && dStr <= todayStr) {
+    var dPcs = parseInt(dOrd.totalPcs, 10) || 1;
+    var dPackedAll = (dOrd.itemProgressSummary && dOrd.itemProgressSummary.hasProgress && dOrd.itemProgressSummary.packingCount >= dPcs && dPcs > 0);
+    if (dOrd.statusOrder === 'Dikirim' || dOrd.statusOrder === 'Selesai' || dPackedAll) continue;
+    var dm = getOrderDeadlineMeta_(dOrd.deadline || '', todayStr);
+    if (dm.diffDays === null) continue;
+    if (dm.diffDays <= -3) {
+      dlLate3Orders++;
+      dlLateOrders++;
       dlOrd++;
-      dlPcs += (parseInt(dOrd.totalPcs, 10) || 1);
+      dlPcs += dPcs;
+    } else if (dm.diffDays < 0) {
+      dlLate1_2Orders++;
+      dlLateOrders++;
+      dlOrd++;
+      dlPcs += dPcs;
+    } else if (dm.diffDays === 0) {
+      dlTodayOrders++;
+      dlOrd++;
+      dlPcs += dPcs;
+    } else if (dm.diffDays <= 2) {
+      dlSoonOrders++;
     }
   }
 
@@ -3923,7 +4047,12 @@ function recalculateFloorKPIDynamically(sourceOrders) {
     selesaiOrders: selOrd,
     selesaiPcs: selPcs,
     deadlineOrders: dlOrd,
-    deadlinePcs: dlPcs
+    deadlinePcs: dlPcs,
+    dlLateOrders: dlLateOrders,
+    dlLate3Orders: dlLate3Orders,
+    dlLate1_2Orders: dlLate1_2Orders,
+    dlTodayOrders: dlTodayOrders,
+    dlSoonOrders: dlSoonOrders
   };
 
   renderFloorKPI(window.rawFloorKPI);
@@ -4026,6 +4155,10 @@ function renderFloorCardsGrid(orders) {
           '<div class="floor-card-cust">' + ord.namaPelanggan + '</div>' +
           (ord.tipeOrder === 'Online' && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#ef4444;margin:2px 0 4px;">Penerima: ' + ord.akunToko + '</div>' : (ord.tipeOrder === 'Offline' && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#4338ca;margin:2px 0 4px;">PO: ' + ord.akunToko + '</div>' : '')) +
           '<div class="floor-card-desc">' + (itemDet.namaModel || 'Jersey Custom (' + ord.totalPcs + ' Item)') + '</div>' +
+          (function() {
+            var grpDl = getOrderDeadlineMeta_(ord.deadline || '');
+            return grpDl.badgeHtml ? '<div style="margin:2px 0 6px;">' + grpDl.badgeHtml + '</div>' : '';
+          })() +
 
           // Progress Bars Kuantitas
           '<div style="font-size:10px;margin:8px 0;background:#fff;padding:8px;border-radius:6px;border:1px solid #e2e8f0;">' +
@@ -4070,6 +4203,10 @@ function renderFloorCardsGrid(orders) {
           '<span>Ukuran: <strong>' + (itemDet.ukuran && itemDet.ukuran !== '{}' ? itemDet.ukuran : 'Standar') + '</strong></span>' +
           '<span class="floor-card-qty-badge">' + ord.totalPcs + ' Pcs</span>' +
         '</div>' +
+        (function() {
+          var sDl = getOrderDeadlineMeta_(ord.deadline || '');
+          return sDl.badgeHtml ? '<div style="margin:-2px 0 8px;">' + sDl.badgeHtml + '</div>' : '';
+        })() +
         (isMakloonOrd ? '<button type="button" class="btn btn-secondary btn-sm" style="width:100%;margin-bottom:8px;color:#0f766e;border-color:#99f6e4;background:#f0fdfa;font-weight:700;font-size:11px;" onclick="openOrderJobsheetPDF(\'' + ord.orderId + '\')">📄 Buka Jobsheet PDF</button>' : '') +
 
         // Cream Nameset Box (disembunyikan khusus Order Online jika tidak diisi nameset)
@@ -4346,6 +4483,7 @@ function setFloorStageFilter(stage) {
   } else {
     window.floorFilter.stage = stage;
     if (stage === 'deadline') {
+      window.floorFilter.deadlineSub = window.floorFilter.deadlineSub || 'all_urgent';
       window.floorFilter.date = 'all';
       window.floorFilter.type = 'all';
       var fDateEl = document.getElementById('floorDateSelect');
@@ -4354,6 +4492,21 @@ function setFloorStageFilter(stage) {
       if (fTypeEl) fTypeEl.value = 'all';
     }
   }
+  window.floorFilter.page = 1;
+  if (window.rawFloorKPI) renderFloorKPI(window.rawFloorKPI);
+  applyFloorFilters();
+}
+
+function setFloorDeadlineSubFilter(subKey) {
+  if (!window.floorFilter) window.floorFilter = {};
+  window.floorFilter.stage = 'deadline';
+  window.floorFilter.deadlineSub = subKey || 'all_urgent';
+  window.floorFilter.date = 'all';
+  window.floorFilter.type = 'all';
+  var fDateEl = document.getElementById('floorDateSelect');
+  var fTypeEl = document.getElementById('floorTypeSelect');
+  if (fDateEl) fDateEl.value = 'all';
+  if (fTypeEl) fTypeEl.value = 'all';
   window.floorFilter.page = 1;
   if (window.rawFloorKPI) renderFloorKPI(window.rawFloorKPI);
   applyFloorFilters();
@@ -4431,6 +4584,7 @@ function handleFloorSearch() {
 function resetAllFloorFilters() {
   window.floorFilter = {
     stage: 'all',
+    deadlineSub: 'all_urgent',
     date: 'today',
     customDate: '',
     customer: 'all',
@@ -4608,8 +4762,14 @@ function applyFloorFilters() {
     } else if (f.stage === 'selesai') {
       if (!isShipped) return false;
     } else if (f.stage === 'deadline') {
-      var dlStr = parseDateYMD(o.deadline || '');
-      if (isShipped || !dlStr || dlStr > todayStr) return false;
+      var dlMetaF = getOrderDeadlineMeta_(o.deadline || '', todayStr);
+      if (isShipped || dlMetaF.diffDays === null) return false;
+      var dlSub = f.deadlineSub || 'all_urgent';
+      if (dlSub === 'late3' && !(dlMetaF.diffDays <= -3)) return false;
+      else if (dlSub === 'late1_2' && !(dlMetaF.diffDays < 0 && dlMetaF.diffDays > -3)) return false;
+      else if (dlSub === 'today' && dlMetaF.diffDays !== 0) return false;
+      else if (dlSub === 'soon' && !(dlMetaF.diffDays >= 1 && dlMetaF.diffDays <= 2)) return false;
+      else if (dlSub === 'all_urgent' && !(dlMetaF.diffDays <= 0)) return false;
     }
 
     // 2. CUSTOMER FILTER (Sesuai tanggal aktif)
@@ -4635,6 +4795,17 @@ function applyFloorFilters() {
 
     return true;
   });
+
+  if (f.stage === 'deadline') {
+    filtered.sort(function(a, b) {
+      var mA = getOrderDeadlineMeta_(a.deadline || '', todayStr);
+      var mB = getOrderDeadlineMeta_(b.deadline || '', todayStr);
+      var dA = mA.diffDays === null ? 9999 : mA.diffDays;
+      var dB = mB.diffDays === null ? 9999 : mB.diffDays;
+      if (dA !== dB) return dA - dB;
+      return String(a.nomorOrder || '').localeCompare(String(b.nomorOrder || ''));
+    });
+  }
 
   var floorSlice = getClientPageSlice(filtered, f);
   window.floorFilter = f;
@@ -19411,13 +19582,16 @@ function renderProductionDashboardQueue(res) {
     '<th>Order &amp; Channel</th><th>Pelanggan / PO</th><th>Qty</th><th>Deadline</th><th>Progres Produksi</th><th>Aksi Cepat</th>' +
   '</tr></thead><tbody>' +
     list.slice(0, 60).map(function(o) {
-      var dlBadge = o.deadlineStatus === 'late'
-        ? '<span class="status-pill" style="background:#fee2e2;color:#dc2626;font-weight:800;">🔴 TERLAMBAT (' + o.deadline + ')</span>'
-        : (o.deadlineStatus === 'today'
-            ? '<span class="status-pill" style="background:#ffedd5;color:#c2410c;font-weight:800;">🟠 HARI INI (' + o.deadline + ')</span>'
-            : (o.deadlineStatus === 'soon'
-                ? '<span class="status-pill" style="background:#fef9c3;color:#854d0e;font-weight:700;">🟡 ' + o.deadline + '</span>'
-                : '<span style="color:var(--text-muted);">' + o.deadline + '</span>'));
+      var dlMetaQ = getOrderDeadlineMeta_(o.deadline || '');
+      var dlBadge = dlMetaQ.dlStr
+        ? dlMetaQ.badgeHtml
+        : (o.deadlineStatus === 'late'
+            ? '<span class="status-pill" style="background:#fee2e2;color:#dc2626;font-weight:800;">🔴 TERLAMBAT (' + o.deadline + ')</span>'
+            : (o.deadlineStatus === 'today'
+                ? '<span class="status-pill" style="background:#ffedd5;color:#c2410c;font-weight:800;">🟠 HARI INI (' + o.deadline + ')</span>'
+                : (o.deadlineStatus === 'soon'
+                    ? '<span class="status-pill" style="background:#fef9c3;color:#854d0e;font-weight:700;">🟡 ' + o.deadline + '</span>'
+                    : '<span style="color:var(--text-muted);">' + o.deadline + '</span>')));
       return '<tr>' +
         '<td class="cell-highlight"><strong>' + escExcelHtml_(o.nomorOrder) + '</strong><div><span class="status-pill neutral" style="font-size:10px;">' + escExcelHtml_(o.tipeOrder) + '</span></div></td>' +
         '<td><strong>' + escExcelHtml_(o.namaPelanggan) + '</strong>' + (o.akunToko && o.akunToko !== '-' ? ('<div style="font-size:10.5px;color:#4338ca;">' + escExcelHtml_(o.akunToko) + '</div>') : '') + '</td>' +
