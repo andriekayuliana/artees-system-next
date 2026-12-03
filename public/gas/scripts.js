@@ -4320,6 +4320,9 @@ function renderFloorCardsGrid(orders) {
           : '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#f1f5f9;color:#94a3b8;font-size:9px;text-align:center;">Belum<br>Foto</div>';
       };
 
+      var grpModelText = (itemDet.namaModel || 'Jersey Custom (' + ord.totalPcs + ' Item)') + ((ord.allItems && ord.allItems.length > 1) ? (' (+' + (ord.allItems.length - 1) + ')') : '');
+      var grpMpNo = (ord.nomorMarketplace && ord.nomorMarketplace !== '-') ? String(ord.nomorMarketplace).trim() : '';
+
       html += 
         '<div class="floor-card" style="border:2px solid #c7d2fe;background:#fbfbfe;">' +
           '<div class="floor-card-img-box">' +
@@ -4328,12 +4331,16 @@ function renderFloorCardsGrid(orders) {
             '<button class="btn-card-zoom" onclick="openOrderDetailModal(\'' + ord.orderId + '\', \'' + ord.nomorOrder + '\')">👁 Detail</button>' +
           '</div>' +
           '<div class="floor-card-meta">' +
-            '<span class="floor-card-code">' + ord.nomorOrder + '</span>' +
+            (isOnlineOrd
+              ? '<span class="floor-card-code" style="color:#dc2626;" title="' + escExcelHtml_(grpModelText) + '">' + escExcelHtml_(grpModelText) + '</span>'
+              : '<span class="floor-card-code">' + ord.nomorOrder + '</span>') +
             '<span class="floor-card-badge" style="background:#e0e7ff;color:#4338ca;font-weight:700;">Group Order</span>' +
           '</div>' +
           '<div class="floor-card-cust">' + ord.namaPelanggan + '</div>' +
-          (ord.tipeOrder === 'Online' && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#ef4444;margin:2px 0 4px;">Penerima: ' + ord.akunToko + '</div>' : (ord.tipeOrder === 'Offline' && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#4338ca;margin:2px 0 4px;">PO: ' + ord.akunToko + '</div>' : '')) +
-          '<div class="floor-card-desc">' + (itemDet.namaModel || 'Jersey Custom (' + ord.totalPcs + ' Item)') + '</div>' +
+          (isOnlineOrd && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#ef4444;margin:2px 0 4px;">Penerima: ' + ord.akunToko + '</div>' : (ord.tipeOrder === 'Offline' && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#4338ca;margin:2px 0 4px;">PO: ' + ord.akunToko + '</div>' : '')) +
+          (isOnlineOrd
+            ? (grpMpNo ? '<div class="floor-card-desc" title="No. Pesanan: ' + escExcelHtml_(grpMpNo) + '">' + escExcelHtml_(grpMpNo) + '</div>' : '')
+            : '<div class="floor-card-desc">' + escExcelHtml_(grpModelText) + '</div>') +
           (function() {
             var grpDl = getOrderDeadlineMeta_(ord.deadline || '');
             return grpDl.badgeHtml ? '<div style="margin:2px 0 6px;">' + grpDl.badgeHtml + '</div>' : '';
@@ -4357,6 +4364,9 @@ function renderFloorCardsGrid(orders) {
     }
 
     // Normal 1-Pcs / Regular Order Card
+    var regModelText = itemDet.namaModel || 'Jersey Custom';
+    var regMpNo = (ord.nomorMarketplace && ord.nomorMarketplace !== '-') ? String(ord.nomorMarketplace).trim() : '';
+    var regSizeText = (itemDet.ukuran && itemDet.ukuran !== '{}' ? itemDet.ukuran : 'Standar');
     html += 
       '<div class="floor-card">' +
         '<div class="floor-card-img-box">' +
@@ -4365,15 +4375,19 @@ function renderFloorCardsGrid(orders) {
           (photoUrl ? '<button class="btn-card-zoom" onclick="openLightbox(\'' + photoUrl + '\', \'Jersey ' + ord.nomorOrder + '\')">🔍 Zoom</button>' : '<button class="btn-card-zoom" onclick="openOrderDetailModal(\'' + ord.orderId + '\', \'' + ord.nomorOrder + '\')">👁 Detail</button>') +
         '</div>' +
         '<div class="floor-card-meta">' +
-          '<span class="floor-card-code">' + ord.nomorOrder + '</span>' +
+          (isOnlineOrd
+            ? '<span class="floor-card-code" style="color:#dc2626;" title="' + escExcelHtml_(regModelText) + '">' + escExcelHtml_(regModelText) + '</span>'
+            : '<span class="floor-card-code">' + ord.nomorOrder + '</span>') +
           '<span class="floor-card-badge">' + (ord.statusOrder || 'Siap Produksi') + '</span>' +
         '</div>' +
         '<div class="floor-card-cust">' + ord.namaPelanggan + '</div>' +
-        (ord.tipeOrder === 'Online' && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#ef4444;margin:2px 0 4px;">Penerima: ' + ord.akunToko + '</div>' : ((ord.tipeOrder === 'Offline' || isMakloonOrd) && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#4338ca;margin:2px 0 4px;">PO: ' + ord.akunToko + '</div>' : '')) +
-        '<div class="floor-card-desc">' + (isMakloonOrd ? ('<span style="display:inline-block;padding:2px 6px;border-radius:4px;background:#fff7ed;color:#c2410c;font-weight:700;font-size:10px;margin-right:4px;">' + (ord.jenisPesanan || 'Print + Press') + '</span>') : '') + (itemDet.namaModel || 'Jersey Custom') + (isMakloonOrd && itemDet.materialKain && itemDet.materialKain !== '-' ? (' • <span style="color:#0f766e;font-weight:700;">' + itemDet.materialKain + '</span>') : '') + (isMakloonOrd && ord.allItems && ord.allItems.length > 1 ? (' +' + (ord.allItems.length - 1) + ' item') : '') + '</div>' +
+        (isOnlineOrd && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#ef4444;margin:2px 0 4px;">Penerima: ' + ord.akunToko + '</div>' : ((ord.tipeOrder === 'Offline' || isMakloonOrd) && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#4338ca;margin:2px 0 4px;">PO: ' + ord.akunToko + '</div>' : '')) +
+        (isOnlineOrd
+          ? (regMpNo ? '<div class="floor-card-desc" title="No. Pesanan: ' + escExcelHtml_(regMpNo) + '">' + escExcelHtml_(regMpNo) + '</div>' : '')
+          : ('<div class="floor-card-desc">' + (isMakloonOrd ? ('<span style="display:inline-block;padding:2px 6px;border-radius:4px;background:#fff7ed;color:#c2410c;font-weight:700;font-size:10px;margin-right:4px;">' + (ord.jenisPesanan || 'Print + Press') + '</span>') : '') + escExcelHtml_(regModelText) + (isMakloonOrd && itemDet.materialKain && itemDet.materialKain !== '-' ? (' • <span style="color:#0f766e;font-weight:700;">' + itemDet.materialKain + '</span>') : '') + (isMakloonOrd && ord.allItems && ord.allItems.length > 1 ? (' +' + (ord.allItems.length - 1) + ' item') : '') + '</div>')) +
         (isMakloonOrd ? ('<div style="margin:4px 0 6px;">' + buildMakloonBahanBadgeHtml_(ord) + '</div>') : '') +
         '<div class="floor-card-specs">' +
-          '<span>Ukuran: <strong>' + (itemDet.ukuran && itemDet.ukuran !== '{}' ? itemDet.ukuran : 'Standar') + '</strong></span>' +
+          '<span>Ukuran: <strong style="' + (isOnlineOrd ? 'color:#dc2626;font-size:14px;font-weight:800;' : '') + '">' + escExcelHtml_(regSizeText) + '</strong></span>' +
           '<span class="floor-card-qty-badge">' + ord.totalPcs + ' Pcs</span>' +
         '</div>' +
         (function() {
