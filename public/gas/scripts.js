@@ -10282,6 +10282,9 @@ function openOrderModal(tipeOrder, editData) {
   var isOnline = (tipeOrder === 'Online');
   var isMakloon = (tipeOrder === 'Makloon');
   window.currentOrderTipe = tipeOrder || (editOrd && editOrd.tipeOrder) || 'Online';
+  window.currentMakloonExtraPhotos = (isMakloon && isEditMode && Array.isArray(editData.makloonExtraPhotos))
+    ? JSON.parse(JSON.stringify(editData.makloonExtraPhotos))
+    : [];
   var today = new Date().toISOString().split('T')[0];
 
   var validInitModels = (!isMakloon && typeof getPricelistModels === 'function') ? getPricelistModels() : [];
@@ -10493,6 +10496,7 @@ function openOrderModal(tipeOrder, editData) {
             '</div>' +
 
             '<div id="orderItemsContainer"></div>' +
+            (isMakloon ? '<div id="makloonExtraPhotosWrap" style="margin-top:12px;"></div>' : '') +
           '</div>' +
 
           // 3. KALKULASI TOTAL TAGIHAN
@@ -10606,6 +10610,77 @@ function openOrderModal(tipeOrder, editData) {
   }
 
   renderOrderItemsList();
+  if (isMakloon && typeof renderMakloonExtraPhotosForm_ === 'function') {
+    renderMakloonExtraPhotosForm_();
+  }
+}
+
+function renderMakloonExtraPhotosForm_() {
+  var wrap = document.getElementById('makloonExtraPhotosWrap');
+  if (!wrap) return;
+  var list = window.currentMakloonExtraPhotos || [];
+  wrap.innerHTML =
+    '<div style="background:#f8fafc;border:1px dashed #94a3b8;border-radius:10px;padding:12px 14px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:' + (list.length > 0 ? '10px' : '0') + ';">' +
+        '<div>' +
+          '<strong style="font-size:12px;color:#0f172a;">🖼️ Gambar Panel &amp; Aplikasi Tambahan (Khusus Makloon Sublim • Bebas Tambah)</strong>' +
+          '<div style="font-size:11px;color:var(--text-muted);">Tambahkan foto manual bila banyak panel aplikasi (Panel Lengan, List, Logo Sponsor, dll)</div>' +
+        '</div>' +
+        '<div>' +
+          '<input type="file" id="inputMakloonExtraPhotos" accept="image/*" multiple style="display:none;" onchange="handleMakloonExtraPhotoUpload_(this)">' +
+          '<button type="button" class="btn btn-secondary btn-sm" style="color:#0f766e;border-color:#5eead4;background:#f0fdfa;font-weight:700;" onclick="document.getElementById(\'inputMakloonExtraPhotos\').click()">➕ Tambah Gambar Panel</button>' +
+        '</div>' +
+      '</div>' +
+      (list.length > 0
+        ? '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;">' +
+            list.map(function(ep, idx) {
+              return '<div style="background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;">' +
+                '<div style="position:relative;height:95px;background:#f1f5f9;border-radius:6px;overflow:hidden;display:flex;align-items:center;justify-content:center;">' +
+                  '<img src="' + escExcelHtml_(ep.url) + '" style="max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in;" onclick="openLightbox(\'' + escExcelHtml_(ep.url) + '\', \'' + escExcelHtml_(ep.label || ('Panel #' + (idx + 1))) + '\')">' +
+                  '<button type="button" onclick="removeMakloonExtraPhoto_(' + idx + ')" title="Hapus gambar" style="position:absolute;top:4px;right:4px;background:rgba(220,38,38,0.9);color:#fff;border:none;border-radius:50%;width:20px;height:20px;font-size:11px;cursor:pointer;line-height:20px;text-align:center;">✕</button>' +
+                '</div>' +
+                '<input type="text" class="input-control" style="font-size:11px;padding:4px 6px;" value="' + escExcelHtml_(ep.label || '') + '" placeholder="Label panel (mis: Lengan)" oninput="updateMakloonExtraPhotoLabel_(' + idx + ', this.value)">' +
+              '</div>';
+            }).join('') +
+          '</div>'
+        : '') +
+    '</div>';
+}
+
+function handleMakloonExtraPhotoUpload_(inputEl) {
+  var files = inputEl && inputEl.files ? Array.prototype.slice.call(inputEl.files) : [];
+  if (!files.length) return;
+  if (!Array.isArray(window.currentMakloonExtraPhotos)) window.currentMakloonExtraPhotos = [];
+  var pending = files.length;
+  files.forEach(function(file) {
+    var reader = new FileReader();
+    reader.onload = function(ev) {
+      compressOrderPhotoDataUrl_(ev.target.result, function(compressed) {
+        var cleanName = String(file.name || '').replace(/\.[^/.]+$/, '').slice(0, 36);
+        var nextIdx = window.currentMakloonExtraPhotos.length + 1;
+        window.currentMakloonExtraPhotos.push({
+          id: 'TMP-' + Date.now() + '-' + nextIdx,
+          label: cleanName || ('Panel #' + nextIdx),
+          url: compressed
+        });
+        pending--;
+        if (pending <= 0) renderMakloonExtraPhotosForm_();
+      });
+    };
+    reader.readAsDataURL(file);
+  });
+  inputEl.value = '';
+}
+
+function updateMakloonExtraPhotoLabel_(idx, val) {
+  if (!window.currentMakloonExtraPhotos || !window.currentMakloonExtraPhotos[idx]) return;
+  window.currentMakloonExtraPhotos[idx].label = val;
+}
+
+function removeMakloonExtraPhoto_(idx) {
+  if (!window.currentMakloonExtraPhotos) return;
+  window.currentMakloonExtraPhotos.splice(idx, 1);
+  renderMakloonExtraPhotosForm_();
 }
 
 function getPricelistModels() {
@@ -11564,6 +11639,7 @@ function handleSaveOrder(e, tipeOrder, editOrderId) {
     catatan: catatanSummary.length > 0 ? catatanSummary.join(' | ') : '-',
     items: itemsPayload,
     namesets: namesetsPayload,
+    makloonExtraPhotos: isMakloonSave ? (window.currentMakloonExtraPhotos || []) : undefined,
     fotoDepanBase64: itemsPayload.length > 0 ? itemsPayload[0].fotoDepanBase64 : '',
     fotoBelakangBase64: itemsPayload.length > 0 ? itemsPayload[0].fotoBelakangBase64 : ''
   };
@@ -18417,13 +18493,20 @@ function openMakloonJobsheetPage(orderId, returnTab) {
   });
 }
 
+function parseMakloonItemKomponenList_(catatanItem) {
+  var defaults = ['Badan Depan', 'Belakang', 'Tangan', 'Kerah', 'Aplikasi'];
+  var m = String(catatanItem || '').match(/\[Komponen:\s*([^\]]+)\]/i);
+  if (!m) return defaults;
+  var list = m[1].split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+  return list.length > 0 ? list : defaults;
+}
+
 function buildMakloonJobsheetUnitRows_(res) {
   var items = (res && res.items) || [];
   var namesets = (res && res.namesets) || [];
   var rows = [];
   var globalNo = 0;
 
-  // Map namesets by itemId if available
   var nsByItem = {};
   namesets.forEach(function(n) {
     var iid = n.itemId && n.itemId !== '-' ? n.itemId : '__orphan';
@@ -18437,6 +18520,7 @@ function buildMakloonJobsheetUnitRows_(res) {
     var states = Array.isArray(it.unitStates) ? it.unitStates : [];
     var sz = (it.sizeBreakdown && it.sizeBreakdown.ukuran) ? it.sizeBreakdown.ukuran : (it.ukuran && it.ukuran !== '{}' ? it.ukuran : 'Standar');
     var itemNsList = nsByItem[it.itemId] || [];
+    var itemKomps = parseMakloonItemKomponenList_(it.catatanItem);
 
     for (var u = 0; u < qty; u++) {
       globalNo++;
@@ -18449,6 +18533,14 @@ function buildMakloonJobsheetUnitRows_(res) {
       var noPgg = (matchedNs && matchedNs.nomorPunggung) ? matchedNs.nomorPunggung : '-';
       var ketRaw = String((matchedNs && matchedNs.keterangan && matchedNs.keterangan !== '-') ? matchedNs.keterangan : (it.catatanItem || '-')).replace(/\[[SQP]:OK\]/g, '').trim() || '-';
 
+      var pObj = sp.parts || {};
+      var subPartMap = {};
+      var qcPartMap = {};
+      itemKomps.forEach(function(kp) {
+        subPartMap[kp] = !!(pObj.sublim && pObj.sublim[kp]) || (!!sp.sublim && (!pObj.sublim));
+        qcPartMap[kp] = !!(pObj.qc && pObj.qc[kp]) || (!!sp.qc && (!pObj.qc));
+      });
+
       rows.push({
         noUrut: globalNo,
         itemId: it.itemId,
@@ -18458,6 +18550,9 @@ function buildMakloonJobsheetUnitRows_(res) {
         ukuran: (matchedNs && matchedNs.ukuran) ? matchedNs.ukuran : sz,
         materialKain: it.materialKain || '-',
         keterangan: ketRaw,
+        komponenList: itemKomps,
+        sublimParts: subPartMap,
+        qcParts: qcPartMap,
         stepSublim: !!sp.sublim,
         stepQc: !!sp.qc
       });
@@ -18466,36 +18561,7 @@ function buildMakloonJobsheetUnitRows_(res) {
   return rows;
 }
 
-function toggleMakloonJsPart_(stageKey, partName, btnEl) {
-  var res = window._activeMakloonJobsheet;
-  if (!res || !res.order) return;
-  var perms = getStagePermissions();
-  if ((stageKey === 'print' && !perms.canSublim) || (stageKey === 'qc' && !perms.canQc)) {
-    showToast('Akses ditolak: Khusus operator bagian terkait.', 'error');
-    return;
-  }
-  if (!res.makloonParts) res.makloonParts = { print: {}, qc: {} };
-  if (!res.makloonParts[stageKey]) res.makloonParts[stageKey] = {};
-  var prevVal = !!res.makloonParts[stageKey][partName];
-  var nextVal = !prevVal;
-  res.makloonParts[stageKey][partName] = nextVal;
-  renderMakloonJobsheetPage_();
-
-  callBackend('apiToggleMakloonPartFlag', {
-    orderId: res.order.orderId,
-    stage: stageKey,
-    part: partName,
-    done: nextVal
-  }).then(function(r) {
-    if (r && r.message) showToast(r.message, 'success');
-  }).catch(function(err) {
-    res.makloonParts[stageKey][partName] = prevVal;
-    renderMakloonJobsheetPage_();
-    showToast('Gagal menyimpan komponen: ' + (err.message || err), 'error');
-  });
-}
-
-function toggleMakloonJsUnit_(itemId, unitIndex, stageKey) {
+function toggleMakloonJsUnitPart_(itemId, unitIndex, stageKey, partName) {
   var res = window._activeMakloonJobsheet;
   if (!res || !res.order) return;
   var perms = getStagePermissions();
@@ -18507,14 +18573,24 @@ function toggleMakloonJsUnit_(itemId, unitIndex, stageKey) {
   if (!itm) return;
   if (!Array.isArray(itm.unitStates) || !itm.unitStates[unitIndex]) return;
   var stObj = itm.unitStates[unitIndex].stageProgress;
-  var prevVal = !!stObj[stageKey];
-  var nextVal = !prevVal;
-  stObj[stageKey] = nextVal;
+  if (!stObj.parts) stObj.parts = {};
+  var komps = parseMakloonItemKomponenList_(itm.catatanItem);
+  if (!stObj.parts[stageKey]) {
+    stObj.parts[stageKey] = {};
+    if (stObj[stageKey]) {
+      komps.forEach(function(k) { stObj.parts[stageKey][k] = true; });
+    }
+  }
+  var prevPartVal = !!stObj.parts[stageKey][partName];
+  var nextPartVal = !prevPartVal;
+  if (nextPartVal) stObj.parts[stageKey][partName] = true;
+  else delete stObj.parts[stageKey][partName];
+  stObj[stageKey] = komps.length > 0 && komps.every(function(k) { return !!stObj.parts[stageKey][k]; });
 
-  var allRowsBeforeDone = buildMakloonJobsheetUnitRows_(res);
-  var qcDoneCount = allRowsBeforeDone.filter(function(r) { return r.stepQc; }).length;
+  var allRowsCheck = buildMakloonJobsheetUnitRows_(res);
+  var qcDoneCount = allRowsCheck.filter(function(r) { return r.stepQc; }).length;
   if (stageKey === 'qc') {
-    res.order.statusOrder = (allRowsBeforeDone.length > 0 && qcDoneCount >= allRowsBeforeDone.length) ? 'Selesai' : 'Diproses';
+    res.order.statusOrder = (allRowsCheck.length > 0 && qcDoneCount >= allRowsCheck.length) ? 'Selesai' : 'Diproses';
   }
   renderMakloonJobsheetPage_();
 
@@ -18524,7 +18600,8 @@ function toggleMakloonJsUnit_(itemId, unitIndex, stageKey) {
     itemId: itemId,
     unitIndex: unitIndex,
     stage: stageKey,
-    active: nextVal
+    part: partName,
+    active: nextPartVal
   }).then(function(r) {
     if (r && r.nextStatusOrder) {
       res.order.statusOrder = r.nextStatusOrder;
@@ -18534,9 +18611,11 @@ function toggleMakloonJsUnit_(itemId, unitIndex, stageKey) {
       showToast('✅ QC selesai 100%! Order Makloon otomatis ditandai Selesai.', 'success');
     }
   }).catch(function(err) {
-    stObj[stageKey] = prevVal;
+    if (prevPartVal) stObj.parts[stageKey][partName] = true;
+    else delete stObj.parts[stageKey][partName];
+    stObj[stageKey] = komps.length > 0 && komps.every(function(k) { return !!stObj.parts[stageKey][k]; });
     renderMakloonJobsheetPage_();
-    showToast('Gagal menyimpan progress: ' + (err.message || err), 'error');
+    showToast('Gagal menyimpan status komponen: ' + (err.message || err), 'error');
   });
 }
 
@@ -18692,22 +18771,25 @@ function renderMakloonJobsheetPage_() {
       '</div>';
   }
 
+  var extraPhotos = Array.isArray(res.makloonExtraPhotos) ? res.makloonExtraPhotos : [];
+  var colKompKeys = ['Badan Depan', 'Belakang', 'Tangan', 'Kerah', 'Aplikasi'];
+
   container.innerHTML =
-    // TOP NAVIGATION BAR (FULL PAGE, BUKAN POP-UP)
-    '<div class="content-card" style="margin-bottom:16px;padding:14px 18px;background:linear-gradient(135deg,#0f172a,#1e293b);color:#fff;">' +
+    // TOP NAVIGATION BAR (NON-.content-card DARK HEADER AGAR TULISAN TERLIHAT JELAS)
+    '<div style="margin-bottom:16px;padding:15px 18px;border-radius:16px;background:linear-gradient(135deg,#0f172a,#1e293b);color:#ffffff;box-shadow:0 10px 26px rgba(15,23,42,0.16);">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">' +
         '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">' +
-          '<button type="button" class="btn btn-secondary btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border:1px solid rgba(255,255,255,0.28);font-weight:700;" onclick="exitMakloonJobsheetPage_()">← Kembali</button>' +
+          '<button type="button" class="btn btn-sm" style="background:rgba(255,255,255,0.16);color:#ffffff;border:1px solid rgba(255,255,255,0.32);font-weight:700;" onclick="exitMakloonJobsheetPage_()">← Kembali</button>' +
           '<div>' +
             '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
               '<span style="font-size:10px;letter-spacing:1px;font-weight:800;color:#38bdf8;text-transform:uppercase;">LEMBAR KERJA JOBSHEET MAKLOON (SUBLIM &amp; QC)</span>' +
-              '<span class="status-pill" style="background:' + (ord.statusOrder === 'Selesai' ? '#16a34a;color:#fff' : '#f59e0b;color:#0f172a') + ';font-weight:800;">' + escExcelHtml_(ord.statusOrder || 'Diproses') + '</span>' +
+              '<span class="status-pill" style="background:' + (ord.statusOrder === 'Selesai' ? '#16a34a;color:#ffffff' : '#f59e0b;color:#0f172a') + ';font-weight:800;">' + escExcelHtml_(ord.statusOrder || 'Diproses') + '</span>' +
             '</div>' +
-            '<h2 style="margin:2px 0 0;font-size:19px;font-weight:900;color:#fff;">' + escExcelHtml_(ord.nomorOrder) + ' • ' + escExcelHtml_(ord.namaPelanggan) + (ord.akunToko && ord.akunToko !== '-' ? (' <span style="font-size:13px;color:#38bdf8;">(PO: ' + escExcelHtml_(ord.akunToko) + ')</span>') : '') + '</h2>' +
+            '<h2 style="margin:3px 0 0;font-size:19px;font-weight:900;color:#ffffff;">' + escExcelHtml_(ord.nomorOrder) + ' • ' + escExcelHtml_(ord.namaPelanggan) + (ord.akunToko && ord.akunToko !== '-' ? (' <span style="font-size:13px;color:#38bdf8;">(PO: ' + escExcelHtml_(ord.akunToko) + ')</span>') : '') + '</h2>' +
           '</div>' +
         '</div>' +
         '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-          '<button type="button" class="btn btn-secondary btn-sm" style="background:#fff;color:#0f172a;font-weight:700;" onclick="openOrderJobsheetPDF(\'' + escExcelHtml_(ord.orderId) + '\')">💾 Cetak / Simpan PDF</button>' +
+          '<button type="button" class="btn btn-sm" style="background:#ffffff;color:#0f172a;font-weight:800;border:none;" onclick="openOrderJobsheetPDF(\'' + escExcelHtml_(ord.orderId) + '\')">💾 Cetak / Simpan PDF</button>' +
         '</div>' +
       '</div>' +
     '</div>' +
@@ -18724,7 +18806,7 @@ function renderMakloonJobsheetPage_() {
 
     kainPanelHtml +
 
-    // 01. GALERI REFERENSI DESAIN 4 SISI
+    // 01. GALERI REFERENSI DESAIN 4 SISI + PANEL APLIKASI TAMBAHAN
     '<div class="content-card" style="margin-bottom:16px;padding:16px;">' +
       '<div style="font-size:12px;font-weight:900;letter-spacing:0.6px;color:#0f172a;margin-bottom:10px;text-transform:uppercase;">01. Visual Design Reference (Klik Foto untuk Zoom)</div>' +
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">' +
@@ -18733,6 +18815,16 @@ function renderMakloonJobsheetPage_() {
         renderJsPhotoBox(fKerah, 'C. Collar Detail (Kerah)') +
         renderJsPhotoBox(fBawah, 'D. Bottom / Shorts (Bawah)') +
       '</div>' +
+      (extraPhotos.length > 0
+        ? '<div style="margin-top:12px;padding-top:12px;border-top:1px dashed #cbd5e1;">' +
+            '<div style="font-size:11px;font-weight:800;color:#0f766e;margin-bottom:8px;text-transform:uppercase;">🧩 Panel &amp; Aplikasi Tambahan (' + extraPhotos.length + ' Gambar)</div>' +
+            '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;">' +
+              extraPhotos.map(function(ep, eIdx) {
+                return renderJsPhotoBox(ep.url, ep.label || ('Panel #' + (eIdx + 1)));
+              }).join('') +
+            '</div>' +
+          '</div>'
+        : '') +
     '</div>' +
 
     // 02 & 03. SIZE MATRIX + RINCIAN SETELAN
@@ -18760,48 +18852,16 @@ function renderMakloonJobsheetPage_() {
       '</div>' +
     '</div>' +
 
-    // 04A. CHECKLIST KOMPONEN POLA (SUBLIM & QC PRESS - TANPA CUTTING/PACKING)
-    '<div class="content-card" style="margin-bottom:16px;padding:16px;">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">' +
-        '<div>' +
-          '<h3 style="margin:0;font-size:14px;font-weight:800;">04A. Checklist Komponen Pola Makloon (Print/Sublim &amp; QC Press)</h3>' +
-          '<small style="color:var(--text-muted);">Tandai per komponen pola yang sudah beres Print/Sublim dan QC Press • Tanpa Packing</small>' +
-        '</div>' +
-      '</div>' +
-      '<div class="table-responsive"><table class="checklist-table"><thead><tr>' +
-        '<th>KOMPONEN POLA</th>' +
-        '<th style="text-align:center;">🖨️ PRINT / SUBLIM</th>' +
-        '<th style="text-align:center;">🔍 QC / PRESS</th>' +
-      '</tr></thead><tbody>' +
-        compList.map(function(cp) {
-          var isPrintOn = !!(partsState.print && partsState.print[cp]);
-          var isQcOn = !!(partsState.qc && partsState.qc[cp]);
-          var safeCp = cp.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-          return '<tr>' +
-            '<td><strong>' + escExcelHtml_(cp) + '</strong></td>' +
-            '<td style="text-align:center;">' +
-              '<button type="button" class="btn-step-toggle ' + (isPrintOn ? 'done-sublim' : '') + '" ' +
-                (perms.canSublim ? 'onclick="toggleMakloonJsPart_(\'print\', \'' + safeCp + '\', this)"' : lockJsAttr) + '>' +
-                (isPrintOn ? '✔ PRINT / SUBLIM OK' : '○ Tandai Sublim') +
-              '</button>' +
-            '</td>' +
-            '<td style="text-align:center;">' +
-              '<button type="button" class="btn-step-toggle ' + (isQcOn ? 'done-qc' : '') + '" ' +
-                (perms.canQc ? 'onclick="toggleMakloonJsPart_(\'qc\', \'' + safeCp + '\', this)"' : lockJsAttr) + '>' +
-                (isQcOn ? '✔ QC PRESS OK' : '○ Tandai QC') +
-              '</button>' +
-            '</td>' +
-          '</tr>';
-        }).join('') +
-      '</tbody></table></div>' +
-    '</div>' +
-
-    // 04B. TABEL PENDATAAN PER BARIS ITEM (SUBLIM & QC SAJA — TANPA PACKING!)
+    // 04. GABUNGAN LEMBAR PENDATAAN SATUAN OPERATOR SUBLIM & QC PER KOMPONEN (11 KOLOM, TANPA PACKING!)
     '<div class="content-card" style="padding:16px;">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">' +
         '<div>' +
-          '<h3 style="margin:0;font-size:14px;font-weight:800;">04B. Lembar Pendataan Satuan Operator Sublim &amp; QC (' + unitRows.length + ' Baris)</h3>' +
-          '<small style="color:var(--text-muted);">Cek teliti satu per satu per baju/setelan • Otomatis selesai 100% saat QC lengkap • Tanpa langkah Packing</small>' +
+          '<h3 style="margin:0;font-size:14px;font-weight:800;">04. Lembar Pendataan Satuan Operator Sublim &amp; QC (' + unitRows.length + ' Baris)</h3>' +
+          '<small style="color:var(--text-muted);">Klik <strong>S</strong> (Operator Sublim) dan <strong>Q</strong> (Petugas QC Press) per komponen di tiap baris • Otomatis selesai 100% saat QC lengkap • Tanpa Packing</small>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;align-items:center;font-size:11px;font-weight:700;">' +
+          '<span style="padding:3px 8px;border-radius:6px;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;">S = Sublim</span>' +
+          '<span style="padding:3px 8px;border-radius:6px;background:#f0fdf4;color:#15803d;border:1px solid #86efac;">Q = QC Press</span>' +
         '</div>' +
       '</div>' +
       '<div class="table-responsive"><table class="checklist-table"><thead><tr>' +
@@ -18811,11 +18871,12 @@ function renderMakloonJobsheetPage_() {
         '<th>SIZE</th>' +
         '<th>BAHAN</th>' +
         '<th>KETERANGAN KOMPONEN</th>' +
-        '<th style="text-align:center;">🖨️ STEP 1: SUBLIM</th>' +
-        '<th style="text-align:center;">🔍 STEP 2: QC PRESS</th>' +
+        colKompKeys.map(function(ck) {
+          return '<th style="text-align:center;min-width:96px;">' + escExcelHtml_(ck) + '</th>';
+        }).join('') +
       '</tr></thead><tbody>' +
         (unitRows.length === 0
-          ? '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text-muted);">Belum ada rincian item pada PO Makloon ini.</td></tr>'
+          ? '<tr><td colspan="11" style="text-align:center;padding:24px;color:var(--text-muted);">Belum ada rincian item pada PO Makloon ini.</td></tr>'
           : unitRows.map(function(rw) {
               return '<tr>' +
                 '<td><strong>' + (rw.noUrut < 10 ? '0' : '') + rw.noUrut + '</strong></td>' +
@@ -18823,19 +18884,24 @@ function renderMakloonJobsheetPage_() {
                 '<td><strong style="color:var(--primary);">' + escExcelHtml_(rw.noPunggung) + '</strong></td>' +
                 '<td>' + escExcelHtml_(rw.ukuran) + '</td>' +
                 '<td>' + escExcelHtml_(rw.materialKain) + '</td>' +
-                '<td style="font-size:11px;color:var(--text-muted);">' + escExcelHtml_(rw.keterangan) + '</td>' +
-                '<td style="text-align:center;">' +
-                  '<button type="button" class="btn-step-toggle ' + (rw.stepSublim ? 'done-sublim' : '') + '" ' +
-                    (perms.canSublim ? 'onclick="toggleMakloonJsUnit_(\'' + escExcelHtml_(rw.itemId) + '\', ' + rw.unitIndex + ', \'sublim\')"' : lockJsAttr) + '>' +
-                    (rw.stepSublim ? '✔ SUBLIM OK' : '○ Sublim') +
-                  '</button>' +
-                '</td>' +
-                '<td style="text-align:center;">' +
-                  '<button type="button" class="btn-step-toggle ' + (rw.stepQc ? 'done-qc' : '') + '" ' +
-                    (perms.canQc ? 'onclick="toggleMakloonJsUnit_(\'' + escExcelHtml_(rw.itemId) + '\', ' + rw.unitIndex + ', \'qc\')"' : lockJsAttr) + '>' +
-                    (rw.stepQc ? '✔ QC OK' : '○ Cek QC') +
-                  '</button>' +
-                '</td>' +
+                '<td style="font-size:11px;color:var(--text-muted);max-width:220px;">' + escExcelHtml_(rw.keterangan) + '</td>' +
+                colKompKeys.map(function(ck) {
+                  var isEnabled = rw.komponenList.some(function(k) { return k.toLowerCase() === ck.toLowerCase(); });
+                  if (!isEnabled) {
+                    return '<td style="text-align:center;color:#cbd5e1;font-weight:700;">—</td>';
+                  }
+                  var matchedKey = rw.komponenList.find(function(k) { return k.toLowerCase() === ck.toLowerCase(); }) || ck;
+                  var safeKey = matchedKey.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                  var isS = !!(rw.sublimParts && rw.sublimParts[matchedKey]);
+                  var isQ = !!(rw.qcParts && rw.qcParts[matchedKey]);
+                  var subBtn = '<button type="button" ' +
+                    (perms.canSublim ? 'onclick="toggleMakloonJsUnitPart_(\'' + escExcelHtml_(rw.itemId) + '\', ' + rw.unitIndex + ', \'sublim\', \'' + safeKey + '\')" ' : lockJsAttr + ' ') +
+                    'title="Sublim: ' + escExcelHtml_(matchedKey) + '" style="min-width:32px;height:26px;padding:0 7px;border-radius:6px;font-size:11px;font-weight:800;cursor:' + (perms.canSublim ? 'pointer' : 'not-allowed') + ';border:1px solid ' + (isS ? '#c2410c' : '#cbd5e1') + ';background:' + (isS ? '#ea580c' : '#ffffff') + ';color:' + (isS ? '#ffffff' : '#64748b') + ';">' + (isS ? '✓S' : 'S') + '</button>';
+                  var qcBtn = '<button type="button" ' +
+                    (perms.canQc ? 'onclick="toggleMakloonJsUnitPart_(\'' + escExcelHtml_(rw.itemId) + '\', ' + rw.unitIndex + ', \'qc\', \'' + safeKey + '\')" ' : lockJsAttr + ' ') +
+                    'title="QC Press: ' + escExcelHtml_(matchedKey) + '" style="min-width:32px;height:26px;padding:0 7px;border-radius:6px;font-size:11px;font-weight:800;cursor:' + (perms.canQc ? 'pointer' : 'not-allowed') + ';border:1px solid ' + (isQ ? '#15803d' : '#cbd5e1') + ';background:' + (isQ ? '#16a34a' : '#ffffff') + ';color:' + (isQ ? '#ffffff' : '#64748b') + ';">' + (isQ ? '✓Q' : 'Q') + '</button>';
+                  return '<td style="text-align:center;"><div style="display:inline-flex;gap:4px;align-items:center;">' + subBtn + qcBtn + '</div></td>';
+                }).join('') +
               '</tr>';
             }).join('')) +
       '</tbody></table></div>' +

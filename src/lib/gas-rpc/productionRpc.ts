@@ -101,7 +101,43 @@ async function bumpStageRev() {
   ]);
 }
 
-export type ItemStageFlags = { sublim: boolean; qc: boolean; packing: boolean };
+export type ItemStagePartsFlags = {
+  sublim?: Record<string, boolean>;
+  qc?: Record<string, boolean>;
+};
+
+export type ItemStageFlags = {
+  sublim: boolean;
+  qc: boolean;
+  packing: boolean;
+  parts?: ItemStagePartsFlags;
+};
+
+function sanitizeStageParts(rawParts: any): ItemStagePartsFlags | undefined {
+  if (!rawParts || typeof rawParts !== 'object') return undefined;
+  const out: ItemStagePartsFlags = {};
+  for (const sk of ['sublim', 'qc'] as const) {
+    if (rawParts[sk] && typeof rawParts[sk] === 'object') {
+      const m: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(rawParts[sk])) {
+        if (v) m[String(k)] = true;
+      }
+      if (Object.keys(m).length > 0) out[sk] = m;
+    }
+  }
+  return out.sublim || out.qc ? out : undefined;
+}
+
+function parseMakloonItemKomponenList(catatanItem?: string | null): string[] {
+  const defaults = ['Badan Depan', 'Belakang', 'Tangan', 'Kerah', 'Aplikasi'];
+  const m = String(catatanItem || '').match(/\[Komponen:\s*([^\]]+)\]/i);
+  if (!m) return defaults;
+  const list = m[1]
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return list.length > 0 ? list : defaults;
+}
 
 export function parseItemStageUnits(rawStageProgress?: string | null, qtyRaw?: number | null) {
   const qty = Math.max(1, Number(qtyRaw) || 1);
@@ -112,10 +148,12 @@ export function parseItemStageUnits(rawStageProgress?: string | null, qtyRaw?: n
     if (rawStageProgress && rawStageProgress.startsWith('{')) {
       hasProgressData = true;
       const parsed = JSON.parse(rawStageProgress);
+      const baseParts = sanitizeStageParts(parsed.parts);
       base = {
         sublim: !!parsed.sublim,
         qc: !!parsed.qc,
         packing: !!parsed.packing,
+        ...(baseParts ? { parts: baseParts } : {}),
       };
       if (Array.isArray(parsed.units)) rawUnits = parsed.units;
     }
@@ -128,10 +166,12 @@ export function parseItemStageUnits(rawStageProgress?: string | null, qtyRaw?: n
 
   for (let u = 0; u < qty; u++) {
     const src = rawUnits && rawUnits[u] ? rawUnits[u] : base;
+    const uParts = sanitizeStageParts(src.parts);
     const flags: ItemStageFlags = {
       sublim: !!src.sublim,
       qc: !!src.qc,
       packing: !!src.packing,
+      ...(uParts ? { parts: uParts } : {}),
     };
     if (flags.sublim) sublimCount++;
     if (flags.qc) qcCount++;
@@ -1145,9 +1185,54 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
           : 0;
 
       let nextJsonPayload: any;
+      const partName = payload?.part ? String(payload.part).trim() : '';
+      const applyUnitStageOrPart = (uObj: ItemStageFlags): ItemStageFlags => {
+        const clone: ItemStageFlags = {
+          sublim: !!uObj.sublim,
+          qc: !!uObj.qc,
+          packing: !!uObj.packing,
+          ...(uObj.parts ? { parts: sanitizeStageParts(uObj.parts) } : {}),
+        };
+        if (partName && (stg === 'sublim' || stg === 'qc')) {
+          const activeComps = parseMakloonItemKomponenList(targetItem!.catatanItem);
+          const curParts: ItemStagePartsFlags = clone.parts ? { ...clone.parts } : {};
+          const curMap: Record<string, boolean> = { ...(curParts[stg] || {}) };
+          // If row was previously marked done wholly without per-part flags, seed active parts as done before toggling
+          if (!curParts[stg] && clone[stg]) {
+            for (const ac of activeComps) curMap[ac] = true;
+          }
+          const nextPartVal = desiredActive !== undefined ? desiredActive : !curMap[partName];
+          if (nextPartVal) curMap[partName] = true;
+          else delete curMap[partName];
+          curParts[stg] = curMap;
+          const sanitized = sanitizeStageParts(curParts);
+          if (sanitized) clone.parts = sanitized;
+          else delete clone.parts;
+          clone[stg] = activeComps.length > 0 && activeComps.every((ac) => !!curMap[ac]);
+          return clone;
+        }
+        const nextVal = desiredActive !== undefined ? desiredActive : !clone[stg];
+        clone[stg] = nextVal;
+        if ((stg === 'sublim' || stg === 'qc') && targetItem) {
+          const activeComps = parseMakloonItemKomponenList(targetItem.catatanItem);
+          const curParts: ItemStagePartsFlags = clone.parts ? { ...clone.parts } : {};
+          if (nextVal) {
+            const m: Record<string, boolean> = {};
+            for (const ac of activeComps) m[ac] = true;
+            curParts[stg] = m;
+          } else {
+            delete curParts[stg];
+          }
+          const sanitized = sanitizeStageParts(curParts);
+          if (sanitized) clone.parts = sanitized;
+          else delete clone.parts;
+        }
+        return clone;
+      };
+
       if (parsedTarget.qty > 1) {
-        const nextUnits = parsedTarget.units.map((u) => ({ ...u }));
-        nextUnits[unitIdx][stg] = desiredActive !== undefined ? desiredActive : !nextUnits[unitIdx][stg];
+        const nextUnits = parsedTarget.units.map((u) => ({ ...u, ...(u.parts ? { parts: sanitizeStageParts(u.parts) } : {}) }));
+        nextUnits[unitIdx] = applyUnitStageOrPart(nextUnits[unitIdx]);
         toggledUnitProg = nextUnits[unitIdx];
         const nextBase: ItemStageFlags = {
           sublim: nextUnits.every((u) => u.sublim),
@@ -1156,8 +1241,7 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
         };
         nextJsonPayload = { ...nextBase, units: nextUnits };
       } else {
-        const nextVal = desiredActive !== undefined ? desiredActive : !parsedTarget.base[stg];
-        const nextSingle: ItemStageFlags = { ...parsedTarget.base, [stg]: nextVal };
+        const nextSingle = applyUnitStageOrPart(parsedTarget.base);
         toggledUnitProg = nextSingle;
         nextJsonPayload = nextSingle;
       }

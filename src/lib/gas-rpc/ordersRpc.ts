@@ -336,12 +336,13 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
   const canSeeFinance = isOwnerOrAdminRole(user.role);
   const isOwnerUser = isOwnerRole(user.role);
   const isMakloonOrd = String(ord.tipeOrder || '').toLowerCase() === 'makloon';
-  const [desainMap, photoMetaMap, buktiMetaMap, makloonPartsMap, makloonKainMap, makloonKainOptions] = await Promise.all([
+  const [desainMap, photoMetaMap, buktiMetaMap, makloonPartsMap, makloonKainMap, makloonExtraPhotosMap, makloonKainOptions] = await Promise.all([
     getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
     getOrderItemPhotoMetaMap([ord.id]),
     canSeeFinance ? getOrderPaymentBuktiMetaMap(ord.id) : Promise.resolve({} as Record<string, string>),
     isMakloonOrd ? getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}) : Promise.resolve({} as Record<string, any>),
     isMakloonOrd ? getSettingJson<Record<string, MakloonKainUsageRecord>>('WORKSHEET_MAKLOON_KAIN_JSON', {}) : Promise.resolve({} as Record<string, MakloonKainUsageRecord>),
+    isMakloonOrd ? getSettingJson<Record<string, Array<{ id: string; label: string; url: string }>>>('MAKLOON_EXTRA_PHOTOS_JSON', {}) : Promise.resolve({} as Record<string, Array<{ id: string; label: string; url: string }>>),
     isMakloonOrd && canSeeFinance ? getMakloonKainCatalog(isOwnerUser) : Promise.resolve([]),
   ]);
 
@@ -450,6 +451,7 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
     qc: { siapJahit: ord.qc?.jmlSiapJahit || 0, petugas: ord.qc?.petugas || '-' },
     makloonParts: parsedMklParts || { print: {}, qc: {} },
     makloonKainUsage: safeMklKainUsage,
+    makloonExtraPhotos: isMakloonOrd ? (makloonExtraPhotosMap[ord.id] || []) : [],
     makloonKainOptions,
     items,
     namesets,
@@ -758,6 +760,53 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
       await tx.orderNameset.createMany({ data: preparedNamesets });
     }
   });
+
+  // Simpan gambar panel/aplikasi manual khusus Order Makloon Sublim
+  if (String(payload.tipeOrder || '').toLowerCase() === 'makloon' && Array.isArray(payload.makloonExtraPhotos)) {
+    const extraMetaMap = await getSettingJson<Record<string, Array<{ id: string; label: string; url: string }>>>('MAKLOON_EXTRA_PHOTOS_JSON', {});
+    const prevList = Array.isArray(extraMetaMap[orderId]) ? extraMetaMap[orderId] : [];
+    const nextList: Array<{ id: string; label: string; url: string }> = [];
+    const keptIds = new Set<string>();
+
+    for (let pi = 0; pi < payload.makloonExtraPhotos.length; pi++) {
+      const ep = payload.makloonExtraPhotos[pi];
+      if (!ep) continue;
+      const rawUrl = String(ep.url || ep.dataUrl || '').trim();
+      if (!rawUrl) continue;
+      const label = String(ep.label || '').trim() || `Panel Aplikasi #${pi + 1}`;
+      if (rawUrl.startsWith('data:')) {
+        const imgId = `MP-${compactDate}-${Math.floor(10000 + Math.random() * 90000)}-${pi + 1}`;
+        await setSettingJson(`MKL_IMG_${imgId}`, rawUrl);
+        keptIds.add(imgId);
+        nextList.push({
+          id: imgId,
+          label,
+          url: `/api/media?type=makloonPanel&id=${encodeURIComponent(imgId)}&v=${rawUrl.length}`,
+        });
+      } else {
+        const parsedRef = parseMediaRefFromUrl(rawUrl);
+        const existingId = (parsedRef && parsedRef.type === 'makloonPanel' ? parsedRef.id : '') || String(ep.id || '').trim();
+        if (existingId) keptIds.add(existingId);
+        nextList.push({
+          id: existingId || `MP-EXT-${pi + 1}`,
+          label,
+          url: rawUrl,
+        });
+      }
+    }
+
+    const removedImgKeys = prevList
+      .map((x) => x.id)
+      .filter((oldId) => oldId && !keptIds.has(oldId))
+      .map((oldId) => `MKL_IMG_${oldId}`);
+    if (removedImgKeys.length > 0) {
+      await prisma.appSetting.deleteMany({ where: { key: { in: removedImgKeys } } });
+    }
+
+    if (nextList.length > 0) extraMetaMap[orderId] = nextList;
+    else delete extraMetaMap[orderId];
+    await setSettingJson('MAKLOON_EXTRA_PHOTOS_JSON', extraMetaMap);
+  }
 
   // Auto-upsert CRM
   try {
