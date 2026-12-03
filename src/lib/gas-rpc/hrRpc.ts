@@ -697,8 +697,26 @@ export async function handleDeleteKaryawan(karyawanId: string, token?: string | 
   return { success: true, message: `Karyawan "${k.nama}" berhasil dihapus.` };
 }
 
-export async function handleGetSlipGajiPrefill(args: unknown[], cookieUser?: GasUser | null) {
-  const [karyawanId, tglMulai, tglSelesai, token] = args as [string, string, string, string];
+export async function handleGetSlipGajiPrefill(argsOrPayload: any, cookieUser?: GasUser | null) {
+  let karyawanId = '';
+  let tglMulai = '';
+  let tglSelesai = '';
+  let token: string | null = null;
+  if (Array.isArray(argsOrPayload)) {
+    karyawanId = String(argsOrPayload[0] || '').trim();
+    const rawM = String(argsOrPayload[1] || '').trim();
+    const rawS = String(argsOrPayload[2] || '').trim();
+    tglMulai = /^\d{4}-\d{2}-\d{2}$/.test(rawM) ? rawM : '';
+    tglSelesai = /^\d{4}-\d{2}-\d{2}$/.test(rawS) ? rawS : '';
+    token = typeof argsOrPayload[3] === 'string' ? argsOrPayload[3] : (!tglMulai && rawM.length > 20 ? rawM : null);
+  } else if (argsOrPayload && typeof argsOrPayload === 'object') {
+    karyawanId = String(argsOrPayload.karyawanId || '').trim();
+    const rawM = String(argsOrPayload.tglMulai || '').trim();
+    const rawS = String(argsOrPayload.tglSelesai || '').trim();
+    tglMulai = /^\d{4}-\d{2}-\d{2}$/.test(rawM) ? rawM : '';
+    tglSelesai = /^\d{4}-\d{2}-\d{2}$/.test(rawS) ? rawS : '';
+    token = typeof argsOrPayload.token === 'string' ? argsOrPayload.token : null;
+  }
   const user = await requireGasUser(token, cookieUser);
   if (!isOwnerOrAdminRole(user.role) && user.role !== 'HRD') throw new Error('Akses ditolak.');
 

@@ -9525,8 +9525,13 @@ function openSlipGajiModal(slipId) {
   }
   var existing = slipId ? (res.slipGajiList || []).find(function(x) { return x.slipId === slipId; }) : null;
   var today = new Date();
-  var defEnd = today.toISOString().slice(0, 10);
-  var defStart = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0, 10);
+  var fmtYmd = function(dt) {
+    var m = dt.getMonth() + 1;
+    var day = dt.getDate();
+    return dt.getFullYear() + '-' + (m < 10 ? '0' + m : m) + '-' + (day < 10 ? '0' + day : day);
+  };
+  var defEnd = res.todayStr || fmtYmd(today);
+  var defStart = fmtYmd(new Date(today.getFullYear(), today.getMonth(), 1));
 
   var empOpts = emps.map(function(e) {
     var sel = existing && existing.karyawanId === e.karyawanId ? ' selected' : '';
@@ -9553,7 +9558,7 @@ function openSlipGajiModal(slipId) {
               '<button type="button" class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;" onclick="setSlipQuickPeriod(\'Per 2 Minggu\')">📆 Per 2 Minggu (14 Hari)</button>' +
               '<button type="button" class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;" onclick="setSlipQuickPeriod(\'Mingguan\')">🗓️ Mingguan (7 Hari)</button>' +
             '</div>' +
-            '<button type="button" class="btn btn-primary btn-sm" style="font-size:11px;" onclick="refreshSlipGajiPrefill()">🔄 Tarik Absen &amp; Lembur</button>' +
+            '<button type="button" class="btn btn-primary btn-sm" style="font-size:11px;" onclick="refreshSlipGajiPrefill(this)">🔄 Tarik Absen &amp; Lembur</button>' +
           '</div>' +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:12px;">' +
             '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px;display:flex;flex-direction:column;">' +
@@ -9640,18 +9645,23 @@ function setSlipQuickPeriod(mode, skipFetch) {
   } else {
     startD = new Date(endD.getFullYear(), endD.getMonth(), 1);
   }
-  if (document.getElementById('slpMulai')) document.getElementById('slpMulai').value = startD.toISOString().slice(0, 10);
-  if (document.getElementById('slpSelesai')) document.getElementById('slpSelesai').value = endD.toISOString().slice(0, 10);
+  var fmtYmd = function(dt) {
+    var m = dt.getMonth() + 1;
+    var day = dt.getDate();
+    return dt.getFullYear() + '-' + (m < 10 ? '0' + m : m) + '-' + (day < 10 ? '0' + day : day);
+  };
+  if (document.getElementById('slpMulai')) document.getElementById('slpMulai').value = fmtYmd(startD);
+  if (document.getElementById('slpSelesai')) document.getElementById('slpSelesai').value = fmtYmd(endD);
   if (document.getElementById('slpSiklus')) document.getElementById('slpSiklus').value = mode;
   if (!skipFetch) refreshSlipGajiPrefill();
 }
 
-function refreshSlipGajiPrefill() {
+function refreshSlipGajiPrefill(btnEl) {
   var empId = document.getElementById('slpEmpId') ? document.getElementById('slpEmpId').value : '';
   var m = document.getElementById('slpMulai') ? document.getElementById('slpMulai').value : '';
   var s = document.getElementById('slpSelesai') ? document.getElementById('slpSelesai').value : '';
   if (!empId) return;
-  callBackend('apiGetSlipGajiPrefill', empId, m, s).then(function(p) {
+  callBackend('apiGetSlipGajiPrefill', { karyawanId: empId, tglMulai: m, tglSelesai: s }, btnEl || null).then(function(p) {
     if (!p) return;
     if (document.getElementById('slpHariKerja')) document.getElementById('slpHariKerja').value = p.hariKerja !== undefined ? p.hariKerja : 0;
     if (document.getElementById('slpHariIzin')) document.getElementById('slpHariIzin').value = p.hariIzin || 0;
@@ -9733,7 +9743,7 @@ function handleSaveSlipGaji(e, slipId) {
 function handleMarkSlipLunas(slipId, noSlip) {
   var catat = confirm('Tandai Slip Gaji ' + noSlip + ' sebagai LUNAS?\nKlik OK untuk konfirmasi lunas.');
   if (!catat) return;
-  callBackend('apiMarkSlipGajiLunas', slipId, true).then(function(res) {
+  callBackend('apiMarkSlipGajiLunas', { slipId: slipId, catatKas: true }).then(function(res) {
     showToast(res.message, 'success');
     loadHRDView(document.getElementById('viewContainer'));
   });
@@ -9915,7 +9925,7 @@ function handleSaveCicilan(e, cicilanId) {
 function handleBayarCicilanManual(cicilanId, namaBarang, defaultNom) {
   var val = prompt('Masukkan nominal pembayaran cicilan "' + namaBarang + '" (Rp):', defaultNom);
   if (!val) return;
-  callBackend('apiBayarCicilan', cicilanId, val).then(function(res) {
+  callBackend('apiBayarCicilan', { cicilanId: cicilanId, nominal: val }).then(function(res) {
     showToast(res.message, 'success');
     loadHRDView(document.getElementById('viewContainer'));
   });
@@ -10068,7 +10078,7 @@ function handleSaveEditLembur(e) {
 
 function handleProsesKasbon(kasbonId, isApprove) {
   if (!confirm((isApprove ? 'Setujui' : 'Tolak') + ' pengajuan kasbon ini?')) return;
-  callBackend('apiProsesKasbon', kasbonId, isApprove).then(function(res) {
+  callBackend('apiProsesKasbon', { kasbonId: kasbonId, statusSetuju: isApprove }).then(function(res) {
     showToast(res.message, 'success');
     loadHRDView(document.getElementById('viewContainer'));
   });

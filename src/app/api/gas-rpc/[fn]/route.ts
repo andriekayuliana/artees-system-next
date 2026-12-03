@@ -634,9 +634,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
       case 'apiAjukanKasbon':
         result = await handleAjukanKasbon(param, token, cookieUser);
         break;
-      case 'apiProsesKasbon':
-        result = await handleProsesKasbon(String(args[0] || ''), !!args[1], typeof args[2] === 'string' ? args[2] : token, cookieUser);
+      case 'apiProsesKasbon': {
+        const kasId = typeof param === 'object' && param !== null ? String((param as any).kasbonId || '') : String(args[0] || '');
+        const kasApprove = typeof param === 'object' && param !== null ? Boolean((param as any).statusSetuju) : Boolean(args[1]);
+        result = await handleProsesKasbon(kasId, kasApprove, typeof args[2] === 'string' ? args[2] : token, cookieUser);
         break;
+      }
       case 'apiLunasiKasbon':
         result = await handleLunasiKasbon(String(param || args[0] || ''), token, cookieUser);
         break;
@@ -656,23 +659,32 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         result = await handleDeleteKaryawan(String(param || args[0] || ''), token, cookieUser);
         break;
       case 'apiGetSlipGajiPrefill':
-        result = await handleGetSlipGajiPrefill(args, cookieUser);
+        result = await handleGetSlipGajiPrefill(
+          param && typeof param === 'object' && !Array.isArray(param) ? { ...(param as Record<string, unknown>), token } : args,
+          cookieUser
+        );
         break;
       case 'apiSaveSlipGaji':
         result = await handleSaveSlipGaji(param, token, cookieUser);
         break;
-      case 'apiMarkSlipGajiLunas':
-        result = await handleMarkSlipGajiLunas(String(args[0] || ''), !!args[1], typeof args[2] === 'string' ? args[2] : token, cookieUser);
+      case 'apiMarkSlipGajiLunas': {
+        const slipId = typeof param === 'object' && param !== null ? String((param as any).slipId || '') : String(args[0] || '');
+        const catatKas = typeof param === 'object' && param !== null ? Boolean((param as any).catatKas) : Boolean(args[1]);
+        result = await handleMarkSlipGajiLunas(slipId, catatKas, typeof args[2] === 'string' ? args[2] : token, cookieUser);
         break;
+      }
       case 'apiDeleteSlipGaji':
         result = await handleDeleteSlipGaji(String(param || args[0] || ''), token, cookieUser);
         break;
       case 'apiSaveCicilan':
         result = await handleSaveCicilan(param, token, cookieUser);
         break;
-      case 'apiBayarCicilan':
-        result = await handleBayarCicilan(String(args[0] || ''), Number(args[1]) || 0, typeof args[2] === 'string' ? args[2] : token, cookieUser);
+      case 'apiBayarCicilan': {
+        const cicId = typeof param === 'object' && param !== null ? String((param as any).cicilanId || '') : String(args[0] || '');
+        const cicNom = typeof param === 'object' && param !== null ? Number((param as any).nominal) || 0 : Number(args[1]) || 0;
+        result = await handleBayarCicilan(cicId, cicNom, typeof args[2] === 'string' ? args[2] : token, cookieUser);
         break;
+      }
       case 'apiDeleteCicilan':
         result = await handleDeleteCicilan(String(param || args[0] || ''), token, cookieUser);
         break;
