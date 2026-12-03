@@ -9191,6 +9191,128 @@ function renderHRTablesFromCache() {
   if (typeof updatePricelistSimulator === 'function') updatePricelistSimulator();
 }
 
+function calcAdminOvertimeHoursClient_(jamMasuk, jamPulang, status, ruleMode) {
+  if (status !== 'Hadir' && status !== 'Terlambat') return 0;
+  var mIn = String(jamMasuk || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  var mOut = String(jamPulang || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!mIn || !mOut) return 0;
+  var tIn = parseInt(mIn[1], 10) * 60 + parseInt(mIn[2], 10);
+  var tOut = parseInt(mOut[1], 10) * 60 + parseInt(mOut[2], 10);
+  if (tOut <= tIn) return 0;
+  var extraMin = Math.max(0, (tOut - tIn) - 540); // > 8 jam kerja efektif + 1 jam istirahat
+  if (extraMin <= 0) return 0;
+  if (ruleMode === 'plus30_1h') {
+    if (extraMin < 30) return 0;
+    return 0.5 + Math.floor(extraMin / 30) * 0.5;
+  }
+  if (ruleMode === 'half_floor') {
+    if (extraMin < 30) return 0;
+    return Math.floor(extraMin / 30) * 0.5;
+  }
+  return Math.round((extraMin / 60) * 100) / 100;
+}
+
+function recalcAdminAbsensiRowLembur_(idx, forceAuto) {
+  var chkEl = document.getElementById('admAbsAutoLembur');
+  var isAuto = chkEl ? chkEl.checked : true;
+  var ruleEl = document.getElementById('admAbsLemburRule');
+  var ruleMode = ruleEl ? ruleEl.value : 'decimal';
+  var stEl = document.getElementById('admAbsSt_' + idx);
+  var jInEl = document.getElementById('admAbsIn_' + idx);
+  var jOutEl = document.getElementById('admAbsOut_' + idx);
+  var lmbJamEl = document.getElementById('admAbsLmbJam_' + idx);
+  var lmbTarifEl = document.getElementById('admAbsLmbTarif_' + idx);
+  var lmbEstEl = document.getElementById('admAbsLmbEst_' + idx);
+  if (!lmbJamEl || !lmbTarifEl) return;
+
+  if (forceAuto) {
+    lmbJamEl.dataset.manual = '0';
+  }
+  if (!isAuto) {
+    lmbJamEl.value = '0';
+    lmbJamEl.disabled = true;
+    lmbTarifEl.disabled = true;
+    if (lmbEstEl) lmbEstEl.textContent = 'Nonaktif';
+    return;
+  }
+  lmbJamEl.disabled = false;
+  lmbTarifEl.disabled = false;
+
+  if (lmbJamEl.dataset.manual !== '1') {
+    var calcJ = calcAdminOvertimeHoursClient_(
+      jInEl ? jInEl.value : '08:00',
+      jOutEl ? jOutEl.value : '17:00',
+      stEl ? stEl.value : 'Hadir',
+      ruleMode
+    );
+    lmbJamEl.value = String(calcJ);
+  }
+  var curJam = parseFloat(lmbJamEl.value) || 0;
+  var curTarif = parseFloat(lmbTarifEl.value) || 0;
+  var nom = Math.round(curJam * curTarif);
+  if (lmbEstEl) {
+    lmbEstEl.innerHTML = curJam > 0
+      ? ('<strong style="color:#16a34a;">Rp ' + nom.toLocaleString('id-ID') + '</strong>')
+      : '<span style="color:#94a3b8;">Rp 0</span>';
+  }
+}
+
+function recalcAllAdminAbsensiLembur_(count, forceAuto) {
+  for (var i = 0; i < count; i++) {
+    recalcAdminAbsensiRowLembur_(i, forceAuto);
+  }
+}
+
+function applyDefaultTarifAllAdminAbsensi_(count) {
+  var defEl = document.getElementById('admAbsDefTarif');
+  var val = defEl ? (parseFloat(defEl.value) || 13000) : 13000;
+  try { localStorage.setItem('artees_hr_def_lmb_tarif', String(val)); } catch (e) {}
+  for (var i = 0; i < count; i++) {
+    var tEl = document.getElementById('admAbsLmbTarif_' + i);
+    if (tEl) tEl.value = String(val);
+    recalcAdminAbsensiRowLembur_(i, false);
+  }
+}
+
+function applyAdminAbsensiDatePrefill_(tglVal, count) {
+  var res = window.cachedHRDashboard || {};
+  var absList = res.absensiList || [];
+  var lmbList = res.lemburList || [];
+  for (var i = 0; i < count; i++) {
+    var empEl = document.getElementById('admAbsEmp_' + i);
+    var empId = empEl ? empEl.value : '';
+    var stEl = document.getElementById('admAbsSt_' + i);
+    var jInEl = document.getElementById('admAbsIn_' + i);
+    var jOutEl = document.getElementById('admAbsOut_' + i);
+    var ketEl = document.getElementById('admAbsKet_' + i);
+    var lmbJamEl = document.getElementById('admAbsLmbJam_' + i);
+    var lmbTarifEl = document.getElementById('admAbsLmbTarif_' + i);
+
+    var matchAbs = absList.find(function(a) { return a.karyawanId === empId && a.tanggal === tglVal; });
+    var matchLmb = lmbList.find(function(l) { return l.karyawanId === empId && l.tanggal === tglVal && String(l.lemburId || '').indexOf('LMB-AUTO-') === 0; });
+
+    if (matchAbs) {
+      if (stEl) stEl.value = matchAbs.status || 'Hadir';
+      if (jInEl && matchAbs.jamMasuk && matchAbs.jamMasuk !== '-') jInEl.value = matchAbs.jamMasuk.slice(0, 5);
+      if (jOutEl && matchAbs.jamPulang && matchAbs.jamPulang !== '-') jOutEl.value = matchAbs.jamPulang.slice(0, 5);
+      if (ketEl) ketEl.value = (matchAbs.keterangan && matchAbs.keterangan !== '-') ? matchAbs.keterangan : '';
+    } else {
+      if (stEl) stEl.value = 'Hadir';
+      if (jInEl) jInEl.value = '08:00';
+      if (jOutEl) jOutEl.value = '17:00';
+      if (ketEl) ketEl.value = '';
+    }
+    if (matchLmb && lmbJamEl && lmbTarifEl) {
+      lmbJamEl.dataset.manual = '1';
+      lmbJamEl.value = String(matchLmb.jumlahJam || 0);
+      lmbTarifEl.value = String(matchLmb.tarif || 13000);
+    } else if (lmbJamEl) {
+      lmbJamEl.dataset.manual = '0';
+    }
+    recalcAdminAbsensiRowLembur_(i, false);
+  }
+}
+
 function openAdminAbsensiModal() {
   var res = window.cachedHRDashboard || {};
   var emps = res.employees || [];
@@ -9201,11 +9323,19 @@ function openAdminAbsensiModal() {
     return;
   }
 
+  var savedRule = 'decimal';
+  var savedTarif = 13000;
+  try {
+    savedRule = localStorage.getItem('artees_hr_lmb_rule') || 'decimal';
+    var tr = parseFloat(localStorage.getItem('artees_hr_def_lmb_tarif') || '13000');
+    if (tr > 0) savedTarif = tr;
+  } catch (e) {}
+
   var rowsHtml = emps.map(function(e, idx) {
     return '<tr>' +
       '<td><strong>' + e.namaLengkap + '</strong><div style="font-size:11px;color:var(--text-muted);">' + e.departemen + '</div><input type="hidden" id="admAbsEmp_' + idx + '" value="' + e.userId + '"></td>' +
       '<td>' +
-        '<select id="admAbsSt_' + idx + '" class="select-control" style="font-size:12px;padding:5px 8px;">' +
+        '<select id="admAbsSt_' + idx + '" class="select-control" style="font-size:12px;padding:5px 8px;" onchange="recalcAdminAbsensiRowLembur_(' + idx + ', true)">' +
           '<option value="Hadir">Hadir</option>' +
           '<option value="Terlambat">Terlambat</option>' +
           '<option value="Izin">Izin</option>' +
@@ -9213,40 +9343,67 @@ function openAdminAbsensiModal() {
           '<option value="Alpha">Alpha</option>' +
         '</select>' +
       '</td>' +
-      '<td><input type="time" id="admAbsIn_' + idx + '" class="input-control" value="08:00" style="font-size:12px;padding:4px 6px;width:95px;"></td>' +
-      '<td><input type="time" id="admAbsOut_' + idx + '" class="input-control" value="17:00" style="font-size:12px;padding:4px 6px;width:95px;"></td>' +
-      '<td><input type="text" id="admAbsKet_' + idx + '" class="input-control" placeholder="Catatan opsional" style="font-size:12px;padding:4px 8px;width:140px;"></td>' +
+      '<td><input type="time" id="admAbsIn_' + idx + '" class="input-control" value="08:00" style="font-size:12px;padding:4px 6px;width:90px;" onchange="recalcAdminAbsensiRowLembur_(' + idx + ', true)"></td>' +
+      '<td><input type="time" id="admAbsOut_' + idx + '" class="input-control" value="17:00" style="font-size:12px;padding:4px 6px;width:90px;" onchange="recalcAdminAbsensiRowLembur_(' + idx + ', true)"></td>' +
+      '<td>' +
+        '<div style="display:flex;align-items:center;gap:4px;">' +
+          '<input type="number" id="admAbsLmbJam_' + idx + '" step="0.01" min="0" value="0" data-manual="0" class="input-control" style="font-size:12px;padding:4px 6px;width:64px;font-weight:700;" oninput="this.dataset.manual=\'1\';recalcAdminAbsensiRowLembur_(' + idx + ', false);" title="Otomatis terisi jika > 8 jam kerja efektif, bisa diubah manual">' +
+          '<span style="font-size:10.5px;color:var(--text-muted);">jam</span>' +
+        '</div>' +
+        '<div id="admAbsLmbEst_' + idx + '" style="font-size:10px;margin-top:2px;"><span style="color:#94a3b8;">Rp 0</span></div>' +
+      '</td>' +
+      '<td><input type="number" id="admAbsLmbTarif_' + idx + '" step="500" min="0" value="' + savedTarif + '" class="input-control" style="font-size:12px;padding:4px 6px;width:82px;" oninput="recalcAdminAbsensiRowLembur_(' + idx + ', false)" title="Tarif lembur per jam (Rp)"></td>' +
+      '<td><input type="text" id="admAbsKet_' + idx + '" class="input-control" placeholder="Catatan opsional" style="font-size:12px;padding:4px 8px;width:130px;"></td>' +
     '</tr>';
   }).join('');
 
   var content =
-    '<div class="modal-card" style="max-width:780px;width:96vw;">' +
+    '<div class="modal-card" style="max-width:980px;width:96vw;">' +
       '<div class="modal-header">' +
-        '<h3>📝 Input Absensi Harian Karyawan (Admin)</h3>' +
+        '<h3>📝 Input Absensi Harian &amp; Auto Lembur Karyawan (Admin)</h3>' +
         '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
       '</div>' +
       '<div class="modal-body">' +
         '<form onsubmit="handleSaveAdminAbsensiBatch(event, ' + emps.length + ')">' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">' +
             '<div style="display:flex;align-items:center;gap:8px;">' +
               '<label style="font-size:12px;font-weight:700;">Tanggal Absensi:</label>' +
-              '<input type="date" id="admAbsTanggal" class="input-control" value="' + todayStr + '" required>' +
+              '<input type="date" id="admAbsTanggal" class="input-control" value="' + todayStr + '" onchange="applyAdminAbsensiDatePrefill_(this.value, ' + emps.length + ')" required>' +
             '</div>' +
             '<button type="button" class="btn btn-secondary btn-sm" onclick="setAllAdminAbsensiHadir(' + emps.length + ')">✅ Set Semua Hadir (08:00–17:00)</button>' +
           '</div>' +
-          '<div class="table-responsive" style="max-height:52vh;overflow-y:auto;">' +
-            '<table class="data-table"><thead><tr><th>Karyawan</th><th>Status</th><th>Masuk</th><th>Pulang</th><th>Keterangan</th></tr></thead><tbody>' +
+          '<div style="background:#fff7ed;border:1px solid #fdba74;border-radius:10px;padding:10px 12px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">' +
+            '<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:800;color:#9a3412;cursor:pointer;">' +
+              '<input type="checkbox" id="admAbsAutoLembur" checked onchange="recalcAllAdminAbsensiLembur_(' + emps.length + ', true)" style="width:15px;height:15px;">' +
+              '<span>⏰ Auto Catat Lembur (jika &gt; 8 jam kerja efektif)</span>' +
+            '</label>' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+              '<select id="admAbsLemburRule" class="select-control" style="font-size:11.5px;padding:4px 8px;" onchange="try{localStorage.setItem(\'artees_hr_lmb_rule\',this.value);}catch(e){}recalcAllAdminAbsensiLembur_(' + emps.length + ', true)">' +
+                '<option value="decimal"' + (savedRule === 'decimal' ? ' selected' : '') + '>Desimal Menit Aktual (10m = 0.17j)</option>' +
+                '<option value="plus30_1h"' + (savedRule === 'plus30_1h' ? ' selected' : '') + '>Mulai 1 Jam di +30m (17:30=1j, 18:00=1.5j)</option>' +
+                '<option value="half_floor"' + (savedRule === 'half_floor' ? ' selected' : '') + '>Kelipatan 0.5 Jam (17:30=0.5j, 18:00=1j)</option>' +
+              '</select>' +
+              '<div style="display:flex;align-items:center;gap:4px;">' +
+                '<span style="font-size:11px;font-weight:700;color:#9a3412;">Tarif/Jam:</span>' +
+                '<input type="number" id="admAbsDefTarif" step="500" min="0" value="' + savedTarif + '" class="input-control" style="width:82px;font-size:12px;padding:4px 6px;font-weight:700;">' +
+                '<button type="button" class="btn btn-secondary btn-sm" style="font-size:11px;padding:4px 8px;" onclick="applyDefaultTarifAllAdminAbsensi_(' + emps.length + ')">Terapkan</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="table-responsive" style="max-height:50vh;overflow-y:auto;">' +
+            '<table class="data-table"><thead><tr><th>Karyawan</th><th>Status</th><th>Masuk</th><th>Pulang</th><th>Jam Lembur</th><th>Tarif / Jam (Rp)</th><th>Keterangan</th></tr></thead><tbody>' +
               rowsHtml +
             '</tbody></table>' +
           '</div>' +
           '<div class="modal-footer" style="padding:14px 0 0 0;background:transparent;">' +
             '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
-            '<button type="submit" class="btn btn-primary" id="btnSaveAdminAbsensi">Simpan Absensi Semua Karyawan</button>' +
+            '<button type="submit" class="btn btn-primary" id="btnSaveAdminAbsensi">Simpan Absensi &amp; Auto Lembur</button>' +
           '</div>' +
         '</form>' +
       '</div>' +
     '</div>';
   openModal(content);
+  applyAdminAbsensiDatePrefill_(todayStr, emps.length);
 }
 
 function setAllAdminAbsensiHadir(count) {
@@ -9257,6 +9414,7 @@ function setAllAdminAbsensiHadir(count) {
     if (st) st.value = 'Hadir';
     if (jIn) jIn.value = '08:00';
     if (jOut) jOut.value = '17:00';
+    recalcAdminAbsensiRowLembur_(i, true);
   }
 }
 
@@ -9264,6 +9422,14 @@ function handleSaveAdminAbsensiBatch(e, count) {
   e.preventDefault();
   var btn = document.getElementById('btnSaveAdminAbsensi');
   var tanggal = document.getElementById('admAbsTanggal').value;
+  var autoLembur = document.getElementById('admAbsAutoLembur') ? document.getElementById('admAbsAutoLembur').checked : true;
+  var lemburRule = document.getElementById('admAbsLemburRule') ? document.getElementById('admAbsLemburRule').value : 'decimal';
+  var defaultLemburTarif = document.getElementById('admAbsDefTarif') ? (parseFloat(document.getElementById('admAbsDefTarif').value) || 13000) : 13000;
+  try {
+    localStorage.setItem('artees_hr_lmb_rule', lemburRule);
+    localStorage.setItem('artees_hr_def_lmb_tarif', String(defaultLemburTarif));
+  } catch (err) {}
+
   var entries = [];
   for (var i = 0; i < count; i++) {
     entries.push({
@@ -9271,10 +9437,18 @@ function handleSaveAdminAbsensiBatch(e, count) {
       status: document.getElementById('admAbsSt_' + i).value,
       jamMasuk: document.getElementById('admAbsIn_' + i).value,
       jamPulang: document.getElementById('admAbsOut_' + i).value,
+      lemburJam: document.getElementById('admAbsLmbJam_' + i) ? document.getElementById('admAbsLmbJam_' + i).value : 0,
+      lemburTarif: document.getElementById('admAbsLmbTarif_' + i) ? document.getElementById('admAbsLmbTarif_' + i).value : defaultLemburTarif,
       keterangan: document.getElementById('admAbsKet_' + i).value
     });
   }
-  callBackend('apiSaveAdminAbsensiBatch', { tanggal: tanggal, entries: entries }, btn).then(function(res) {
+  callBackend('apiSaveAdminAbsensiBatch', {
+    tanggal: tanggal,
+    autoLembur: autoLembur,
+    lemburRule: lemburRule,
+    defaultLemburTarif: defaultLemburTarif,
+    entries: entries
+  }, btn).then(function(res) {
     showToast(res.message, 'success');
     closeModal();
     loadHRDView(document.getElementById('viewContainer'));
@@ -9767,7 +9941,7 @@ function openLemburModal() {
           '</div>' +
           '<div style="margin-bottom:10px;">' +
             '<label style="font-size:12px;font-weight:600;">Tarif Lembur / Jam (Rp) *</label>' +
-            '<input type="number" id="lmbTarif" class="input-control" style="width:100%;" min="1000" step="1000" value="15000" required>' +
+            '<input type="number" id="lmbTarif" class="input-control" style="width:100%;" min="1000" step="500" value="13000" required>' +
           '</div>' +
           '<div style="margin-bottom:12px;">' +
             '<label style="font-size:12px;font-weight:600;">Instruksi / Keterangan</label>' +

@@ -111,8 +111,8 @@ export async function handleRecordLembur(payload: any, token?: string | null, co
   const todayStr = formatWibDateOnly();
   const lemburId = `LMB-${formatWibCompactDate()}-${Math.floor(Math.random() * 10000)}`;
   const jmlJam = parseFloat(payload.jumlahJam) || 0;
-  const tarif = parseFloat(payload.tarifPerJam) || 15000;
-  const total = jmlJam * tarif;
+  const tarif = parseFloat(payload.tarifPerJam) || 13000;
+  const total = Math.round(jmlJam * tarif);
 
   await prisma.lembur.create({
     data: {
@@ -437,6 +437,42 @@ export async function handleGetHRDashboard(filters: any, token?: string | null, 
   };
 }
 
+function parseTimeMinutes_(rawTime?: string | null): number | null {
+  const m = String(rawTime || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  if (isNaN(hh) || isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+/**
+ * Calculates overtime hours ONLY when total workshop duration exceeds
+ * 8 effective work hours + 1 hour break (540 minutes total span, e.g. 08:00-17:00 = 0).
+ */
+function calcOvertimeHoursFromAttendance(
+  jamMasuk: string,
+  jamPulang: string,
+  ruleMode: string = 'decimal'
+): number {
+  const inMin = parseTimeMinutes_(jamMasuk);
+  const outMin = parseTimeMinutes_(jamPulang);
+  if (inMin === null || outMin === null || outMin <= inMin) return 0;
+  const EFFECTIVE_SHIFT_SPAN_MIN = 9 * 60; // 8 jam kerja efektif + 1 jam istirahat
+  const extraMin = Math.max(0, outMin - inMin - EFFECTIVE_SHIFT_SPAN_MIN);
+  if (extraMin <= 0) return 0;
+
+  if (ruleMode === 'plus30_1h') {
+    if (extraMin < 30) return 0;
+    return 0.5 + Math.floor(extraMin / 30) * 0.5;
+  }
+  if (ruleMode === 'half_floor') {
+    if (extraMin < 30) return 0;
+    return Math.floor(extraMin / 30) * 0.5;
+  }
+  return Math.round((extraMin / 60) * 100) / 100;
+}
+
 export async function handleSaveAdminAbsensiBatch(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   if (!isOwnerOrAdminRole(user.role) && user.role !== 'HRD') throw new Error('Akses ditolak: Hanya Admin/Owner yang dapat menginput absensi karyawan.');
@@ -444,20 +480,28 @@ export async function handleSaveAdminAbsensiBatch(payload: any, token?: string |
   const entries = Array.isArray(payload.entries) ? payload.entries : [];
   if (entries.length === 0) throw new Error('Tidak ada data absensi karyawan yang dikirim.');
 
+  const autoLembur = payload.autoLembur !== false;
+  const lemburRule = String(payload.lemburRule || 'decimal');
+  const defaultLemburTarif = Math.max(0, parseFloat(payload.defaultLemburTarif) || 13000);
+
   const calcLate = (jamIn: string) => {
-    const m = String(jamIn || '').match(/^(\d{1,2}):(\d{2})/);
-    if (!m) return 0;
-    const tot = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+    const tot = parseTimeMinutes_(jamIn);
+    if (tot === null) return 0;
     return tot > 8 * 60 + 15 ? tot - (8 * 60 + 15) : 0;
   };
 
   let savedCount = 0;
+  let lemburAutoCount = 0;
+  let lemburAutoHours = 0;
+  const tglCompact = tanggal.replace(/-/g, '');
+
   for (const en of entries) {
     if (!en.karyawanId || !en.status) continue;
     let status = String(en.status);
-    const jamMasuk = status === 'Hadir' || status === 'Terlambat' ? en.jamMasuk || '08:00' : '-';
-    const jamPulang = status === 'Hadir' || status === 'Terlambat' ? en.jamPulang || '17:00' : '-';
-    const telat = status === 'Hadir' || status === 'Terlambat' ? calcLate(jamMasuk) : 0;
+    const isPresent = status === 'Hadir' || status === 'Terlambat';
+    const jamMasuk = isPresent ? en.jamMasuk || '08:00' : '-';
+    const jamPulang = isPresent ? en.jamPulang || '17:00' : '-';
+    const telat = isPresent ? calcLate(jamMasuk) : 0;
     if (status === 'Hadir' && telat > 0) status = 'Terlambat';
     const ket = en.keterangan || `Diinput Admin (${user.namaLengkap})`;
 
@@ -470,7 +514,7 @@ export async function handleSaveAdminAbsensiBatch(payload: any, token?: string |
     } else {
       await prisma.absensi.create({
         data: {
-          id: `ABS-${tanggal.replace(/-/g, '')}-${Math.floor(Math.random() * 10000)}`,
+          id: `ABS-${tglCompact}-${Math.floor(Math.random() * 10000)}`,
           karyawanId: en.karyawanId,
           tanggal,
           jamMasuk,
@@ -483,16 +527,76 @@ export async function handleSaveAdminAbsensiBatch(payload: any, token?: string |
         },
       });
     }
+
+    if (autoLembur) {
+      const safeEmpKey = String(en.karyawanId).replace(/[^a-zA-Z0-9_-]/g, '');
+      const autoLmbId = `LMB-AUTO-${tglCompact}-${safeEmpKey}`;
+      const hasExplicitJam = en.lemburJam !== undefined && en.lemburJam !== null && String(en.lemburJam).trim() !== '';
+      const rawJam = isPresent
+        ? hasExplicitJam
+          ? Math.max(0, Math.round((parseFloat(en.lemburJam) || 0) * 100) / 100)
+          : calcOvertimeHoursFromAttendance(jamMasuk, jamPulang, lemburRule)
+        : 0;
+      const rowTarif = Math.max(0, parseFloat(en.lemburTarif) || defaultLemburTarif);
+
+      if (isPresent && rawJam > 0 && rowTarif > 0) {
+        const nom = Math.round(rawJam * rowTarif);
+        await prisma.lembur.upsert({
+          where: { id: autoLmbId },
+          update: {
+            karyawanId: en.karyawanId,
+            tanggal,
+            jmlJam: rawJam,
+            tarifSnap: rowTarif,
+            totalNominal: nom,
+            instruksi: `Auto Lembur Absensi (${jamMasuk}–${jamPulang})`,
+          },
+          create: {
+            id: autoLmbId,
+            karyawanId: en.karyawanId,
+            tanggal,
+            jmlJam: rawJam,
+            tarifSnap: rowTarif,
+            totalNominal: nom,
+            instruksi: `Auto Lembur Absensi (${jamMasuk}–${jamPulang})`,
+            statusBayar: 'Belum Dibayar',
+          },
+        });
+        lemburAutoCount++;
+        lemburAutoHours = Math.round((lemburAutoHours + rawJam) * 100) / 100;
+      } else {
+        await prisma.lembur.deleteMany({ where: { id: autoLmbId } });
+      }
+    }
     savedCount++;
   }
-  await logGasActivity(user.userId, user.username, 'Input Absensi Admin', 'HRD', tanggal, '-', `${savedCount} Karyawan`, `Input absensi harian tanggal ${tanggal}`);
-  return { success: true, message: `Absensi ${savedCount} karyawan tanggal ${tanggal} berhasil disimpan!` };
+
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Input Absensi Admin',
+    'HRD',
+    tanggal,
+    '-',
+    `${savedCount} Karyawan${lemburAutoCount > 0 ? ` • ${lemburAutoCount} Lembur (${lemburAutoHours} jam)` : ''}`,
+    `Input absensi harian tanggal ${tanggal}`
+  );
+  const extraMsg = lemburAutoCount > 0 ? ` + Auto Lembur ${lemburAutoCount} karyawan (${lemburAutoHours} jam) tercatat!` : '';
+  return { success: true, message: `Absensi ${savedCount} karyawan tanggal ${tanggal} berhasil disimpan!${extraMsg}` };
 }
 
 export async function handleDeleteAbsensi(absensiId: string, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   if (!isOwnerOrAdminRole(user.role) && user.role !== 'HRD') throw new Error('Akses ditolak.');
+  const target = await prisma.absensi.findUnique({ where: { id: absensiId } });
   await prisma.absensi.delete({ where: { id: absensiId } });
+  if (target) {
+    const tglCompact = String(target.tanggal || '').slice(0, 10).replace(/-/g, '');
+    const safeEmpKey = String(target.karyawanId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (tglCompact && safeEmpKey) {
+      await prisma.lembur.deleteMany({ where: { id: `LMB-AUTO-${tglCompact}-${safeEmpKey}` } });
+    }
+  }
   await logGasActivity(user.userId, user.username, 'Hapus Absensi', 'HRD', absensiId, 'Ada', 'Dihapus', 'Koreksi data absensi');
   return { success: true, message: 'Catatan absensi berhasil dihapus.' };
 }
