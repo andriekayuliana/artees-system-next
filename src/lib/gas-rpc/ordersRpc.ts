@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma';
 import {
   GasUser,
   requireGasUser,
+  isOwnerRole,
   isOwnerOrAdminRole,
   isOpeningReceivableOrder,
   resolvePrivateMarketplaceShop,
@@ -15,6 +16,11 @@ import {
   setSettingJson,
 } from './context';
 import { buildItemUnitStates, buildSafeWorksheetOrderSnapshot } from './productionRpc';
+import {
+  getMakloonKainCatalog,
+  sanitizeMakloonKainUsageForRole,
+  MakloonKainUsageRecord,
+} from './inventoryRpc';
 import { publishRealtimeEvent } from '@/lib/realtime/ablyServer';
 import {
   getOrderItemPhotoMetaMap,
@@ -70,34 +76,39 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
 
   const cacheKey = `orders:${canSeeFinance ? 'fin' : 'nofin'}:${groupByDate ? 'grp' : 'flat'}:${includeOpening ? 'opn' : 'reg'}:${tipeFilter}:${statusFilter}:${statusBayarFilter}:${pelangganFilter}:${platformFilter}:${dateFrom}:${dateTo}:${search}:${filters?.page || 1}:${filters?.pageSize || 25}`;
   return withServerMicroCache(cacheKey, ['order', 'finance'], 45000, async () => {
-    const allOrders = await prisma.order.findMany({
-      where: { isDeleted: false },
-      select: {
-        id: true,
-        nomorOrder: true,
-        tipeOrder: true,
-        tanggalOrder: true,
-        namaPelanggan: true,
-        nomorWa: true,
-        platform: true,
-        akunToko: true,
-        nomorMarketplace: true,
-        sumberPesanan: true,
-        jenisPesanan: true,
-        totalPcs: true,
-        totalTagihan: true,
-        totalBayar: true,
-        sisaTagihan: true,
-        biayaAdminMarketplace: true,
-        statusBayar: true,
-        statusOrder: true,
-        deadline: true,
-        catatan: true,
-        createdAt: true,
-        createdBy: true,
-      },
-      orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }, { nomorOrder: 'desc' }],
-    });
+    const [allOrders, makloonKainMap] = await Promise.all([
+      prisma.order.findMany({
+        where: { isDeleted: false },
+        select: {
+          id: true,
+          nomorOrder: true,
+          tipeOrder: true,
+          tanggalOrder: true,
+          namaPelanggan: true,
+          nomorWa: true,
+          platform: true,
+          akunToko: true,
+          nomorMarketplace: true,
+          sumberPesanan: true,
+          jenisPesanan: true,
+          totalPcs: true,
+          totalTagihan: true,
+          totalBayar: true,
+          sisaTagihan: true,
+          biayaAdminMarketplace: true,
+          statusBayar: true,
+          statusOrder: true,
+          deadline: true,
+          catatan: true,
+          createdAt: true,
+          createdBy: true,
+        },
+        orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }, { nomorOrder: 'desc' }],
+      }),
+      tipeFilter === 'makloon'
+        ? getSettingJson<Record<string, MakloonKainUsageRecord>>('WORKSHEET_MAKLOON_KAIN_JSON', {})
+        : Promise.resolve({} as Record<string, MakloonKainUsageRecord>),
+    ]);
 
     const customerSet = new Set<string>();
     const platformSet = new Set<string>();
@@ -154,6 +165,7 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
       sumSisa += rowSisa;
 
       const mpShop = resolvePrivateMarketplaceShop(r);
+      const mklKain = tipeFilter === 'makloon' ? sanitizeMakloonKainUsageForRole(makloonKainMap[r.id], false) : null;
       filtered.push({
         orderId: r.id,
         nomorOrder: r.nomorOrder,
@@ -168,6 +180,7 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
         jenisPesanan: r.jenisPesanan || 'Full Order',
         isPrivateMarketplace: !!mpShop,
         shopLabel: mpShop ? mpShop.shortLabel : '',
+        makloonKain: mklKain,
         biayaAdminMarketplace: canSeeFinance ? (r.biayaAdminMarketplace || 0) : 0,
         totalPcs: rowPcs,
         totalTagihan: rowTag,
@@ -299,8 +312,11 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
           stageProgress: true,
           catatanItem: true,
         },
+        orderBy: { id: 'asc' },
       },
       namesets: true,
+      sublim: true,
+      qc: true,
       payments: {
         select: {
           id: true,
@@ -318,10 +334,15 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
   if (!ord) throw new Error('Order tidak ditemukan: ' + orderId);
 
   const canSeeFinance = isOwnerOrAdminRole(user.role);
-  const [desainMap, photoMetaMap, buktiMetaMap] = await Promise.all([
+  const isOwnerUser = isOwnerRole(user.role);
+  const isMakloonOrd = String(ord.tipeOrder || '').toLowerCase() === 'makloon';
+  const [desainMap, photoMetaMap, buktiMetaMap, makloonPartsMap, makloonKainMap, makloonKainOptions] = await Promise.all([
     getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
     getOrderItemPhotoMetaMap([ord.id]),
     canSeeFinance ? getOrderPaymentBuktiMetaMap(ord.id) : Promise.resolve({} as Record<string, string>),
+    isMakloonOrd ? getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}) : Promise.resolve({} as Record<string, any>),
+    isMakloonOrd ? getSettingJson<Record<string, MakloonKainUsageRecord>>('WORKSHEET_MAKLOON_KAIN_JSON', {}) : Promise.resolve({} as Record<string, MakloonKainUsageRecord>),
+    isMakloonOrd && canSeeFinance ? getMakloonKainCatalog(isOwnerUser) : Promise.resolve([]),
   ]);
 
   const items = ord.items.map((it) => {
@@ -393,6 +414,14 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
     }))
     : [];
 
+  let parsedMklParts = isMakloonOrd ? makloonPartsMap[ord.id] : undefined;
+  if (isMakloonOrd && !parsedMklParts && ord.makloonPartsJson) {
+    try {
+      parsedMklParts = JSON.parse(ord.makloonPartsJson);
+    } catch { }
+  }
+  const safeMklKainUsage = isMakloonOrd ? sanitizeMakloonKainUsageForRole(makloonKainMap[ord.id], isOwnerUser) : null;
+
   const resData: any = {
     orderId: ord.id,
     nomorOrder: ord.nomorOrder,
@@ -417,6 +446,11 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
     statusOrder: ord.statusOrder,
     deadline: ord.deadline || '-',
     catatan: ord.catatan || '-',
+    sublim: { status: ord.sublim?.status || 'Belum Mulai', operator: ord.sublim?.operator || '-' },
+    qc: { siapJahit: ord.qc?.jmlSiapJahit || 0, petugas: ord.qc?.petugas || '-' },
+    makloonParts: parsedMklParts || { print: {}, qc: {} },
+    makloonKainUsage: safeMklKainUsage,
+    makloonKainOptions,
     items,
     namesets,
     payments,

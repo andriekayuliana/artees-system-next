@@ -382,10 +382,11 @@ function formatWorksheetOrderRecord(
     desainMap: Record<string, boolean>;
     cuttingMap: Record<string, boolean>;
     makloonPartsMap: Record<string, any>;
+    makloonKainMap?: Record<string, any>;
     photoMetaMap?: Record<string, OrderItemPhotoUrls>;
   }
 ) {
-  const { canSeeFinance, desainMap, cuttingMap, makloonPartsMap, photoMetaMap } = opts;
+  const { canSeeFinance, desainMap, cuttingMap, makloonPartsMap, makloonKainMap, photoMetaMap } = opts;
   const ordPcs = ord.totalPcs || 0;
   const ordId = ord.id;
   const subInfo = ord.sublim
@@ -566,7 +567,19 @@ function formatWorksheetOrderRecord(
       },
       desainSent: !!(ord.desainSent || desainMap[ordId]),
       cuttingDone: !!(ord.cuttingDone || cuttingMap[ordId]),
+      sumberPesanan: ord.sumberPesanan || '-',
+      jenisPesanan: ord.jenisPesanan || 'Full Order',
       makloonParts: mp || { print: {}, qc: {} },
+      makloonKain: isMakloonOrd && makloonKainMap?.[ordId]
+        ? {
+            barangId: makloonKainMap[ordId].barangId,
+            kodeBarang: makloonKainMap[ordId].kodeBarang,
+            namaBarang: makloonKainMap[ordId].namaBarang,
+            satuan: makloonKainMap[ordId].satuan || 'Kg',
+            jumlahKg: makloonKainMap[ordId].jumlahKg || 0,
+            catatan: makloonKainMap[ordId].catatan || '-',
+          }
+        : null,
       konveksi: {
         totalKirim,
         totalKembali,
@@ -579,7 +592,7 @@ function formatWorksheetOrderRecord(
 }
 
 export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
-  const [ord, desainMap, cuttingMap, makloonPartsMap] = await Promise.all([
+  const [ord, desainMap, cuttingMap, makloonPartsMap, makloonKainMap] = await Promise.all([
     prisma.order.findFirst({
       where: { OR: [{ id: orderId }, { nomorOrder: orderId }] },
       include: {
@@ -594,6 +607,7 @@ export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
     getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
     getSettingJson<Record<string, boolean>>('WORKSHEET_CUTTING_FLAGS_JSON', {}),
     getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}),
+    getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_KAIN_JSON', {}),
   ]);
   if (!ord || ord.isDeleted || ord.statusOrder === 'Dibatalkan') return null;
   const photoMetaMap = await getOrderItemPhotoMetaMap([ord.id]);
@@ -602,6 +616,7 @@ export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
     desainMap,
     cuttingMap,
     makloonPartsMap,
+    makloonKainMap,
     photoMetaMap,
   }).record;
 }
@@ -615,7 +630,7 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
     ['stage', 'order'],
     60000,
     async () => {
-      const [orders, photoMetaMap, desainMap, cuttingMap, makloonPartsMap] = await Promise.all([
+      const [orders, photoMetaMap, desainMap, cuttingMap, makloonPartsMap, makloonKainMap] = await Promise.all([
         prisma.order.findMany({
           where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
           orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }],
@@ -632,6 +647,7 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
         getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
         getSettingJson<Record<string, boolean>>('WORKSHEET_CUTTING_FLAGS_JSON', {}),
         getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}),
+        getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_KAIN_JSON', {}),
       ]);
 
       let countTotalOrders = 0;
@@ -648,33 +664,34 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
       const itemsList = orders
         .filter((ord) => !isOpeningReceivableOrder(ord))
         .map((ord) => {
-        const formatted = formatWorksheetOrderRecord(ord, {
-          canSeeFinance,
-          desainMap,
-          cuttingMap,
-          makloonPartsMap,
-          photoMetaMap,
-        });
-        if (String(ord.tipeOrder || '').toLowerCase() !== 'makloon') {
-          const ordPcs = formatted.ordPcs;
-          countTotalOrders++;
-          countTotalPcs += ordPcs;
-          if (formatted.classification === 'selesai') {
-            countSelesaiOrders++;
-            countSelesaiPcs += ordPcs;
-          } else if (formatted.classification === 'siapKirim') {
-            countSiapKirimOrders++;
-            countSiapKirimPcs += ordPcs;
-          } else if (formatted.classification === 'belumQc') {
-            countBelumQcOrders++;
-            countBelumQcPcs += ordPcs;
-          } else {
-            countBelumSublimOrders++;
-            countBelumSublimPcs += ordPcs;
+          const formatted = formatWorksheetOrderRecord(ord, {
+            canSeeFinance,
+            desainMap,
+            cuttingMap,
+            makloonPartsMap,
+            makloonKainMap,
+            photoMetaMap,
+          });
+          if (String(ord.tipeOrder || '').toLowerCase() !== 'makloon') {
+            const ordPcs = formatted.ordPcs;
+            countTotalOrders++;
+            countTotalPcs += ordPcs;
+            if (formatted.classification === 'selesai') {
+              countSelesaiOrders++;
+              countSelesaiPcs += ordPcs;
+            } else if (formatted.classification === 'siapKirim') {
+              countSiapKirimOrders++;
+              countSiapKirimPcs += ordPcs;
+            } else if (formatted.classification === 'belumQc') {
+              countBelumQcOrders++;
+              countBelumQcPcs += ordPcs;
+            } else {
+              countBelumSublimOrders++;
+              countBelumSublimPcs += ordPcs;
+            }
           }
-        }
-        return formatted.record;
-      });
+          return formatted.record;
+        });
 
       return {
         syncSeq: nextRealtimeSeq(),
@@ -1096,7 +1113,7 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
   const txResult = await prisma.$transaction(async (tx) => {
     const ordHeader = await tx.order.findFirst({
       where: { OR: [{ id: orderLookup }, { nomorOrder: nomorLookup }] },
-      select: { id: true, statusOrder: true, totalPcs: true },
+      select: { id: true, statusOrder: true, totalPcs: true, tipeOrder: true },
     });
     if (!ordHeader) throw new Error('Order tidak ditemukan.');
 
@@ -1216,6 +1233,16 @@ export async function handleToggleItemProgress(payload: any, token?: string | nu
 
     let nextStatusOrder = ordHeader.statusOrder;
     let sjAutoSync = { sjAutoCompletedPcs: 0, sjAutoRevertedPcs: 0, sjNumbers: [] as string[] };
+    const isMakloonOrdToggle = String(ordHeader.tipeOrder || '').toLowerCase() === 'makloon';
+    if (stg === 'qc' && isMakloonOrdToggle) {
+      if (countQc >= totalUnits && totalUnits > 0 && ordHeader.statusOrder !== 'Selesai' && ordHeader.statusOrder !== 'Dikirim') {
+        await tx.order.update({ where: { id: ordHeader.id }, data: { statusOrder: 'Selesai' } });
+        nextStatusOrder = 'Selesai';
+      } else if (countQc < totalUnits && ordHeader.statusOrder === 'Selesai') {
+        await tx.order.update({ where: { id: ordHeader.id }, data: { statusOrder: 'Diproses' } });
+        nextStatusOrder = 'Diproses';
+      }
+    }
     if (stg === 'packing') {
       if (countPacking === totalUnits && totalUnits > 0 && ordHeader.statusOrder !== 'Dikirim' && ordHeader.statusOrder !== 'Selesai') {
         await tx.order.update({ where: { id: ordHeader.id }, data: { statusOrder: 'Dikirim' } });
@@ -2071,372 +2098,372 @@ export async function handleGetSuratJalanData(
         getSettingJson<Record<string, any>>('SJ_LINE_SPEC_JSON', {}),
       ]);
 
-  const tarifByModel: Record<string, number> = {};
-  if (canSeePrice) {
-    for (const m of masterModels) {
-      tarifByModel[(m.namaModel || '').toLowerCase().trim()] = m.tarifJahit || 0;
-    }
-  }
-
-  const kembaliByKirimId: Record<string, number> = {};
-  const returnsByKirimId: Record<string, any[]> = {};
-  const lastReturnByKirimId: Record<string, any> = {};
-  for (const b of kembaliRows) {
-    kembaliByKirimId[b.kirimId] = (kembaliByKirimId[b.kirimId] || 0) + (b.jmlKembali || 0);
-    if (!returnsByKirimId[b.kirimId]) returnsByKirimId[b.kirimId] = [];
-    returnsByKirimId[b.kirimId].push({
-      returnId: b.id,
-      kirimId: b.kirimId,
-      tanggal: b.tanggal || '-',
-      jam: b.jam || '',
-      jmlKembali: b.jmlKembali || 0,
-      penerima: b.penerima || '-',
-      catatan: b.catatan || '-',
-    });
-    const prev = lastReturnByKirimId[b.kirimId];
-    if (!prev || `${b.tanggal} ${b.jam || ''}` >= `${prev.tanggal} ${prev.jam || ''}`) {
-      lastReturnByKirimId[b.kirimId] = { tanggal: b.tanggal, jam: b.jam || '', petugas: b.penerima || '' };
-    }
-  }
-
-  const terkirimByOrderId: Record<string, number> = {};
-  const terkirimByOrderSpecKey: Record<string, Record<string, number>> = {};
-  const legacyTerkirimByOrderId: Record<string, number> = {};
-  const sjMap: Record<string, any> = {};
-  const sjOrderKeys: string[] = [];
-
-  for (const kr of kirimRows) {
-    const jmlKirim = kr.jmlKirim || 0;
-    const jmlKembali = kembaliByKirimId[kr.id] || 0;
-    const catMeta = parseSuratJalanCatatanMeta(kr.catatan);
-    const { isLunas, invoiceNo, isTambahanSore, sesiKirim, cleanCatatan } = catMeta;
-    const savedSpec = sjSpecMap[kr.id] && typeof sjSpecMap[kr.id] === 'object' ? sjSpecMap[kr.id] : null;
-
-    terkirimByOrderId[kr.orderId] = (terkirimByOrderId[kr.orderId] || 0) + jmlKirim;
-    if (savedSpec?.specKey) {
-      if (!terkirimByOrderSpecKey[kr.orderId]) terkirimByOrderSpecKey[kr.orderId] = {};
-      terkirimByOrderSpecKey[kr.orderId][savedSpec.specKey] =
-        (terkirimByOrderSpecKey[kr.orderId][savedSpec.specKey] || 0) + jmlKirim;
-    } else {
-      legacyTerkirimByOrderId[kr.orderId] = (legacyTerkirimByOrderId[kr.orderId] || 0) + jmlKirim;
-    }
-    if (!sjMap[kr.noSuratJalan]) {
-      sjMap[kr.noSuratJalan] = {
-        noSuratJalan: kr.noSuratJalan,
-        namaKonveksi: kr.namaKonveksi,
-        tanggal: kr.tanggal,
-        jam: kr.jam || '-',
-        petugas: kr.petugas || '-',
-        catatan: cleanCatatan,
-        isTambahanSore,
-        sesiKirim,
-        totalKirim: 0,
-        totalKembali: 0,
-        isLunas,
-        invoiceNo,
-        lines: [],
-      };
-      sjOrderKeys.push(kr.noSuratJalan);
-    }
-    if (isTambahanSore) sjMap[kr.noSuratJalan].isTambahanSore = true;
-    if (sesiKirim && !sjMap[kr.noSuratJalan].sesiKirim) sjMap[kr.noSuratJalan].sesiKirim = sesiKirim;
-
-    const tarifRow = canSeePrice ? kr.tarifPcs || tarifByModel[(kr.model || '').toLowerCase().trim()] || 0 : null;
-    sjMap[kr.noSuratJalan].totalKirim += jmlKirim;
-    sjMap[kr.noSuratJalan].totalKembali += jmlKembali;
-    if (!isLunas) sjMap[kr.noSuratJalan].isLunas = false;
-
-    sjMap[kr.noSuratJalan].lines.push({
-      kirimId: kr.id,
-      orderId: kr.orderId,
-      namaModel: kr.model || 'Jersey',
-      jmlKirim,
-      jmlKembali,
-      sisaBelum: Math.max(0, jmlKirim - jmlKembali),
-      tarifPcs: tarifRow,
-      subtotal: canSeePrice ? jmlKembali * (tarifRow || 0) : null,
-      isLunas,
-      invoiceNo,
-      lineSpec: savedSpec,
-      returns: returnsByKirimId[kr.id] || [],
-    });
-  }
-
-  const orderInfoMap: Record<string, any> = {};
-  const readyOrders: any[] = [];
-
-  for (const ord of orders) {
-    if (isOpeningReceivableOrder(ord)) continue;
-    const oItems = ord.items.map((it) => {
-      const namaModel = it.namaModel || 'Jersey Custom';
-      const material = it.materialKain || 'Dryfit Milano 160gsm';
-      const lengan = it.modelLengan || 'Pendek';
-      const kerah = it.modelKerah || 'V-Neck';
-      const bawah = it.modelBawah || 'Standar';
-      const warna = it.warna || '';
-      const ukuran = formatSuratJalanSize(it.ukuran);
-      const combinedNotes = [ord.catatan || '', it.catatanItem || ''].join(' ');
-      const rawWarna = warna && warna !== 'Custom' && warna !== '-' ? String(warna).trim() : '';
-      const warnaAuto = extractSuratJalanColors(rawWarna + ' ' + combinedNotes) || (rawWarna ? rawWarna.toUpperCase() : '-');
-      const specKey = [
-        namaModel.trim().toLowerCase(),
-        material.trim().toLowerCase(),
-        lengan.trim().toLowerCase(),
-        ukuran.trim().toLowerCase(),
-        warnaAuto.trim().toLowerCase(),
-      ].join('|');
-      return {
-        itemId: it.id,
-        namaModel,
-        material,
-        lengan,
-        kerah,
-        bawah,
-        warna,
-        warnaAuto,
-        ukuran,
-        specKey,
-        catatanItem: it.catatanItem || '',
-        fotoDepan: (photoMetaMap[it.id]?.fotoDepan) ?? '',
-        fotoBelakang: (photoMetaMap[it.id]?.fotoBelakang) ?? '',
-        fotoKerah: (photoMetaMap[it.id]?.fotoKerah) ?? '',
-        fotoBawah: (photoMetaMap[it.id]?.fotoBawah) ?? '',
-        totalPcs: it.totalPcs || 1,
-        stageProgress: it.stageProgress || '',
-      };
-    });
-    const firstSpec = oItems[0] || {};
-    orderInfoMap[ord.id] = {
-      nomorOrder: ord.nomorOrder,
-      namaPelanggan: ord.namaPelanggan,
-      tipeOrder: ord.tipeOrder,
-      deadline: ord.deadline || '-',
-      catatan: ord.catatan || '-',
-      specDetail: firstSpec,
-    };
-
-    if (summaryOnly) continue;
-    if (ord.isDeleted) continue;
-    if (['Dibatalkan', 'Dikirim', 'Selesai'].includes(ord.statusOrder)) continue;
-    if ((ord.tipeOrder || '').toLowerCase() === 'makloon' || (ord.jenisPesanan || '').toLowerCase().includes('maklun')) continue;
-
-    const isOnlineOrder = (ord.tipeOrder || '').toLowerCase() === 'online';
-    const sublimOrderDone = (ord as any).sublim?.status === 'Selesai';
-    const nsRows = Array.isArray(ord.namesets) ? ord.namesets : [];
-    const nsSub = nsRows.filter((n: any) => (n.keterangan || '').includes('[S:OK]')).length;
-    const nsQc = nsRows.filter((n: any) => (n.keterangan || '').includes('[Q:OK]')).length;
-
-    let itemSubCount = 0;
-    let unitQcCount = 0;
-    let unitDesainOkCount = 0;
-    const itemUnitDetails = oItems.map((it) => {
-      const unitInfo = buildItemUnitStates(ord.id, !!ord.desainSent, {
-        id: it.itemId,
-        totalPcs: it.totalPcs,
-        stageProgress: it.stageProgress,
-      }, desainMap);
-      let readyUnits = 0;
-      for (const us of unitInfo.unitStates) {
-        if (us.desainSent) unitDesainOkCount++;
-        if (us.stageProgress.sublim) itemSubCount++;
-        if (us.stageProgress.qc) unitQcCount++;
-        const uDesain = !isOnlineOrder || us.desainSent;
-        const uSublim = sublimOrderDone || us.stageProgress.sublim;
-        const uQc = us.stageProgress.qc;
-        if (uDesain && uSublim && uQc) readyUnits++;
-      }
-      return { item: it, qty: unitInfo.qty, readyUnits };
-    });
-
-    const orderQcJml = Math.min(ord.totalPcs, Math.max(0, Number((ord as any).qc?.jmlSiapJahit) || 0));
-    let qcReadyTotal = 0;
-    const itemReadyAllocated: number[] = [];
-
-    if (isOnlineOrder) {
-      if (unitQcCount > 0) {
-        // Per-unit stageProgress active: count only units that passed Desain + Sublim + QC
-        qcReadyTotal = itemUnitDetails.reduce((s, d) => s + d.readyUnits, 0);
-        for (const d of itemUnitDetails) itemReadyAllocated.push(d.readyUnits);
-      } else {
-        // Legacy order-level fallback (e.g. 1-pcs orders with ProductionQC row but empty stageProgress.qc)
-        const anyDesainOk = !!(ord.desainSent || desainMap[ord.id] || unitDesainOkCount > 0);
-        const anySublimOk = sublimOrderDone || itemSubCount > 0 || nsSub > 0;
-        qcReadyTotal = anyDesainOk && anySublimOk && orderQcJml > 0 ? orderQcJml : 0;
-        let rem = qcReadyTotal;
-        for (const d of itemUnitDetails) {
-          const take = Math.min(d.qty, rem);
-          itemReadyAllocated.push(take);
-          rem -= take;
+      const tarifByModel: Record<string, number> = {};
+      if (canSeePrice) {
+        for (const m of masterModels) {
+          tarifByModel[(m.namaModel || '').toLowerCase().trim()] = m.tarifJahit || 0;
         }
       }
-    } else {
-      const anySublimOk = sublimOrderDone || itemSubCount > 0 || nsSub > 0;
-      const offlineQcCount = Math.min(ord.totalPcs, Math.max(orderQcJml, unitQcCount, nsQc));
-      qcReadyTotal = anySublimOk && offlineQcCount > 0 ? offlineQcCount : 0;
-      if (unitQcCount > 0 && unitQcCount >= offlineQcCount) {
-        for (const d of itemUnitDetails) {
-          const cnt = itemUnitDetails.length > 0 ? d.readyUnits : 0;
-          itemReadyAllocated.push(cnt);
-        }
-      } else {
-        let rem = qcReadyTotal;
-        for (const d of itemUnitDetails) {
-          const take = Math.min(d.qty, rem);
-          itemReadyAllocated.push(take);
-          rem -= take;
+
+      const kembaliByKirimId: Record<string, number> = {};
+      const returnsByKirimId: Record<string, any[]> = {};
+      const lastReturnByKirimId: Record<string, any> = {};
+      for (const b of kembaliRows) {
+        kembaliByKirimId[b.kirimId] = (kembaliByKirimId[b.kirimId] || 0) + (b.jmlKembali || 0);
+        if (!returnsByKirimId[b.kirimId]) returnsByKirimId[b.kirimId] = [];
+        returnsByKirimId[b.kirimId].push({
+          returnId: b.id,
+          kirimId: b.kirimId,
+          tanggal: b.tanggal || '-',
+          jam: b.jam || '',
+          jmlKembali: b.jmlKembali || 0,
+          penerima: b.penerima || '-',
+          catatan: b.catatan || '-',
+        });
+        const prev = lastReturnByKirimId[b.kirimId];
+        if (!prev || `${b.tanggal} ${b.jam || ''}` >= `${prev.tanggal} ${prev.jam || ''}`) {
+          lastReturnByKirimId[b.kirimId] = { tanggal: b.tanggal, jam: b.jam || '', petugas: b.penerima || '' };
         }
       }
-    }
 
-    const sudahKirim = terkirimByOrderId[ord.id] || 0;
-    const sisaSiapKirim = Math.max(0, qcReadyTotal - sudahKirim);
-    if (sisaSiapKirim > 0) {
-      // Group ready items by specKey and deduct already-sent counts (specKey matches first, then legacy FIFO)
-      const groupedSpecs: Record<string, any> = {};
-      const groupedOrder: string[] = [];
-      itemUnitDetails.forEach((d, idx) => {
-        const readyQty = itemReadyAllocated[idx] || 0;
-        if (readyQty <= 0) return;
-        const it = d.item;
-        if (!groupedSpecs[it.specKey]) {
-          groupedSpecs[it.specKey] = {
-            specKey: it.specKey,
-            namaModel: it.namaModel,
-            material: it.material,
-            lengan: it.lengan,
-            ukuran: it.ukuran,
-            warnaAuto: it.warnaAuto,
-            jmlPcs: 0,
+      const terkirimByOrderId: Record<string, number> = {};
+      const terkirimByOrderSpecKey: Record<string, Record<string, number>> = {};
+      const legacyTerkirimByOrderId: Record<string, number> = {};
+      const sjMap: Record<string, any> = {};
+      const sjOrderKeys: string[] = [];
+
+      for (const kr of kirimRows) {
+        const jmlKirim = kr.jmlKirim || 0;
+        const jmlKembali = kembaliByKirimId[kr.id] || 0;
+        const catMeta = parseSuratJalanCatatanMeta(kr.catatan);
+        const { isLunas, invoiceNo, isTambahanSore, sesiKirim, cleanCatatan } = catMeta;
+        const savedSpec = sjSpecMap[kr.id] && typeof sjSpecMap[kr.id] === 'object' ? sjSpecMap[kr.id] : null;
+
+        terkirimByOrderId[kr.orderId] = (terkirimByOrderId[kr.orderId] || 0) + jmlKirim;
+        if (savedSpec?.specKey) {
+          if (!terkirimByOrderSpecKey[kr.orderId]) terkirimByOrderSpecKey[kr.orderId] = {};
+          terkirimByOrderSpecKey[kr.orderId][savedSpec.specKey] =
+            (terkirimByOrderSpecKey[kr.orderId][savedSpec.specKey] || 0) + jmlKirim;
+        } else {
+          legacyTerkirimByOrderId[kr.orderId] = (legacyTerkirimByOrderId[kr.orderId] || 0) + jmlKirim;
+        }
+        if (!sjMap[kr.noSuratJalan]) {
+          sjMap[kr.noSuratJalan] = {
+            noSuratJalan: kr.noSuratJalan,
+            namaKonveksi: kr.namaKonveksi,
+            tanggal: kr.tanggal,
+            jam: kr.jam || '-',
+            petugas: kr.petugas || '-',
+            catatan: cleanCatatan,
+            isTambahanSore,
+            sesiKirim,
+            totalKirim: 0,
+            totalKembali: 0,
+            isLunas,
+            invoiceNo,
+            lines: [],
           };
-          groupedOrder.push(it.specKey);
+          sjOrderKeys.push(kr.noSuratJalan);
         }
-        groupedSpecs[it.specKey].jmlPcs += readyQty;
-      });
+        if (isTambahanSore) sjMap[kr.noSuratJalan].isTambahanSore = true;
+        if (sesiKirim && !sjMap[kr.noSuratJalan].sesiKirim) sjMap[kr.noSuratJalan].sesiKirim = sesiKirim;
 
-      const sentBySpec = { ...(terkirimByOrderSpecKey[ord.id] || {}) };
-      let legacyRem = legacyTerkirimByOrderId[ord.id] || 0;
-      const specLines: any[] = [];
-      for (const sk of groupedOrder) {
-        const g = groupedSpecs[sk];
-        const sentSpecific = Math.min(g.jmlPcs, sentBySpec[sk] || 0);
-        if (sentBySpec[sk]) sentBySpec[sk] -= sentSpecific;
-        let remain = g.jmlPcs - sentSpecific;
-        if (legacyRem > 0 && remain > 0) {
-          const takeLegacy = Math.min(remain, legacyRem);
-          remain -= takeLegacy;
-          legacyRem -= takeLegacy;
-        }
-        if (remain > 0) {
-          specLines.push({ ...g, jmlPcs: remain });
-        }
-      }
+        const tarifRow = canSeePrice ? kr.tarifPcs || tarifByModel[(kr.model || '').toLowerCase().trim()] || 0 : null;
+        sjMap[kr.noSuratJalan].totalKirim += jmlKirim;
+        sjMap[kr.noSuratJalan].totalKembali += jmlKembali;
+        if (!isLunas) sjMap[kr.noSuratJalan].isLunas = false;
 
-      if (specLines.length === 0) {
-        specLines.push({
-          specKey: firstSpec.specKey || 'default',
-          namaModel: firstSpec.namaModel || 'Jersey V-Neck Pendek',
-          material: firstSpec.material || '-',
-          lengan: firstSpec.lengan || 'Pendek',
-          ukuran: firstSpec.ukuran || '-',
-          warnaAuto: firstSpec.warnaAuto || '-',
-          jmlPcs: sisaSiapKirim,
+        sjMap[kr.noSuratJalan].lines.push({
+          kirimId: kr.id,
+          orderId: kr.orderId,
+          namaModel: kr.model || 'Jersey',
+          jmlKirim,
+          jmlKembali,
+          sisaBelum: Math.max(0, jmlKirim - jmlKembali),
+          tarifPcs: tarifRow,
+          subtotal: canSeePrice ? jmlKembali * (tarifRow || 0) : null,
+          isLunas,
+          invoiceNo,
+          lineSpec: savedSpec,
+          returns: returnsByKirimId[kr.id] || [],
         });
       }
 
-      readyOrders.push({
-        orderId: ord.id,
-        nomorOrder: ord.nomorOrder,
-        tipeOrder: ord.tipeOrder,
-        tanggalOrder: ord.tanggalOrder,
-        deadline: ord.deadline || '-',
-        namaPelanggan: ord.namaPelanggan,
-        totalPcs: ord.totalPcs,
-        qcReadyTotal,
-        sudahKirim,
-        sisaSiapKirim,
-        defaultModel: firstSpec.namaModel || 'Jersey V-Neck Pendek',
-        defaultLengan: firstSpec.lengan || 'Lengan Pendek',
-        items: oItems,
-        specLines,
-      });
-    }
-  }
+      const orderInfoMap: Record<string, any> = {};
+      const readyOrders: any[] = [];
 
-  const suratJalanList = sjOrderKeys.map((key) => {
-    const sj = sjMap[key];
-    let hasOffline = false;
-    let hasUrgent = false;
-    let lastRet: any = null;
-    for (const line of sj.lines) {
-      const inf = orderInfoMap[line.orderId] || {};
-      const sp = inf.specDetail || {};
-      const ls = line.lineSpec || null;
-      const combinedNotes = [inf.catatan || '', sp.catatanItem || ''].join(' ');
-      const rawWarna = (ls?.warna && ls.warna !== '-' ? ls.warna : sp.warna) && (ls?.warna || sp.warna) !== 'Custom' && (ls?.warna || sp.warna) !== '-'
-        ? String(ls?.warna || sp.warna).trim()
-        : '';
-      const warnaAuto = ls?.warna && ls.warna !== '-' ? String(ls.warna) : extractSuratJalanColors(rawWarna + ' ' + combinedNotes);
-      line.nomorOrder = inf.nomorOrder || line.orderId;
-      line.namaPelanggan = inf.namaPelanggan || '-';
-      line.tipeOrder = inf.tipeOrder || 'Online';
-      line.deadline = inf.deadline || '-';
-      line.catatanOrder = inf.catatan || '-';
-      line.specDetail = sp;
-      line.ukuran = ls?.ukuran || sp.ukuran || '-';
-      line.material = ls?.material || sp.material || '-';
-      line.lengan = sjLenganMap[line.kirimId] || ls?.lengan || sp.lengan || '-';
-      line.warnaAuto = warnaAuto || (rawWarna ? rawWarna.toUpperCase() : '-');
-      line.keteranganUrgent = extractSuratJalanUrgent(combinedNotes);
-      if (line.keteranganUrgent === 'URGENT') hasUrgent = true;
-      if (line.tipeOrder === 'Offline') hasOffline = true;
-      const rInfo = lastReturnByKirimId[line.kirimId];
-      if (rInfo && (!lastRet || `${rInfo.tanggal} ${rInfo.jam}` >= `${lastRet.tanggal} ${lastRet.jam}`)) {
-        lastRet = rInfo;
-      }
-    }
-    sj.tipeSuratJalan = hasOffline ? 'Offline' : 'Online';
-    sj.hasUrgent = hasUrgent;
-    sj.sisaBelum = Math.max(0, (sj.totalKirim || 0) - (sj.totalKembali || 0));
-    sj.lastReturnInfo = lastRet;
-    sj.statusPenerimaan = sj.totalKembali >= sj.totalKirim && sj.totalKirim > 0 ? 'LENGKAP' : sj.totalKembali > 0 ? 'PARSIAL' : 'DI KONVEKSI';
-
-    const batchMap: Record<string, any> = {};
-    for (const line of sj.lines) {
-      const lineReturns = Array.isArray(line.returns) ? line.returns : [];
-      for (const ret of lineReturns) {
-        const bKey = `${ret.tanggal}|${ret.jam || ''}|${ret.penerima || ''}|${ret.catatan || ''}`;
-        if (!batchMap[bKey]) {
-          batchMap[bKey] = {
-            tanggal: ret.tanggal || '-',
-            jam: ret.jam || '',
-            penerima: ret.penerima || '-',
-            catatan: ret.catatan || '-',
-            totalPcs: 0,
-            returnIds: [],
-            items: [],
+      for (const ord of orders) {
+        if (isOpeningReceivableOrder(ord)) continue;
+        const oItems = ord.items.map((it) => {
+          const namaModel = it.namaModel || 'Jersey Custom';
+          const material = it.materialKain || 'Dryfit Milano 160gsm';
+          const lengan = it.modelLengan || 'Pendek';
+          const kerah = it.modelKerah || 'V-Neck';
+          const bawah = it.modelBawah || 'Standar';
+          const warna = it.warna || '';
+          const ukuran = formatSuratJalanSize(it.ukuran);
+          const combinedNotes = [ord.catatan || '', it.catatanItem || ''].join(' ');
+          const rawWarna = warna && warna !== 'Custom' && warna !== '-' ? String(warna).trim() : '';
+          const warnaAuto = extractSuratJalanColors(rawWarna + ' ' + combinedNotes) || (rawWarna ? rawWarna.toUpperCase() : '-');
+          const specKey = [
+            namaModel.trim().toLowerCase(),
+            material.trim().toLowerCase(),
+            lengan.trim().toLowerCase(),
+            ukuran.trim().toLowerCase(),
+            warnaAuto.trim().toLowerCase(),
+          ].join('|');
+          return {
+            itemId: it.id,
+            namaModel,
+            material,
+            lengan,
+            kerah,
+            bawah,
+            warna,
+            warnaAuto,
+            ukuran,
+            specKey,
+            catatanItem: it.catatanItem || '',
+            fotoDepan: (photoMetaMap[it.id]?.fotoDepan) ?? '',
+            fotoBelakang: (photoMetaMap[it.id]?.fotoBelakang) ?? '',
+            fotoKerah: (photoMetaMap[it.id]?.fotoKerah) ?? '',
+            fotoBawah: (photoMetaMap[it.id]?.fotoBawah) ?? '',
+            totalPcs: it.totalPcs || 1,
+            stageProgress: it.stageProgress || '',
           };
-        }
-        batchMap[bKey].totalPcs += Number(ret.jmlKembali) || 0;
-        batchMap[bKey].returnIds.push(ret.returnId);
-        batchMap[bKey].items.push({
-          nomorOrder: line.nomorOrder,
-          namaPelanggan: line.namaPelanggan,
-          namaModel: line.namaModel,
-          material: line.material,
-          lengan: line.lengan,
-          ukuran: line.ukuran,
-          warna: line.warnaAuto,
-          jmlKembali: Number(ret.jmlKembali) || 0,
         });
-      }
-    }
-    sj.returnBatches = Object.values(batchMap).sort((a: any, b: any) =>
-      `${a.tanggal} ${a.jam}`.localeCompare(`${b.tanggal} ${b.jam}`)
-    );
-      return sj;
-    });
+        const firstSpec = oItems[0] || {};
+        orderInfoMap[ord.id] = {
+          nomorOrder: ord.nomorOrder,
+          namaPelanggan: ord.namaPelanggan,
+          tipeOrder: ord.tipeOrder,
+          deadline: ord.deadline || '-',
+          catatan: ord.catatan || '-',
+          specDetail: firstSpec,
+        };
 
-    return { readyOrders, suratJalanList, masterModels, masterKonveksiList, canSeePrice, canManageKonveksi };
+        if (summaryOnly) continue;
+        if (ord.isDeleted) continue;
+        if (['Dibatalkan', 'Dikirim', 'Selesai'].includes(ord.statusOrder)) continue;
+        if ((ord.tipeOrder || '').toLowerCase() === 'makloon' || (ord.jenisPesanan || '').toLowerCase().includes('maklun')) continue;
+
+        const isOnlineOrder = (ord.tipeOrder || '').toLowerCase() === 'online';
+        const sublimOrderDone = (ord as any).sublim?.status === 'Selesai';
+        const nsRows = Array.isArray(ord.namesets) ? ord.namesets : [];
+        const nsSub = nsRows.filter((n: any) => (n.keterangan || '').includes('[S:OK]')).length;
+        const nsQc = nsRows.filter((n: any) => (n.keterangan || '').includes('[Q:OK]')).length;
+
+        let itemSubCount = 0;
+        let unitQcCount = 0;
+        let unitDesainOkCount = 0;
+        const itemUnitDetails = oItems.map((it) => {
+          const unitInfo = buildItemUnitStates(ord.id, !!ord.desainSent, {
+            id: it.itemId,
+            totalPcs: it.totalPcs,
+            stageProgress: it.stageProgress,
+          }, desainMap);
+          let readyUnits = 0;
+          for (const us of unitInfo.unitStates) {
+            if (us.desainSent) unitDesainOkCount++;
+            if (us.stageProgress.sublim) itemSubCount++;
+            if (us.stageProgress.qc) unitQcCount++;
+            const uDesain = !isOnlineOrder || us.desainSent;
+            const uSublim = sublimOrderDone || us.stageProgress.sublim;
+            const uQc = us.stageProgress.qc;
+            if (uDesain && uSublim && uQc) readyUnits++;
+          }
+          return { item: it, qty: unitInfo.qty, readyUnits };
+        });
+
+        const orderQcJml = Math.min(ord.totalPcs, Math.max(0, Number((ord as any).qc?.jmlSiapJahit) || 0));
+        let qcReadyTotal = 0;
+        const itemReadyAllocated: number[] = [];
+
+        if (isOnlineOrder) {
+          if (unitQcCount > 0) {
+            // Per-unit stageProgress active: count only units that passed Desain + Sublim + QC
+            qcReadyTotal = itemUnitDetails.reduce((s, d) => s + d.readyUnits, 0);
+            for (const d of itemUnitDetails) itemReadyAllocated.push(d.readyUnits);
+          } else {
+            // Legacy order-level fallback (e.g. 1-pcs orders with ProductionQC row but empty stageProgress.qc)
+            const anyDesainOk = !!(ord.desainSent || desainMap[ord.id] || unitDesainOkCount > 0);
+            const anySublimOk = sublimOrderDone || itemSubCount > 0 || nsSub > 0;
+            qcReadyTotal = anyDesainOk && anySublimOk && orderQcJml > 0 ? orderQcJml : 0;
+            let rem = qcReadyTotal;
+            for (const d of itemUnitDetails) {
+              const take = Math.min(d.qty, rem);
+              itemReadyAllocated.push(take);
+              rem -= take;
+            }
+          }
+        } else {
+          const anySublimOk = sublimOrderDone || itemSubCount > 0 || nsSub > 0;
+          const offlineQcCount = Math.min(ord.totalPcs, Math.max(orderQcJml, unitQcCount, nsQc));
+          qcReadyTotal = anySublimOk && offlineQcCount > 0 ? offlineQcCount : 0;
+          if (unitQcCount > 0 && unitQcCount >= offlineQcCount) {
+            for (const d of itemUnitDetails) {
+              const cnt = itemUnitDetails.length > 0 ? d.readyUnits : 0;
+              itemReadyAllocated.push(cnt);
+            }
+          } else {
+            let rem = qcReadyTotal;
+            for (const d of itemUnitDetails) {
+              const take = Math.min(d.qty, rem);
+              itemReadyAllocated.push(take);
+              rem -= take;
+            }
+          }
+        }
+
+        const sudahKirim = terkirimByOrderId[ord.id] || 0;
+        const sisaSiapKirim = Math.max(0, qcReadyTotal - sudahKirim);
+        if (sisaSiapKirim > 0) {
+          // Group ready items by specKey and deduct already-sent counts (specKey matches first, then legacy FIFO)
+          const groupedSpecs: Record<string, any> = {};
+          const groupedOrder: string[] = [];
+          itemUnitDetails.forEach((d, idx) => {
+            const readyQty = itemReadyAllocated[idx] || 0;
+            if (readyQty <= 0) return;
+            const it = d.item;
+            if (!groupedSpecs[it.specKey]) {
+              groupedSpecs[it.specKey] = {
+                specKey: it.specKey,
+                namaModel: it.namaModel,
+                material: it.material,
+                lengan: it.lengan,
+                ukuran: it.ukuran,
+                warnaAuto: it.warnaAuto,
+                jmlPcs: 0,
+              };
+              groupedOrder.push(it.specKey);
+            }
+            groupedSpecs[it.specKey].jmlPcs += readyQty;
+          });
+
+          const sentBySpec = { ...(terkirimByOrderSpecKey[ord.id] || {}) };
+          let legacyRem = legacyTerkirimByOrderId[ord.id] || 0;
+          const specLines: any[] = [];
+          for (const sk of groupedOrder) {
+            const g = groupedSpecs[sk];
+            const sentSpecific = Math.min(g.jmlPcs, sentBySpec[sk] || 0);
+            if (sentBySpec[sk]) sentBySpec[sk] -= sentSpecific;
+            let remain = g.jmlPcs - sentSpecific;
+            if (legacyRem > 0 && remain > 0) {
+              const takeLegacy = Math.min(remain, legacyRem);
+              remain -= takeLegacy;
+              legacyRem -= takeLegacy;
+            }
+            if (remain > 0) {
+              specLines.push({ ...g, jmlPcs: remain });
+            }
+          }
+
+          if (specLines.length === 0) {
+            specLines.push({
+              specKey: firstSpec.specKey || 'default',
+              namaModel: firstSpec.namaModel || 'Jersey V-Neck Pendek',
+              material: firstSpec.material || '-',
+              lengan: firstSpec.lengan || 'Pendek',
+              ukuran: firstSpec.ukuran || '-',
+              warnaAuto: firstSpec.warnaAuto || '-',
+              jmlPcs: sisaSiapKirim,
+            });
+          }
+
+          readyOrders.push({
+            orderId: ord.id,
+            nomorOrder: ord.nomorOrder,
+            tipeOrder: ord.tipeOrder,
+            tanggalOrder: ord.tanggalOrder,
+            deadline: ord.deadline || '-',
+            namaPelanggan: ord.namaPelanggan,
+            totalPcs: ord.totalPcs,
+            qcReadyTotal,
+            sudahKirim,
+            sisaSiapKirim,
+            defaultModel: firstSpec.namaModel || 'Jersey V-Neck Pendek',
+            defaultLengan: firstSpec.lengan || 'Lengan Pendek',
+            items: oItems,
+            specLines,
+          });
+        }
+      }
+
+      const suratJalanList = sjOrderKeys.map((key) => {
+        const sj = sjMap[key];
+        let hasOffline = false;
+        let hasUrgent = false;
+        let lastRet: any = null;
+        for (const line of sj.lines) {
+          const inf = orderInfoMap[line.orderId] || {};
+          const sp = inf.specDetail || {};
+          const ls = line.lineSpec || null;
+          const combinedNotes = [inf.catatan || '', sp.catatanItem || ''].join(' ');
+          const rawWarna = (ls?.warna && ls.warna !== '-' ? ls.warna : sp.warna) && (ls?.warna || sp.warna) !== 'Custom' && (ls?.warna || sp.warna) !== '-'
+            ? String(ls?.warna || sp.warna).trim()
+            : '';
+          const warnaAuto = ls?.warna && ls.warna !== '-' ? String(ls.warna) : extractSuratJalanColors(rawWarna + ' ' + combinedNotes);
+          line.nomorOrder = inf.nomorOrder || line.orderId;
+          line.namaPelanggan = inf.namaPelanggan || '-';
+          line.tipeOrder = inf.tipeOrder || 'Online';
+          line.deadline = inf.deadline || '-';
+          line.catatanOrder = inf.catatan || '-';
+          line.specDetail = sp;
+          line.ukuran = ls?.ukuran || sp.ukuran || '-';
+          line.material = ls?.material || sp.material || '-';
+          line.lengan = sjLenganMap[line.kirimId] || ls?.lengan || sp.lengan || '-';
+          line.warnaAuto = warnaAuto || (rawWarna ? rawWarna.toUpperCase() : '-');
+          line.keteranganUrgent = extractSuratJalanUrgent(combinedNotes);
+          if (line.keteranganUrgent === 'URGENT') hasUrgent = true;
+          if (line.tipeOrder === 'Offline') hasOffline = true;
+          const rInfo = lastReturnByKirimId[line.kirimId];
+          if (rInfo && (!lastRet || `${rInfo.tanggal} ${rInfo.jam}` >= `${lastRet.tanggal} ${lastRet.jam}`)) {
+            lastRet = rInfo;
+          }
+        }
+        sj.tipeSuratJalan = hasOffline ? 'Offline' : 'Online';
+        sj.hasUrgent = hasUrgent;
+        sj.sisaBelum = Math.max(0, (sj.totalKirim || 0) - (sj.totalKembali || 0));
+        sj.lastReturnInfo = lastRet;
+        sj.statusPenerimaan = sj.totalKembali >= sj.totalKirim && sj.totalKirim > 0 ? 'LENGKAP' : sj.totalKembali > 0 ? 'PARSIAL' : 'DI KONVEKSI';
+
+        const batchMap: Record<string, any> = {};
+        for (const line of sj.lines) {
+          const lineReturns = Array.isArray(line.returns) ? line.returns : [];
+          for (const ret of lineReturns) {
+            const bKey = `${ret.tanggal}|${ret.jam || ''}|${ret.penerima || ''}|${ret.catatan || ''}`;
+            if (!batchMap[bKey]) {
+              batchMap[bKey] = {
+                tanggal: ret.tanggal || '-',
+                jam: ret.jam || '',
+                penerima: ret.penerima || '-',
+                catatan: ret.catatan || '-',
+                totalPcs: 0,
+                returnIds: [],
+                items: [],
+              };
+            }
+            batchMap[bKey].totalPcs += Number(ret.jmlKembali) || 0;
+            batchMap[bKey].returnIds.push(ret.returnId);
+            batchMap[bKey].items.push({
+              nomorOrder: line.nomorOrder,
+              namaPelanggan: line.namaPelanggan,
+              namaModel: line.namaModel,
+              material: line.material,
+              lengan: line.lengan,
+              ukuran: line.ukuran,
+              warna: line.warnaAuto,
+              jmlKembali: Number(ret.jmlKembali) || 0,
+            });
+          }
+        }
+        sj.returnBatches = Object.values(batchMap).sort((a: any, b: any) =>
+          `${a.tanggal} ${a.jam}`.localeCompare(`${b.tanggal} ${b.jam}`)
+        );
+        return sj;
+      });
+
+      return { readyOrders, suratJalanList, masterModels, masterKonveksiList, canSeePrice, canManageKonveksi };
     }
   );
 }
@@ -3626,22 +3653,22 @@ export async function handleGetDailyChecklistDashboard(filters: any, token?: str
   const savedLog = logsMap[targetDate] || null;
   const currentLog: DailyChecklistDayLog = savedLog
     ? {
-        ...savedLog,
-        totalCount: templates.length,
-        doneCount: (savedLog.checkedIds || []).filter((id) => templates.some((t) => t.id === id)).length,
-      }
+      ...savedLog,
+      totalCount: templates.length,
+      doneCount: (savedLog.checkedIds || []).filter((id) => templates.some((t) => t.id === id)).length,
+    }
     : {
-        date: targetDate,
-        checkedIds: [],
-        notesPerItem: {},
-        catatanShift: '',
-        kendalaUrgent: '',
-        urgentResolved: false,
-        totalCount: templates.length,
-        doneCount: 0,
-        updatedAt: '',
-        updatedBy: '',
-      };
+      date: targetDate,
+      checkedIds: [],
+      notesPerItem: {},
+      catatanShift: '',
+      kendalaUrgent: '',
+      urgentResolved: false,
+      totalCount: templates.length,
+      doneCount: 0,
+      updatedAt: '',
+      updatedBy: '',
+    };
 
   const recentLogs = Object.keys(logsMap)
     .sort()

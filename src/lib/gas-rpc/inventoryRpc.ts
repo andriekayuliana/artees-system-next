@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { publishRealtimeEvent } from '@/lib/realtime/ablyServer';
 import {
   GasUser,
   requireGasUser,
@@ -7,9 +8,13 @@ import {
   isKepalaProduksiRole,
   canEditInventoryMutasiRole,
   formatWibDateOnly,
+  formatWibDateTime,
   formatWibCompactDate,
   makeRand3,
   logGasActivity,
+  getSettingJson,
+  setSettingJson,
+  bumpSyncDomains,
 } from './context';
 
 export async function handleGetInventory(filters: any, token?: string | null, cookieUser?: GasUser | null) {
@@ -1101,4 +1106,286 @@ export async function handleSaveSupplier(payload: any, token?: string | null, co
   });
   await logGasActivity(user.userId, user.username, 'Tambah Supplier', 'Purchasing', supId, '-', namaToko, 'Supplier baru ditambahkan');
   return { success: true, message: `Supplier "${namaToko}" berhasil ditambahkan!` };
+}
+
+export type MakloonKainUsageRecord = {
+  orderId: string;
+  nomorOrder: string;
+  barangId: string;
+  kodeBarang: string;
+  namaBarang: string;
+  satuan: string;
+  jumlahKg: number;
+  mutasiId: string;
+  hargaBeliUnit?: number;
+  modalTotal?: number;
+  catatan: string;
+  updatedAt: string;
+  updatedBy: string;
+};
+
+export function sanitizeMakloonKainUsageForRole(
+  rec: MakloonKainUsageRecord | null | undefined,
+  includeBuyPrice: boolean
+): MakloonKainUsageRecord | null {
+  if (!rec) return null;
+  if (includeBuyPrice) return { ...rec };
+  return {
+    orderId: rec.orderId,
+    nomorOrder: rec.nomorOrder,
+    barangId: rec.barangId,
+    kodeBarang: rec.kodeBarang,
+    namaBarang: rec.namaBarang,
+    satuan: rec.satuan,
+    jumlahKg: rec.jumlahKg,
+    mutasiId: rec.mutasiId,
+    catatan: rec.catatan,
+    updatedAt: rec.updatedAt,
+    updatedBy: rec.updatedBy,
+  };
+}
+
+export async function getMakloonKainCatalog(includeBuyPrice = false) {
+  const rows = await prisma.inventoryItem.findMany({
+    where: { NOT: { status: 'Dihapus' } },
+    orderBy: [{ nama: 'asc' }, { id: 'asc' }],
+  });
+  return rows
+    .filter((r) => String(r.kategori || '').toLowerCase().trim() === 'kain')
+    .map((r) => ({
+      barangId: r.id,
+      kodeBarang: r.kode,
+      namaBarang: r.nama,
+      satuan: r.satuan || 'Kg',
+      stok: Math.round((Number(r.stok) || 0) * 100) / 100,
+      ...(includeBuyPrice ? { hargaBeli: Math.round(Number(r.hargaBeli) || 0) } : {}),
+    }));
+}
+
+export async function handleSaveMakloonKainUsage(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Admin dan Owner yang dapat menginput atau mengedit pemakaian kain Makloon.');
+  }
+
+  const orderLookup = String(payload?.orderId || payload?.nomorOrder || '').trim();
+  if (!orderLookup) throw new Error('Order ID Makloon wajib diisi.');
+
+  const newJumlahKg = Math.round((parseFloat(payload?.jumlahKg) || 0) * 100) / 100;
+  if (newJumlahKg < 0) throw new Error('Jumlah kain terpakai tidak boleh negatif.');
+
+  const reqBarangId = String(payload?.barangId || '').trim();
+  if (newJumlahKg > 0 && !reqBarangId) {
+    throw new Error('Pilih jenis kain dari stok gudang terlebih dahulu.');
+  }
+
+  const newCatatan = String(payload?.catatan || '').trim() || '-';
+  const todayStr = formatWibDateOnly();
+  const nowStr = formatWibDateTime();
+  const compact = formatWibCompactDate();
+
+  const txRes = await prisma.$transaction(async (tx) => {
+    const ord = await tx.order.findFirst({
+      where: {
+        OR: [{ id: orderLookup }, { nomorOrder: orderLookup }],
+        isDeleted: false,
+      },
+      select: { id: true, nomorOrder: true, tipeOrder: true, namaPelanggan: true, sumberPesanan: true },
+    });
+    if (!ord) throw new Error('Order Makloon tidak ditemukan.');
+    if (String(ord.tipeOrder || '').toLowerCase() !== 'makloon') {
+      throw new Error('Pemakaian kain Jobsheet khusus untuk Order Makloon.');
+    }
+
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'mkl_kain_' + ord.id}))`;
+
+    const settingRow = await tx.appSetting.findUnique({ where: { key: 'WORKSHEET_MAKLOON_KAIN_JSON' } });
+    let map: Record<string, MakloonKainUsageRecord> = {};
+    if (settingRow?.value) {
+      try {
+        map = JSON.parse(settingRow.value);
+      } catch {
+        map = {};
+      }
+    }
+
+    const prevRec = map[ord.id] || null;
+    const oldMut = prevRec?.mutasiId
+      ? await tx.inventoryMutasi.findUnique({ where: { id: prevRec.mutasiId } })
+      : null;
+
+    let savedRec: MakloonKainUsageRecord | null = null;
+    let msg = '';
+    let stokLog = '';
+
+    if (newJumlahKg === 0) {
+      if (oldMut) {
+        const oldItem = await tx.inventoryItem.findUnique({ where: { id: oldMut.barangId } });
+        if (oldItem) {
+          const restored = Math.round((oldItem.stok + (Number(oldMut.jumlah) || 0)) * 100) / 100;
+          await tx.inventoryItem.update({
+            where: { id: oldItem.id },
+            data: { stok: restored, nilaiPersediaan: restored * oldItem.hargaBeli },
+          });
+          stokLog = `Dikembalikan ${oldMut.jumlah} ${oldItem.satuan} ke "${oldItem.nama}"`;
+        }
+        await tx.inventoryMutasi.delete({ where: { id: oldMut.id } });
+      }
+      delete map[ord.id];
+      msg = 'Pemakaian kain Makloon di-reset ke 0 Kg dan stok gudang dikembalikan.';
+    } else {
+      const targetItem = await tx.inventoryItem.findUnique({ where: { id: reqBarangId } });
+      if (!targetItem) throw new Error('Item kain tidak ditemukan di gudang.');
+
+      const noteLine = newCatatan !== '-' ? `Jobsheet ${ord.nomorOrder}: ${newCatatan}` : `Jobsheet Makloon ${ord.nomorOrder} (${ord.namaPelanggan})`;
+      let finalMutId = '';
+      let nextTargetStok = targetItem.stok;
+
+      if (oldMut && oldMut.barangId === targetItem.id) {
+        const oldQty = Number(oldMut.jumlah) || 0;
+        const deltaKeluar = Math.round((newJumlahKg - oldQty) * 100) / 100;
+        nextTargetStok = Math.round((targetItem.stok - deltaKeluar) * 100) / 100;
+        if (nextTargetStok < 0) {
+          throw new Error(`Stok "${targetItem.nama}" tidak mencukupi! Sisa saat ini ${targetItem.stok} ${targetItem.satuan}, kurang ${Math.abs(nextTargetStok)} ${targetItem.satuan}.`);
+        }
+        await tx.inventoryItem.update({
+          where: { id: targetItem.id },
+          data: { stok: nextTargetStok, nilaiPersediaan: nextTargetStok * targetItem.hargaBeli },
+        });
+        await tx.inventoryMutasi.update({
+          where: { id: oldMut.id },
+          data: {
+            tanggal: todayStr,
+            jumlah: newJumlahKg,
+            satuan: targetItem.satuan,
+            refTransaksi: ord.nomorOrder,
+            operator: user.namaLengkap,
+            catatan: noteLine,
+          },
+        });
+        finalMutId = oldMut.id;
+        stokLog = deltaKeluar === 0
+          ? `${targetItem.nama}: tetap ${newJumlahKg} ${targetItem.satuan}`
+          : `${targetItem.nama}: ${oldQty} → ${newJumlahKg} ${targetItem.satuan} (stok sisa ${nextTargetStok})`;
+        msg = `Estimasi kain "${targetItem.nama}" diperbarui (${oldQty} → ${newJumlahKg} ${targetItem.satuan}). Stok sisa: ${nextTargetStok} ${targetItem.satuan}.`;
+      } else {
+        if (oldMut) {
+          const oldItem = await tx.inventoryItem.findUnique({ where: { id: oldMut.barangId } });
+          if (oldItem) {
+            const restoredOld = Math.round((oldItem.stok + (Number(oldMut.jumlah) || 0)) * 100) / 100;
+            await tx.inventoryItem.update({
+              where: { id: oldItem.id },
+              data: { stok: restoredOld, nilaiPersediaan: restoredOld * oldItem.hargaBeli },
+            });
+          }
+        }
+
+        nextTargetStok = Math.round((targetItem.stok - newJumlahKg) * 100) / 100;
+        if (nextTargetStok < 0) {
+          throw new Error(`Stok "${targetItem.nama}" tidak mencukupi! Sisa stok saat ini: ${targetItem.stok} ${targetItem.satuan}.`);
+        }
+        await tx.inventoryItem.update({
+          where: { id: targetItem.id },
+          data: { stok: nextTargetStok, nilaiPersediaan: nextTargetStok * targetItem.hargaBeli },
+        });
+
+        if (oldMut) {
+          await tx.inventoryMutasi.update({
+            where: { id: oldMut.id },
+            data: {
+              tanggal: todayStr,
+              barangId: targetItem.id,
+              jenis: 'Keluar (Makloon)',
+              jumlah: newJumlahKg,
+              satuan: targetItem.satuan,
+              refTransaksi: ord.nomorOrder,
+              operator: user.namaLengkap,
+              catatan: noteLine,
+            },
+          });
+          finalMutId = oldMut.id;
+        } else {
+          finalMutId = `MUT-${compact}-${Math.floor(Math.random() * 10000)}`;
+          await tx.inventoryMutasi.create({
+            data: {
+              id: finalMutId,
+              tanggal: todayStr,
+              barangId: targetItem.id,
+              jenis: 'Keluar (Makloon)',
+              jumlah: newJumlahKg,
+              satuan: targetItem.satuan,
+              refTransaksi: ord.nomorOrder,
+              operator: user.namaLengkap,
+              catatan: noteLine,
+            },
+          });
+        }
+        stokLog = `${targetItem.nama}: ${newJumlahKg} ${targetItem.satuan} (sisa ${nextTargetStok})`;
+        msg = `Pemakaian kain "${targetItem.nama}" ${newJumlahKg} ${targetItem.satuan} tercatat & stok gudang terpotong (sisa ${nextTargetStok} ${targetItem.satuan}).`;
+      }
+
+      const buyUnit = Math.round(Number(targetItem.hargaBeli) || 0);
+      savedRec = {
+        orderId: ord.id,
+        nomorOrder: ord.nomorOrder,
+        barangId: targetItem.id,
+        kodeBarang: targetItem.kode,
+        namaBarang: targetItem.nama,
+        satuan: targetItem.satuan || 'Kg',
+        jumlahKg: newJumlahKg,
+        mutasiId: finalMutId,
+        hargaBeliUnit: buyUnit,
+        modalTotal: Math.round(newJumlahKg * buyUnit),
+        catatan: newCatatan,
+        updatedAt: nowStr,
+        updatedBy: user.namaLengkap,
+      };
+      map[ord.id] = savedRec;
+
+      if (ord.sumberPesanan !== 'Bahan Artees') {
+        await tx.order.update({ where: { id: ord.id }, data: { sumberPesanan: 'Bahan Artees' } });
+      }
+    }
+
+    const nextJson = JSON.stringify(map);
+    await tx.appSetting.upsert({
+      where: { key: 'WORKSHEET_MAKLOON_KAIN_JSON' },
+      update: { value: nextJson },
+      create: { key: 'WORKSHEET_MAKLOON_KAIN_JSON', value: nextJson },
+    });
+
+    return { ord, savedRec, msg, stokLog };
+  });
+
+  await Promise.all([
+    bumpSyncDomains(['inventory', 'stage', 'order', 'finance', 'dashboard']),
+    logGasActivity(
+      user.userId,
+      user.username,
+      'Pemakaian Kain Makloon',
+      'Produksi',
+      txRes.ord.id,
+      '-',
+      `${newJumlahKg} Kg`,
+      txRes.stokLog || txRes.msg
+    ),
+  ]);
+
+  const safeUsage = sanitizeMakloonKainUsageForRole(txRes.savedRec, isOwnerRole(user.role));
+  const publicUsage = sanitizeMakloonKainUsageForRole(txRes.savedRec, false);
+  await publishRealtimeEvent({
+    channel: 'artees:ws:online',
+    type: 'ONLINE_MAKLOON_KAIN_PATCH',
+    orderId: txRes.ord.id,
+    actorUserId: user.userId,
+    actorName: user.namaLengkap,
+    payload: { orderId: txRes.ord.id, makloonKain: publicUsage },
+  });
+
+  return {
+    success: true,
+    message: txRes.msg,
+    usage: safeUsage,
+    kainList: await getMakloonKainCatalog(isOwnerRole(user.role)),
+  };
 }

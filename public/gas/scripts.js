@@ -1663,23 +1663,26 @@ function openProfitBreakdownModal() {
   var data = window.cachedDashProfitData;
   if (!data || !data.isOwner) return;
   var k = data.kpi || {};
-  var pb = data.profitBreakdown || { byModel: [], byOrder: [] };
+  var pb = data.profitBreakdown || { byModel: [], byOrder: [], makloonKain: [] };
   window.profitModalTab = window.profitModalTab || 'model';
 
   var hppBahan = k.estimasiHppBahan !== undefined ? k.estimasiHppBahan : (k.estimasiHpp || 0);
   var tarifJahit = k.estimasiTarifJahit || 0;
   var totalModal = k.estimasiHpp || 0;
+  var mklKainJual = k.makloonKainJual || 0;
+  var mklKainModal = k.makloonKainModal || 0;
+  var mklKainLaba = k.makloonKainLaba || 0;
   var omzet = k.totalOmzet || 0;
   var laba = k.estimasiLaba || 0;
   var margin = k.marginPct || 0;
   var kasKeluar = k.kasKeluar || 0;
 
   var html =
-    '<div class="modal-card" style="max-width:780px;width:96vw;">' +
+    '<div class="modal-card" style="max-width:820px;width:96vw;">' +
       '<div class="modal-header">' +
         '<div>' +
           '<h3 style="margin:0;">👑 Rincian Estimasi Laba Bersih (Owner Only)</h3>' +
-          '<p style="margin:2px 0 0;font-size:12px;color:var(--text-muted);">Opsi B: Total Modal Produksi = HPP Bahan/Sublim + Tarif Jahit per Model</p>' +
+          '<p style="margin:2px 0 0;font-size:12px;color:var(--text-muted);">Laba Jersey (Omzet − HPP &amp; Jahit) + Selisih Jual Kain Makloon (Harga Jual − Modal Beli Gudang)</p>' +
         '</div>' +
         '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
       '</div>' +
@@ -1697,8 +1700,13 @@ function openProfitBreakdownModal() {
             '<div style="font-size:11px;color:#854d0e;">Tarif Jahit Model</div>' +
             '<div style="font-size:15px;font-weight:700;color:#ca8a04;">- Rp ' + tarifJahit.toLocaleString('id-ID') + '</div>' +
           '</div>' +
+          '<div style="background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;padding:10px 12px;">' +
+            '<div style="font-size:11px;color:#0f766e;">Selisih Kain Makloon</div>' +
+            '<div style="font-size:15px;font-weight:700;color:' + (mklKainLaba >= 0 ? '#0d9488' : '#dc2626') + ';">' + (mklKainLaba >= 0 ? '+ ' : '') + 'Rp ' + mklKainLaba.toLocaleString('id-ID') + '</div>' +
+            '<div style="font-size:10px;color:#64748b;">Jual Rp ' + mklKainJual.toLocaleString('id-ID') + ' − Beli Rp ' + mklKainModal.toLocaleString('id-ID') + '</div>' +
+          '</div>' +
           '<div style="background:' + (laba >= 0 ? '#f0fdf4;border:1px solid #bbf7d0' : '#fef2f2;border:1px solid #fecaca') + ';border-radius:10px;padding:10px 12px;">' +
-            '<div style="font-size:11px;color:var(--text-muted);">Est. Laba (' + margin + '%)</div>' +
+            '<div style="font-size:11px;color:var(--text-muted);">Est. Laba Bersih (' + margin + '%)</div>' +
             '<div style="font-size:15px;font-weight:700;color:' + (laba >= 0 ? '#16a34a' : '#dc2626') + ';">Rp ' + laba.toLocaleString('id-ID') + '</div>' +
           '</div>' +
         '</div>' +
@@ -1707,9 +1715,10 @@ function openProfitBreakdownModal() {
           '<span>Pembanding Pengeluaran Kas Operasional Periode Ini: <strong>Rp ' + kasKeluar.toLocaleString('id-ID') + '</strong></span>' +
         '</div>' +
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">' +
-          '<div style="display:flex;gap:6px;">' +
-            '<button id="pbTabModel" class="btn btn-sm btn-primary" onclick="switchProfitBreakdownTab(\'model\')">📊 Rincian per Model (' + (pb.byModel || []).length + ')</button>' +
-            '<button id="pbTabOrder" class="btn btn-sm btn-secondary" onclick="switchProfitBreakdownTab(\'order\')">🧾 Rincian per Order (' + (pb.byOrder || []).length + ')</button>' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+            '<button id="pbTabModel" class="btn btn-sm btn-primary" onclick="switchProfitBreakdownTab(\'model\')">📊 per Model (' + (pb.byModel || []).length + ')</button>' +
+            '<button id="pbTabOrder" class="btn btn-sm btn-secondary" onclick="switchProfitBreakdownTab(\'order\')">🧾 per Order (' + (pb.byOrder || []).length + ')</button>' +
+            '<button id="pbTabMakloon" class="btn btn-sm btn-secondary" onclick="switchProfitBreakdownTab(\'makloon\')">🧵 Kain Makloon (' + (pb.makloonKain || []).length + ')</button>' +
           '</div>' +
           '<div style="display:flex;gap:6px;">' +
             '<button class="btn btn-secondary btn-sm" onclick="exportProfitBreakdownCsv()">📥 Export CSV</button>' +
@@ -1727,8 +1736,10 @@ function switchProfitBreakdownTab(tab) {
   window.profitModalTab = tab;
   var b1 = document.getElementById('pbTabModel');
   var b2 = document.getElementById('pbTabOrder');
+  var b3 = document.getElementById('pbTabMakloon');
   if (b1) b1.className = 'btn btn-sm ' + (tab === 'model' ? 'btn-primary' : 'btn-secondary');
   if (b2) b2.className = 'btn btn-sm ' + (tab === 'order' ? 'btn-primary' : 'btn-secondary');
+  if (b3) b3.className = 'btn btn-sm ' + (tab === 'makloon' ? 'btn-primary' : 'btn-secondary');
   renderProfitBreakdownTable();
 }
 
@@ -1736,8 +1747,29 @@ function renderProfitBreakdownTable() {
   var box = document.getElementById('profitBreakdownTableBox');
   var data = window.cachedDashProfitData;
   if (!box || !data) return;
-  var pb = data.profitBreakdown || { byModel: [], byOrder: [] };
+  var pb = data.profitBreakdown || { byModel: [], byOrder: [], makloonKain: [] };
   var tab = window.profitModalTab || 'model';
+
+  if (tab === 'makloon') {
+    var mList = pb.makloonKain || [];
+    if (mList.length === 0) {
+      box.innerHTML = '<p style="padding:20px;color:var(--text-muted);">Belum ada transaksi penjualan Bahan Kain pada Invoice Makloon di periode ini.</p>';
+      return;
+    }
+    box.innerHTML = '<table class="data-table"><thead><tr><th>No. Invoice</th><th>Klien / PO</th><th>Kain</th><th>Kg</th><th>Harga Jual Kain</th><th>Harga Beli Gudang</th><th>Selisih Laba Owner</th></tr></thead><tbody>' +
+      mList.map(function(mk) {
+        return '<tr>' +
+          '<td class="cell-highlight">' + escExcelHtml_(mk.nomorInvoice) + '</td>' +
+          '<td><strong>' + escExcelHtml_(mk.klien) + '</strong>' + (mk.namaPo && mk.namaPo !== '-' ? '<div style="font-size:10px;color:var(--text-muted);">' + escExcelHtml_(mk.namaPo) + '</div>' : '') + '</td>' +
+          '<td>' + escExcelHtml_(mk.kainLabel) + '</td>' +
+          '<td><strong>' + (mk.qtyKg || 0) + ' Kg</strong></td>' +
+          '<td>Rp ' + (mk.hargaJualTotal || 0).toLocaleString('id-ID') + '</td>' +
+          '<td>Rp ' + (mk.hargaBeliModal || 0).toLocaleString('id-ID') + '</td>' +
+          '<td><strong style="color:' + (mk.laba >= 0 ? '#16a34a' : '#dc2626') + ';">' + (mk.laba >= 0 ? '+' : '') + 'Rp ' + (mk.laba || 0).toLocaleString('id-ID') + '</strong></td>' +
+        '</tr>';
+      }).join('') + '</tbody></table>';
+    return;
+  }
 
   if (tab === 'order') {
     var ords = pb.byOrder || [];
@@ -3041,12 +3073,33 @@ function toggleOrderDateCard_(idx) {
   }
 }
 
+function resolveMakloonBahanSource_(ord) {
+  if (!ord) return 'Bahan Konsumen';
+  var sp = String(ord.sumberPesanan || '').toLowerCase();
+  if (sp.indexOf('artees') !== -1 || sp.indexOf('kita') !== -1 || (ord.makloonKain && (Number(ord.makloonKain.jumlahKg) || 0) > 0) || (ord.makloonKainUsage && (Number(ord.makloonKainUsage.jumlahKg) || 0) > 0)) {
+    return 'Bahan Artees';
+  }
+  return 'Bahan Konsumen';
+}
+
+function buildMakloonBahanBadgeHtml_(ord) {
+  var src = resolveMakloonBahanSource_(ord);
+  var k = (ord && (ord.makloonKain || ord.makloonKainUsage)) || null;
+  if (src === 'Bahan Artees') {
+    var kTxt = k && (Number(k.jumlahKg) || 0) > 0
+      ? (' • ' + escExcelHtml_(k.namaBarang) + ' ' + k.jumlahKg + ' ' + escExcelHtml_(k.satuan || 'Kg'))
+      : ' • Belum Input Kg';
+    return '<span class="status-pill" style="background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-weight:800;font-size:10px;">🧵 BAHAN KAIN ARTEES' + kTxt + '</span>';
+  }
+  return '<span class="status-pill" style="background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4;font-weight:800;font-size:10px;">🟦 BAHAN KONSUMEN</span>';
+}
+
 function buildOrdersTableHtml_(rows, tipeOrder, isMakloonList, isAdminOrOwner) {
   var html = '<table class="data-table" style="font-size:12px;"><thead><tr>' +
     '<th>No. Order</th>' +
     '<th>Tgl &amp; Deadline</th>' +
     '<th>' + (isMakloonList ? 'Klien / Brand' : 'Pelanggan') + '</th>' +
-    (tipeOrder === 'Online' ? '<th>Platform / Penerima</th>' : (isMakloonList ? '<th>Layanan Makloon</th>' : '<th>Sumber Pesanan</th>')) +
+    (tipeOrder === 'Online' ? '<th>Platform / Penerima</th>' : (isMakloonList ? '<th>Layanan &amp; Sumber Bahan</th>' : '<th>Sumber Pesanan</th>')) +
     '<th>Jumlah</th>' +
     (isAdminOrOwner ? (isMakloonList ? '<th>Tagihan Meteran</th>' : '<th>Tagihan / Sisa</th><th>Status Bayar</th>') : '') +
     '<th>Status Order</th>' +
@@ -3062,7 +3115,7 @@ function buildOrdersTableHtml_(rows, tipeOrder, isMakloonList, isAdminOrOwner) {
       '</td>' +
       '<td style="padding:7px 10px;">' + it.tanggalOrder + '<br><small style="color:#dc2626;">DL: ' + it.deadline + '</small></td>' +
       '<td style="padding:7px 10px;"><strong>' + it.namaPelanggan + '</strong>' + (isAdminOrOwner ? ('<br><small>' + it.nomorWa + '</small>') : '') + '</td>' +
-      '<td style="padding:7px 10px;">' + (tipeOrder === 'Online' ? (it.platform + ' - ' + it.akunToko) : (isMakloonList ? '<span class="status-pill" style="background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;font-weight:700;">' + (it.jenisPesanan || it.sumberPesanan || 'Print + Press') + '</span>' : it.sumberPesanan)) + '</td>' +
+      '<td style="padding:7px 10px;">' + (tipeOrder === 'Online' ? (it.platform + ' - ' + it.akunToko) : (isMakloonList ? '<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;"><span class="status-pill" style="background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;font-weight:700;">' + (it.jenisPesanan || 'Print + Press') + '</span>' + buildMakloonBahanBadgeHtml_(it) + '</div>' : it.sumberPesanan)) + '</td>' +
       '<td style="padding:7px 10px;"><strong>' + it.totalPcs + ' PCS</strong></td>' +
       (isAdminOrOwner
         ? (isMakloonList
@@ -3075,7 +3128,7 @@ function buildOrdersTableHtml_(rows, tipeOrder, isMakloonList, isAdminOrOwner) {
         '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
           (!isMakloonList && isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" onclick="openPaymentModal(\'' + it.orderId + '\', \'' + it.nomorOrder + '\', ' + it.sisaTagihan + ')">Bayar</button>' : '') +
           (!isMakloonList ? '<button class="btn btn-secondary btn-sm" onclick="openOrderDetailModal(\'' + it.orderId + '\', \'' + it.nomorOrder + '\')">Detail</button>' : '') +
-          ((tipeOrder === 'Offline' || isMakloonList) ? '<button class="btn btn-secondary btn-sm" style="color:#0f766e;border-color:#99f6e4;background:#f0fdfa;font-weight:700;" onclick="openOrderJobsheetPDF(\'' + it.orderId + '\')">📄 Jobsheet PDF</button>' : '') +
+          (isMakloonList ? '<button class="btn btn-primary btn-sm" style="background:#0f766e;border-color:#0f766e;font-weight:700;" onclick="openMakloonJobsheetPage(\'' + it.orderId + '\', \'orderMakloon\')">📋 Jobsheet</button>' : (tipeOrder === 'Offline' ? '<button class="btn btn-secondary btn-sm" style="color:#0f766e;border-color:#99f6e4;background:#f0fdfa;font-weight:700;" onclick="openOrderJobsheetPDF(\'' + it.orderId + '\')">📄 Jobsheet PDF</button>' : '')) +
           (isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openEditOrderModal(\'' + it.orderId + '\')">Edit</button>' : '') +
           (!isMakloonList && isAdminOrOwner && it.statusOrder !== 'Retur' ? '<button class="btn btn-secondary btn-sm" style="color:#d97706;" onclick="openReturOrderModal(\'' + it.orderId + '\', \'' + String(it.nomorOrder || '').replace(/'/g, "\\'") + '\')" title="Tandai Retur Marketplace &amp; masukkan ke Stok Ready">↩️ Retur</button>' : '') +
           (isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" style="color:#dc2626;" onclick="handleDeleteOrder(\'' + it.orderId + '\', \'' + it.nomorOrder + '\')">Hapus</button>' : '') +
@@ -4317,7 +4370,8 @@ function renderFloorCardsGrid(orders) {
         '</div>' +
         '<div class="floor-card-cust">' + ord.namaPelanggan + '</div>' +
         (ord.tipeOrder === 'Online' && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#ef4444;margin:2px 0 4px;">Penerima: ' + ord.akunToko + '</div>' : ((ord.tipeOrder === 'Offline' || isMakloonOrd) && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#4338ca;margin:2px 0 4px;">PO: ' + ord.akunToko + '</div>' : '')) +
-        '<div class="floor-card-desc">' + (isMakloonOrd ? ('<span style="display:inline-block;padding:2px 6px;border-radius:4px;background:#fff7ed;color:#c2410c;font-weight:700;font-size:10px;margin-right:4px;">' + (ord.jenisPesanan || ord.sumberPesanan || 'Print + Press') + '</span>') : '') + (itemDet.namaModel || 'Jersey Custom') + (isMakloonOrd && itemDet.materialKain && itemDet.materialKain !== '-' ? (' • <span style="color:#0f766e;font-weight:700;">' + itemDet.materialKain + '</span>') : '') + (isMakloonOrd && ord.allItems && ord.allItems.length > 1 ? (' +' + (ord.allItems.length - 1) + ' item') : '') + '</div>' +
+        '<div class="floor-card-desc">' + (isMakloonOrd ? ('<span style="display:inline-block;padding:2px 6px;border-radius:4px;background:#fff7ed;color:#c2410c;font-weight:700;font-size:10px;margin-right:4px;">' + (ord.jenisPesanan || 'Print + Press') + '</span>') : '') + (itemDet.namaModel || 'Jersey Custom') + (isMakloonOrd && itemDet.materialKain && itemDet.materialKain !== '-' ? (' • <span style="color:#0f766e;font-weight:700;">' + itemDet.materialKain + '</span>') : '') + (isMakloonOrd && ord.allItems && ord.allItems.length > 1 ? (' +' + (ord.allItems.length - 1) + ' item') : '') + '</div>' +
+        (isMakloonOrd ? ('<div style="margin:4px 0 6px;">' + buildMakloonBahanBadgeHtml_(ord) + '</div>') : '') +
         '<div class="floor-card-specs">' +
           '<span>Ukuran: <strong>' + (itemDet.ukuran && itemDet.ukuran !== '{}' ? itemDet.ukuran : 'Standar') + '</strong></span>' +
           '<span class="floor-card-qty-badge">' + ord.totalPcs + ' Pcs</span>' +
@@ -4326,7 +4380,7 @@ function renderFloorCardsGrid(orders) {
           var sDl = getOrderDeadlineMeta_(ord.deadline || '');
           return sDl.badgeHtml ? '<div style="margin:-2px 0 8px;">' + sDl.badgeHtml + '</div>' : '';
         })() +
-        (isMakloonOrd ? '<button type="button" class="btn btn-secondary btn-sm" style="width:100%;margin-bottom:8px;color:#0f766e;border-color:#99f6e4;background:#f0fdfa;font-weight:700;font-size:11px;" onclick="openOrderJobsheetPDF(\'' + ord.orderId + '\')">📄 Buka Jobsheet PDF</button>' : '') +
+        (isMakloonOrd ? '<button type="button" class="btn btn-primary btn-sm" style="width:100%;margin-bottom:8px;background:#0f766e;border-color:#0f766e;font-weight:700;font-size:11px;" onclick="openMakloonJobsheetPage(\'' + ord.orderId + '\', \'worksheet\')">📋 Buka Lembar Jobsheet</button>' : '') +
 
         // Cream Nameset Box (disembunyikan khusus Order Online jika tidak diisi nameset)
         (showNamesetBox ?
@@ -10367,7 +10421,7 @@ function openOrderModal(tipeOrder, editData) {
                 '</div>' +
               '</div>' :
               (isMakloon ?
-              '<div style="display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:12px;margin-bottom:4px;">' +
+              '<div style="display:grid;grid-template-columns:1.2fr 1fr 1.1fr 1fr;gap:10px;margin-bottom:4px;">' +
                 '<div>' +
                   '<label style="font-size:12px;font-weight:600;">Nama PO *</label>' +
                   '<input type="text" id="ordNamaPo" class="input-control" style="width:100%;" placeholder="Contoh: PO Tim Futsal Garuda" required>' +
@@ -10377,6 +10431,13 @@ function openOrderModal(tipeOrder, editData) {
                   '<select id="ordJenisPesanan" class="select-control" style="width:100%;">' +
                     '<option value="Print + Press">Print + Press</option>' +
                     '<option value="Print Saja">Print Saja</option>' +
+                  '</select>' +
+                '</div>' +
+                '<div>' +
+                  '<label style="font-size:12px;font-weight:600;">Sumber Bahan Kain *</label>' +
+                  '<select id="ordMakloonBahanSource" class="select-control" style="width:100%;">' +
+                    '<option value="Bahan Konsumen">Bahan dari Konsumen (Titipan)</option>' +
+                    '<option value="Bahan Artees">Bahan Kain dari Kita (Artees)</option>' +
                   '</select>' +
                 '</div>' +
                 '<div>' +
@@ -10481,6 +10542,7 @@ function openOrderModal(tipeOrder, editData) {
     if (document.getElementById('ordNamaPo')) document.getElementById('ordNamaPo').value = (editOrd.akunToko && editOrd.akunToko !== '-') ? editOrd.akunToko : '';
     if (document.getElementById('ordNoMp')) document.getElementById('ordNoMp').value = (editOrd.nomorMarketplace && editOrd.nomorMarketplace !== '-') ? editOrd.nomorMarketplace : '';
     if (document.getElementById('ordSumber')) document.getElementById('ordSumber').value = (editOrd.sumberPesanan && editOrd.sumberPesanan !== '-') ? editOrd.sumberPesanan : '';
+    if (document.getElementById('ordMakloonBahanSource')) document.getElementById('ordMakloonBahanSource').value = resolveMakloonBahanSource_(editOrd);
     if (document.getElementById('ordJenisPesanan') && editOrd.jenisPesanan) document.getElementById('ordJenisPesanan').value = editOrd.jenisPesanan;
     if (document.getElementById('ordDeadline') && editOrd.deadline && editOrd.deadline !== '-') document.getElementById('ordDeadline').value = String(editOrd.deadline).substring(0, 10);
     if (document.getElementById('ordBiayaAdminMp')) document.getElementById('ordBiayaAdminMp').value = editOrd.biayaAdminMarketplace || 0;
@@ -11493,7 +11555,7 @@ function handleSaveOrder(e, tipeOrder, editOrderId) {
     platform: isMakloonSave ? 'Makloon' : (document.getElementById('ordPlatform') ? document.getElementById('ordPlatform').value : 'Direct'),
     akunToko: document.getElementById('ordAkunToko') ? document.getElementById('ordAkunToko').value : (document.getElementById('ordNamaPo') ? (document.getElementById('ordNamaPo').value.trim() || '-') : '-'),
     nomorMarketplace: document.getElementById('ordNoMp') ? document.getElementById('ordNoMp').value : '-',
-    sumberPesanan: isMakloonSave ? (document.getElementById('ordJenisPesanan') ? document.getElementById('ordJenisPesanan').value : 'Print + Press') : (document.getElementById('ordSumber') ? document.getElementById('ordSumber').value : 'Direct'),
+    sumberPesanan: isMakloonSave ? (document.getElementById('ordMakloonBahanSource') ? document.getElementById('ordMakloonBahanSource').value : 'Bahan Konsumen') : (document.getElementById('ordSumber') ? document.getElementById('ordSumber').value : 'Direct'),
     jenisPesanan: document.getElementById('ordJenisPesanan') ? document.getElementById('ordJenisPesanan').value : 'Full Order',
     totalPcs: totalQty,
     hargaKotor: subtotal,
@@ -18286,7 +18348,502 @@ function fetchReportData(period) {
 }
 
 // ============================================================================
-// 12. JOBSHEET PDF KONVEKSI (STANDAR TECH PACK BRAND SPORTSWEAR BESAR)
+// 12. HALAMAN KHUSUS JOBSHEET MAKLOON (SUBLIM & QC TANPA PACKING) + TECH PACK PDF
+// ============================================================================
+function computeMakloonJobsheetSizeMatrix_(items) {
+  var sizeKeys = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL', 'ANAK', 'CUSTOM'];
+  var matrix = { Pendek: {}, Panjang: {} };
+  sizeKeys.forEach(function(sk) { matrix.Pendek[sk] = 0; matrix.Panjang[sk] = 0; });
+
+  function mapSizeBucket(raw) {
+    var s = String(raw || '').toUpperCase();
+    if (s.indexOf('5XL') !== -1) return '5XL';
+    if (s.indexOf('4XL') !== -1) return '4XL';
+    if (s.indexOf('3XL') !== -1) return '3XL';
+    if (s.indexOf('XXL') !== -1 || s.indexOf('2XL') !== -1) return 'XXL';
+    if (s.indexOf('XL') !== -1) return 'XL';
+    if (s.indexOf('XS') !== -1) return 'XS';
+    if (s.indexOf('ANAK') !== -1) return 'ANAK';
+    if (s.indexOf('CUSTOM') !== -1) return 'CUSTOM';
+    if (/\bS\b/.test(s) || s.indexOf('S (') === 0) return 'S';
+    if (/\bM\b/.test(s) || s.indexOf('M (') === 0) return 'M';
+    if (/\bL\b/.test(s) || s.indexOf('L (') === 0) return 'L';
+    return 'L';
+  }
+
+  var totalPendek = 0, totalPanjang = 0;
+  for (var j = 0; j < (items || []).length; j++) {
+    var itm = items[j];
+    var q = parseInt(itm.totalPcs, 10) || 1;
+    var szRaw = (itm.sizeBreakdown && itm.sizeBreakdown.ukuran) ? itm.sizeBreakdown.ukuran : (itm.ukuran || 'L');
+    var bucket = mapSizeBucket(szRaw);
+    var slv = (String(itm.modelLengan || '').toLowerCase().indexOf('panjang') !== -1) ? 'Panjang' : 'Pendek';
+    matrix[slv][bucket] = (matrix[slv][bucket] || 0) + q;
+    if (slv === 'Panjang') totalPanjang += q;
+    else totalPendek += q;
+  }
+  return { sizeKeys: sizeKeys, matrix: matrix, totalPendek: totalPendek, totalPanjang: totalPanjang };
+}
+
+function exitMakloonJobsheetPage_(returnTab) {
+  var tgt = returnTab || window._makloonJobsheetReturnTab || 'worksheet';
+  if (tgt === 'worksheet') {
+    window.productionActiveTab = 'makloon';
+    switchTab('worksheet');
+  } else {
+    switchTab(tgt);
+  }
+}
+
+function openMakloonJobsheetPage(orderId, returnTab) {
+  var container = document.getElementById('viewContainer');
+  if (!container) return;
+  window._makloonJobsheetReturnTab = returnTab || window._makloonJobsheetReturnTab || 'worksheet';
+  container.innerHTML =
+    '<div class="content-card" style="padding:36px;text-align:center;">' +
+      '<span class="spinner"></span>' +
+      '<div style="margin-top:10px;font-weight:700;color:var(--text-main);">Membuka Lembar Kerja Jobsheet Makloon...</div>' +
+      '<div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Memuat galeri artwork, matriks ukuran, komponen pola, &amp; status kain</div>' +
+    '</div>';
+
+  callBackend('apiGetOrderDetails', orderId).then(function(res) {
+    if (!res || !res.order) {
+      showToast('Data order Makloon tidak ditemukan.', 'error');
+      exitMakloonJobsheetPage_(window._makloonJobsheetReturnTab);
+      return;
+    }
+    window._activeMakloonJobsheet = res;
+    renderMakloonJobsheetPage_();
+  });
+}
+
+function buildMakloonJobsheetUnitRows_(res) {
+  var items = (res && res.items) || [];
+  var namesets = (res && res.namesets) || [];
+  var rows = [];
+  var globalNo = 0;
+
+  // Map namesets by itemId if available
+  var nsByItem = {};
+  namesets.forEach(function(n) {
+    var iid = n.itemId && n.itemId !== '-' ? n.itemId : '__orphan';
+    if (!nsByItem[iid]) nsByItem[iid] = [];
+    nsByItem[iid].push(n);
+  });
+
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var qty = Math.max(1, parseInt(it.totalPcs, 10) || 1);
+    var states = Array.isArray(it.unitStates) ? it.unitStates : [];
+    var sz = (it.sizeBreakdown && it.sizeBreakdown.ukuran) ? it.sizeBreakdown.ukuran : (it.ukuran && it.ukuran !== '{}' ? it.ukuran : 'Standar');
+    var itemNsList = nsByItem[it.itemId] || [];
+
+    for (var u = 0; u < qty; u++) {
+      globalNo++;
+      var us = states[u] || { unitIndex: u, stageProgress: it.stageProgress || {} };
+      var sp = us.stageProgress || {};
+      var matchedNs = itemNsList[u] || (items.length === 1 ? namesets[globalNo - 1] : null);
+      var namaDisplay = (matchedNs && matchedNs.namaPemain && matchedNs.namaPemain !== '-')
+        ? matchedNs.namaPemain
+        : ((it.namaModel || 'Setelan') + (qty > 1 ? (' #' + (u + 1)) : ''));
+      var noPgg = (matchedNs && matchedNs.nomorPunggung) ? matchedNs.nomorPunggung : '-';
+      var ketRaw = String((matchedNs && matchedNs.keterangan && matchedNs.keterangan !== '-') ? matchedNs.keterangan : (it.catatanItem || '-')).replace(/\[[SQP]:OK\]/g, '').trim() || '-';
+
+      rows.push({
+        noUrut: globalNo,
+        itemId: it.itemId,
+        unitIndex: u,
+        namaModel: namaDisplay,
+        noPunggung: noPgg,
+        ukuran: (matchedNs && matchedNs.ukuran) ? matchedNs.ukuran : sz,
+        materialKain: it.materialKain || '-',
+        keterangan: ketRaw,
+        stepSublim: !!sp.sublim,
+        stepQc: !!sp.qc
+      });
+    }
+  }
+  return rows;
+}
+
+function toggleMakloonJsPart_(stageKey, partName, btnEl) {
+  var res = window._activeMakloonJobsheet;
+  if (!res || !res.order) return;
+  var perms = getStagePermissions();
+  if ((stageKey === 'print' && !perms.canSublim) || (stageKey === 'qc' && !perms.canQc)) {
+    showToast('Akses ditolak: Khusus operator bagian terkait.', 'error');
+    return;
+  }
+  if (!res.makloonParts) res.makloonParts = { print: {}, qc: {} };
+  if (!res.makloonParts[stageKey]) res.makloonParts[stageKey] = {};
+  var prevVal = !!res.makloonParts[stageKey][partName];
+  var nextVal = !prevVal;
+  res.makloonParts[stageKey][partName] = nextVal;
+  renderMakloonJobsheetPage_();
+
+  callBackend('apiToggleMakloonPartFlag', {
+    orderId: res.order.orderId,
+    stage: stageKey,
+    part: partName,
+    done: nextVal
+  }).then(function(r) {
+    if (r && r.message) showToast(r.message, 'success');
+  }).catch(function(err) {
+    res.makloonParts[stageKey][partName] = prevVal;
+    renderMakloonJobsheetPage_();
+    showToast('Gagal menyimpan komponen: ' + (err.message || err), 'error');
+  });
+}
+
+function toggleMakloonJsUnit_(itemId, unitIndex, stageKey) {
+  var res = window._activeMakloonJobsheet;
+  if (!res || !res.order) return;
+  var perms = getStagePermissions();
+  if ((stageKey === 'sublim' && !perms.canSublim) || (stageKey === 'qc' && !perms.canQc)) {
+    showToast('Akses ditolak: Khusus petugas ' + stageKey.toUpperCase() + '.', 'error');
+    return;
+  }
+  var itm = (res.items || []).find(function(x) { return x.itemId === itemId; });
+  if (!itm) return;
+  if (!Array.isArray(itm.unitStates) || !itm.unitStates[unitIndex]) return;
+  var stObj = itm.unitStates[unitIndex].stageProgress;
+  var prevVal = !!stObj[stageKey];
+  var nextVal = !prevVal;
+  stObj[stageKey] = nextVal;
+
+  var allRowsBeforeDone = buildMakloonJobsheetUnitRows_(res);
+  var qcDoneCount = allRowsBeforeDone.filter(function(r) { return r.stepQc; }).length;
+  if (stageKey === 'qc') {
+    res.order.statusOrder = (allRowsBeforeDone.length > 0 && qcDoneCount >= allRowsBeforeDone.length) ? 'Selesai' : 'Diproses';
+  }
+  renderMakloonJobsheetPage_();
+
+  callBackend('apiToggleItemProgress', {
+    orderId: res.order.orderId,
+    nomorOrder: res.order.nomorOrder,
+    itemId: itemId,
+    unitIndex: unitIndex,
+    stage: stageKey,
+    active: nextVal
+  }).then(function(r) {
+    if (r && r.nextStatusOrder) {
+      res.order.statusOrder = r.nextStatusOrder;
+      renderMakloonJobsheetPage_();
+    }
+    if (r && r.nextStatusOrder === 'Selesai') {
+      showToast('✅ QC selesai 100%! Order Makloon otomatis ditandai Selesai.', 'success');
+    }
+  }).catch(function(err) {
+    stObj[stageKey] = prevVal;
+    renderMakloonJobsheetPage_();
+    showToast('Gagal menyimpan progress: ' + (err.message || err), 'error');
+  });
+}
+
+function saveMakloonJsKain_(e) {
+  e.preventDefault();
+  var res = window._activeMakloonJobsheet;
+  if (!res || !res.order) return;
+  var perms = getStagePermissions();
+  if (!perms.canSeeFinance) {
+    showToast('Akses ditolak: Khusus Admin dan Owner.', 'error');
+    return;
+  }
+  var barangId = document.getElementById('mklJsKainSelect') ? document.getElementById('mklJsKainSelect').value : '';
+  var qtyKg = document.getElementById('mklJsKainQty') ? document.getElementById('mklJsKainQty').value : '0';
+  var cat = document.getElementById('mklJsKainNote') ? document.getElementById('mklJsKainNote').value.trim() : '';
+  var btn = document.getElementById('btnSaveMklJsKain');
+
+  callBackend('apiSaveMakloonKainUsage', {
+    orderId: res.order.orderId,
+    barangId: barangId,
+    jumlahKg: qtyKg,
+    catatan: cat
+  }, btn).then(function(r) {
+    if (r) {
+      res.makloonKainUsage = r.usage || null;
+      if (Array.isArray(r.kainList)) res.makloonKainOptions = r.kainList;
+      if (r.usage) res.order.sumberPesanan = 'Bahan Artees';
+      showToast(r.message || 'Pemakaian kain tersimpan & stok gudang diperbarui!', 'success');
+      renderMakloonJobsheetPage_();
+    }
+  });
+}
+
+function renderMakloonJobsheetPage_() {
+  var container = document.getElementById('viewContainer');
+  var res = window._activeMakloonJobsheet;
+  if (!container || !res || !res.order) return;
+
+  var ord = res.order;
+  var items = res.items || [];
+  var perms = getStagePermissions();
+  var bahanSource = resolveMakloonBahanSource_(ord);
+  var isBahanArtees = bahanSource === 'Bahan Artees';
+  var kainUsage = res.makloonKainUsage || null;
+  var kainOpts = res.makloonKainOptions || [];
+
+  var fDepan = '', fBelakang = '', fKerah = '', fBawah = '';
+  for (var i = 0; i < items.length; i++) {
+    if (!fDepan && items[i].fotoDepan) fDepan = items[i].fotoDepan;
+    if (!fBelakang && items[i].fotoBelakang) fBelakang = items[i].fotoBelakang;
+    if (!fKerah && items[i].fotoKerah) fKerah = items[i].fotoKerah;
+    if (!fBawah && items[i].fotoBawah) fBawah = items[i].fotoBawah;
+  }
+
+  var mxInfo = computeMakloonJobsheetSizeMatrix_(items);
+  var unitRows = buildMakloonJobsheetUnitRows_(res);
+  var totalUnits = unitRows.length || (parseInt(ord.totalPcs, 10) || 1);
+  var subDone = unitRows.filter(function(r) { return r.stepSublim; }).length;
+  var qcDone = unitRows.filter(function(r) { return r.stepQc; }).length;
+  var subPct = Math.round((subDone / Math.max(1, totalUnits)) * 100);
+  var qcPct = Math.round((qcDone / Math.max(1, totalUnits)) * 100);
+
+  // Determine Pattern Components
+  var defaultComps = ['Badan Depan', 'Belakang', 'Tangan', 'Kerah', 'Aplikasi'];
+  var activeCompSet = {};
+  items.forEach(function(it) {
+    var m = String(it.catatanItem || '').match(/\[Komponen:\s*([^\]]+)\]/i);
+    if (m) {
+      m[1].split(',').map(function(s) { return s.trim(); }).filter(Boolean).forEach(function(c) { activeCompSet[c] = true; });
+    }
+  });
+  var compList = Object.keys(activeCompSet);
+  if (compList.length === 0) compList = defaultComps;
+  var partsState = res.makloonParts || { print: {}, qc: {} };
+
+  function renderJsPhotoBox(url, title) {
+    return '<div style="border:1px solid #cbd5e1;border-radius:10px;background:#fff;overflow:hidden;display:flex;flex-direction:column;">' +
+      '<div style="background:#f1f5f9;padding:6px 10px;font-size:10px;font-weight:800;color:#0f172a;border-bottom:1px solid #cbd5e1;text-transform:uppercase;">' + title + '</div>' +
+      '<div style="height:190px;display:flex;align-items:center;justify-content:center;padding:8px;background:#fff;">' +
+        (url ? buildArteesImgTag(url, title, 'w600', 'style="max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in;" onclick="openLightbox(\'' + url + '\', \'' + escExcelHtml_(title) + '\')"') : '<span style="font-size:11px;color:#94a3b8;">Belum ada foto</span>') +
+      '</div>' +
+    '</div>';
+  }
+
+  var lockJsAttr = ' disabled style="cursor:not-allowed;opacity:0.55;" title="Khusus petugas bagian terkait"';
+
+  // Panel Pemakaian Kain (Bahan Artees vs Bahan Konsumen)
+  var kainPanelHtml = '';
+  if (isBahanArtees) {
+    var curBarangId = kainUsage ? kainUsage.barangId : '';
+    var curKgVal = kainUsage ? kainUsage.jumlahKg : '';
+    var curNoteVal = (kainUsage && kainUsage.catatan && kainUsage.catatan !== '-') ? kainUsage.catatan : '';
+    if (perms.canSeeFinance) {
+      kainPanelHtml =
+        '<div class="content-card" style="margin-bottom:16px;padding:14px 16px;border-left:4px solid #ea580c;background:linear-gradient(90deg,#fff7ed,#ffffff);">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">' +
+            '<div>' +
+              '<h4 style="margin:0;font-size:13.5px;font-weight:800;color:#9a3412;">🧵 Pemakaian Kain Gudang Artees (Khusus Admin • Potong Stok &amp; Bisa Diedit)</h4>' +
+              '<small style="color:#7c2d12;">Input estimasi awal atau edit realisasi Kg — sistem otomatis hanya memotong / mengembalikan selisih stok gudang.</small>' +
+            '</div>' +
+            (kainUsage
+              ? '<span class="status-pill" style="background:#dcfce7;color:#15803d;font-weight:800;">✓ Tercatat: ' + escExcelHtml_(kainUsage.namaBarang) + ' • ' + kainUsage.jumlahKg + ' ' + escExcelHtml_(kainUsage.satuan || 'Kg') + '</span>'
+              : '<span class="status-pill" style="background:#fee2e2;color:#b91c1c;font-weight:800;">Belum Input Kg Kain</span>') +
+          '</div>' +
+          '<form onsubmit="saveMakloonJsKain_(event)" style="display:grid;grid-template-columns:1.4fr 0.7fr 1.2fr auto;gap:10px;align-items:end;">' +
+            '<div>' +
+              '<label style="font-size:11px;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Pilih Kain Stok Gudang *</label>' +
+              '<select id="mklJsKainSelect" class="select-control" style="width:100%;" required>' +
+                '<option value="">-- Pilih Kain Gudang --</option>' +
+                kainOpts.map(function(ko) {
+                  var sel = curBarangId === ko.barangId ? ' selected' : '';
+                  return '<option value="' + escExcelHtml_(ko.barangId) + '"' + sel + '>' + escExcelHtml_(ko.namaBarang) + ' (Stok: ' + ko.stok + ' ' + escExcelHtml_(ko.satuan || 'Kg') + ')</option>';
+                }).join('') +
+              '</select>' +
+            '</div>' +
+            '<div>' +
+              '<label style="font-size:11px;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Jumlah Terpakai (Kg)</label>' +
+              '<input type="number" step="0.01" min="0" id="mklJsKainQty" class="input-control" style="width:100%;font-weight:800;" value="' + (curKgVal !== '' ? curKgVal : '') + '" placeholder="Contoh: 3.5" required>' +
+            '</div>' +
+            '<div>' +
+              '<label style="font-size:11px;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Catatan / Info K. Produksi</label>' +
+              '<input type="text" id="mklJsKainNote" class="input-control" style="width:100%;" value="' + escExcelHtml_(curNoteVal) + '" placeholder="Mis: Estimasi awal dari K. Produksi">' +
+            '</div>' +
+            '<button type="submit" id="btnSaveMklJsKain" class="btn btn-primary" style="background:#ea580c;border-color:#ea580c;font-weight:700;height:38px;">' + (kainUsage ? '✏️ Update Kg Kain' : '💾 Simpan & Potong Stok') + '</button>' +
+          '</form>' +
+        '</div>';
+    } else {
+      kainPanelHtml =
+        '<div class="content-card" style="margin-bottom:16px;padding:12px 16px;border-left:4px solid #ea580c;background:#fff7ed;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">' +
+            '<div>' +
+              '<strong style="font-size:13px;color:#9a3412;">🧵 BAHAN KAIN DARI KITA (ARTEES)</strong>' +
+              '<div style="font-size:12px;color:#7c2d12;margin-top:2px;">' +
+                (kainUsage
+                  ? ('Kain disiapkan: <strong>' + escExcelHtml_(kainUsage.namaBarang) + ' (' + kainUsage.jumlahKg + ' ' + escExcelHtml_(kainUsage.satuan || 'Kg') + ')</strong>')
+                  : 'Admin belum mencatat berat Kg kain terpakai — silakan infokan pemakaian kain ke Admin.') +
+              '</div>' +
+            '</div>' +
+            '<span class="status-pill" style="background:#fff;color:#9a3412;border:1px solid #fdba74;font-weight:700;">Input/Edit Kg Khusus Admin</span>' +
+          '</div>' +
+        '</div>';
+    }
+  } else {
+    kainPanelHtml =
+      '<div class="content-card" style="margin-bottom:16px;padding:12px 16px;border-left:4px solid #0d9488;background:#f0fdfa;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">' +
+          '<div>' +
+            '<strong style="font-size:13px;color:#0f766e;">🟦 BAHAN DARI KONSUMEN (TITIPAN KLIEN)</strong>' +
+            '<div style="font-size:12px;color:#115e59;margin-top:2px;">Menggunakan kain titipan klien — tidak memotong stok kain gudang Artees.</div>' +
+          '</div>' +
+          '<span class="status-pill" style="background:#ccfbf1;color:#0f766e;font-weight:700;">Fokus Print/Sublim &amp; QC Press</span>' +
+        '</div>' +
+      '</div>';
+  }
+
+  container.innerHTML =
+    // TOP NAVIGATION BAR (FULL PAGE, BUKAN POP-UP)
+    '<div class="content-card" style="margin-bottom:16px;padding:14px 18px;background:linear-gradient(135deg,#0f172a,#1e293b);color:#fff;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">' +
+        '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border:1px solid rgba(255,255,255,0.28);font-weight:700;" onclick="exitMakloonJobsheetPage_()">← Kembali</button>' +
+          '<div>' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+              '<span style="font-size:10px;letter-spacing:1px;font-weight:800;color:#38bdf8;text-transform:uppercase;">LEMBAR KERJA JOBSHEET MAKLOON (SUBLIM &amp; QC)</span>' +
+              '<span class="status-pill" style="background:' + (ord.statusOrder === 'Selesai' ? '#16a34a;color:#fff' : '#f59e0b;color:#0f172a') + ';font-weight:800;">' + escExcelHtml_(ord.statusOrder || 'Diproses') + '</span>' +
+            '</div>' +
+            '<h2 style="margin:2px 0 0;font-size:19px;font-weight:900;color:#fff;">' + escExcelHtml_(ord.nomorOrder) + ' • ' + escExcelHtml_(ord.namaPelanggan) + (ord.akunToko && ord.akunToko !== '-' ? (' <span style="font-size:13px;color:#38bdf8;">(PO: ' + escExcelHtml_(ord.akunToko) + ')</span>') : '') + '</h2>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" style="background:#fff;color:#0f172a;font-weight:700;" onclick="openOrderJobsheetPDF(\'' + escExcelHtml_(ord.orderId) + '\')">💾 Cetak / Simpan PDF</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+
+    // METADATA 6 KOTAK + LIVE PROGRESS BAR SUBLIM & QC (TANPA PACKING)
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px;">' +
+      '<div class="content-card" style="margin:0;padding:10px 12px;"><div style="font-size:10px;font-weight:700;color:var(--text-muted);">KLIEN / BRAND</div><div style="font-size:13px;font-weight:800;">' + escExcelHtml_(ord.namaPelanggan) + '</div></div>' +
+      '<div class="content-card" style="margin:0;padding:10px 12px;"><div style="font-size:10px;font-weight:700;color:var(--text-muted);">LAYANAN MAKLOON</div><div style="font-size:13px;font-weight:800;color:#c2410c;">' + escExcelHtml_(ord.jenisPesanan || 'Print + Press') + '</div></div>' +
+      '<div class="content-card" style="margin:0;padding:10px 12px;"><div style="font-size:10px;font-weight:700;color:var(--text-muted);">TARGET DEADLINE</div><div style="font-size:13px;font-weight:800;color:#dc2626;">' + escExcelHtml_(ord.deadline || '-') + '</div></div>' +
+      '<div class="content-card" style="margin:0;padding:10px 12px;"><div style="font-size:10px;font-weight:700;color:var(--text-muted);">TOTAL KUANTITAS</div><div style="font-size:14px;font-weight:900;">' + (ord.totalPcs || totalUnits) + ' PCS</div></div>' +
+      '<div class="content-card" style="margin:0;padding:10px 12px;border-left:4px solid #ea580c;"><div style="font-size:10px;font-weight:800;color:#c2410c;">PROGRES SUBLIMASI</div><div style="font-size:15px;font-weight:900;color:#ea580c;">' + subDone + ' / ' + totalUnits + ' <small style="font-size:11px;">(' + subPct + '%)</small></div></div>' +
+      '<div class="content-card" style="margin:0;padding:10px 12px;border-left:4px solid #dc2626;"><div style="font-size:10px;font-weight:800;color:#b91c1c;">PROGRES QC PRESS</div><div style="font-size:15px;font-weight:900;color:#dc2626;">' + qcDone + ' / ' + totalUnits + ' <small style="font-size:11px;">(' + qcPct + '%)</small></div></div>' +
+    '</div>' +
+
+    kainPanelHtml +
+
+    // 01. GALERI REFERENSI DESAIN 4 SISI
+    '<div class="content-card" style="margin-bottom:16px;padding:16px;">' +
+      '<div style="font-size:12px;font-weight:900;letter-spacing:0.6px;color:#0f172a;margin-bottom:10px;text-transform:uppercase;">01. Visual Design Reference (Klik Foto untuk Zoom)</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">' +
+        renderJsPhotoBox(fDepan, 'A. Front View (Depan)') +
+        renderJsPhotoBox(fBelakang, 'B. Back View (Belakang)') +
+        renderJsPhotoBox(fKerah, 'C. Collar Detail (Kerah)') +
+        renderJsPhotoBox(fBawah, 'D. Bottom / Shorts (Bawah)') +
+      '</div>' +
+    '</div>' +
+
+    // 02 & 03. SIZE MATRIX + RINCIAN SETELAN
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px;">' +
+      '<div class="content-card" style="margin:0;padding:16px;">' +
+        '<div style="font-size:12px;font-weight:900;letter-spacing:0.6px;color:#0f172a;margin-bottom:10px;text-transform:uppercase;">02. Production Size Matrix</div>' +
+        '<div class="table-responsive"><table class="data-table" style="font-size:11px;text-align:center;"><thead><tr>' +
+          '<th style="text-align:left;">LENGAN / SIZE</th>' +
+          mxInfo.sizeKeys.map(function(sk) { return '<th>' + sk + '</th>'; }).join('') +
+          '<th>TOTAL</th>' +
+        '</tr></thead><tbody>' +
+          '<tr><td style="text-align:left;font-weight:700;">Lengan Pendek</td>' + mxInfo.sizeKeys.map(function(sk) { return '<td><strong>' + (mxInfo.matrix.Pendek[sk] || '-') + '</strong></td>'; }).join('') + '<td style="font-weight:800;">' + mxInfo.totalPendek + '</td></tr>' +
+          '<tr><td style="text-align:left;font-weight:700;">Lengan Panjang</td>' + mxInfo.sizeKeys.map(function(sk) { return '<td><strong>' + (mxInfo.matrix.Panjang[sk] || '-') + '</strong></td>'; }).join('') + '<td style="font-weight:800;">' + mxInfo.totalPanjang + '</td></tr>' +
+          '<tr style="background:#eef2ff;font-weight:900;"><td style="text-align:left;">TOTAL PER SIZE</td>' + mxInfo.sizeKeys.map(function(sk) { return '<td>' + ((mxInfo.matrix.Pendek[sk] || 0) + (mxInfo.matrix.Panjang[sk] || 0)) + '</td>'; }).join('') + '<td>' + (mxInfo.totalPendek + mxInfo.totalPanjang) + ' PCS</td></tr>' +
+        '</tbody></table></div>' +
+      '</div>' +
+      '<div class="content-card" style="margin:0;padding:16px;">' +
+        '<div style="font-size:12px;font-weight:900;letter-spacing:0.6px;color:#0f172a;margin-bottom:10px;text-transform:uppercase;">03. Rincian Setelan &amp; Komponen (' + items.length + ' Baris Order)</div>' +
+        '<div class="table-responsive" style="max-height:220px;overflow-y:auto;"><table class="data-table" style="font-size:11px;"><thead><tr><th>No</th><th>Model</th><th>Kain</th><th>Size</th><th>Qty</th><th>Catatan</th></tr></thead><tbody>' +
+          items.map(function(it, idx) {
+            var sz = (it.sizeBreakdown && it.sizeBreakdown.ukuran) ? it.sizeBreakdown.ukuran : (it.ukuran && it.ukuran !== '{}' ? it.ukuran : 'Standar');
+            return '<tr><td>' + (idx + 1) + '</td><td><strong>' + escExcelHtml_(it.namaModel || 'Setelan') + '</strong></td><td>' + escExcelHtml_(it.materialKain || '-') + '</td><td>' + escExcelHtml_(sz) + '</td><td><strong>' + (it.totalPcs || 1) + ' Pcs</strong></td><td style="font-size:10.5px;color:var(--text-muted);">' + escExcelHtml_(it.catatanItem || '-') + '</td></tr>';
+          }).join('') +
+        '</tbody></table></div>' +
+      '</div>' +
+    '</div>' +
+
+    // 04A. CHECKLIST KOMPONEN POLA (SUBLIM & QC PRESS - TANPA CUTTING/PACKING)
+    '<div class="content-card" style="margin-bottom:16px;padding:16px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">' +
+        '<div>' +
+          '<h3 style="margin:0;font-size:14px;font-weight:800;">04A. Checklist Komponen Pola Makloon (Print/Sublim &amp; QC Press)</h3>' +
+          '<small style="color:var(--text-muted);">Tandai per komponen pola yang sudah beres Print/Sublim dan QC Press • Tanpa Packing</small>' +
+        '</div>' +
+      '</div>' +
+      '<div class="table-responsive"><table class="checklist-table"><thead><tr>' +
+        '<th>KOMPONEN POLA</th>' +
+        '<th style="text-align:center;">🖨️ PRINT / SUBLIM</th>' +
+        '<th style="text-align:center;">🔍 QC / PRESS</th>' +
+      '</tr></thead><tbody>' +
+        compList.map(function(cp) {
+          var isPrintOn = !!(partsState.print && partsState.print[cp]);
+          var isQcOn = !!(partsState.qc && partsState.qc[cp]);
+          var safeCp = cp.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+          return '<tr>' +
+            '<td><strong>' + escExcelHtml_(cp) + '</strong></td>' +
+            '<td style="text-align:center;">' +
+              '<button type="button" class="btn-step-toggle ' + (isPrintOn ? 'done-sublim' : '') + '" ' +
+                (perms.canSublim ? 'onclick="toggleMakloonJsPart_(\'print\', \'' + safeCp + '\', this)"' : lockJsAttr) + '>' +
+                (isPrintOn ? '✔ PRINT / SUBLIM OK' : '○ Tandai Sublim') +
+              '</button>' +
+            '</td>' +
+            '<td style="text-align:center;">' +
+              '<button type="button" class="btn-step-toggle ' + (isQcOn ? 'done-qc' : '') + '" ' +
+                (perms.canQc ? 'onclick="toggleMakloonJsPart_(\'qc\', \'' + safeCp + '\', this)"' : lockJsAttr) + '>' +
+                (isQcOn ? '✔ QC PRESS OK' : '○ Tandai QC') +
+              '</button>' +
+            '</td>' +
+          '</tr>';
+        }).join('') +
+      '</tbody></table></div>' +
+    '</div>' +
+
+    // 04B. TABEL PENDATAAN PER BARIS ITEM (SUBLIM & QC SAJA — TANPA PACKING!)
+    '<div class="content-card" style="padding:16px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">' +
+        '<div>' +
+          '<h3 style="margin:0;font-size:14px;font-weight:800;">04B. Lembar Pendataan Satuan Operator Sublim &amp; QC (' + unitRows.length + ' Baris)</h3>' +
+          '<small style="color:var(--text-muted);">Cek teliti satu per satu per baju/setelan • Otomatis selesai 100% saat QC lengkap • Tanpa langkah Packing</small>' +
+        '</div>' +
+      '</div>' +
+      '<div class="table-responsive"><table class="checklist-table"><thead><tr>' +
+        '<th>NO</th>' +
+        '<th>NAMA / MODEL SETELAN</th>' +
+        '<th>NO. PGG</th>' +
+        '<th>SIZE</th>' +
+        '<th>BAHAN</th>' +
+        '<th>KETERANGAN KOMPONEN</th>' +
+        '<th style="text-align:center;">🖨️ STEP 1: SUBLIM</th>' +
+        '<th style="text-align:center;">🔍 STEP 2: QC PRESS</th>' +
+      '</tr></thead><tbody>' +
+        (unitRows.length === 0
+          ? '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text-muted);">Belum ada rincian item pada PO Makloon ini.</td></tr>'
+          : unitRows.map(function(rw) {
+              return '<tr>' +
+                '<td><strong>' + (rw.noUrut < 10 ? '0' : '') + rw.noUrut + '</strong></td>' +
+                '<td><strong>' + escExcelHtml_(rw.namaModel) + '</strong></td>' +
+                '<td><strong style="color:var(--primary);">' + escExcelHtml_(rw.noPunggung) + '</strong></td>' +
+                '<td>' + escExcelHtml_(rw.ukuran) + '</td>' +
+                '<td>' + escExcelHtml_(rw.materialKain) + '</td>' +
+                '<td style="font-size:11px;color:var(--text-muted);">' + escExcelHtml_(rw.keterangan) + '</td>' +
+                '<td style="text-align:center;">' +
+                  '<button type="button" class="btn-step-toggle ' + (rw.stepSublim ? 'done-sublim' : '') + '" ' +
+                    (perms.canSublim ? 'onclick="toggleMakloonJsUnit_(\'' + escExcelHtml_(rw.itemId) + '\', ' + rw.unitIndex + ', \'sublim\')"' : lockJsAttr) + '>' +
+                    (rw.stepSublim ? '✔ SUBLIM OK' : '○ Sublim') +
+                  '</button>' +
+                '</td>' +
+                '<td style="text-align:center;">' +
+                  '<button type="button" class="btn-step-toggle ' + (rw.stepQc ? 'done-qc' : '') + '" ' +
+                    (perms.canQc ? 'onclick="toggleMakloonJsUnit_(\'' + escExcelHtml_(rw.itemId) + '\', ' + rw.unitIndex + ', \'qc\')"' : lockJsAttr) + '>' +
+                    (rw.stepQc ? '✔ QC OK' : '○ Cek QC') +
+                  '</button>' +
+                '</td>' +
+              '</tr>';
+            }).join('')) +
+      '</tbody></table></div>' +
+    '</div>';
+}
+
+// ============================================================================
+// 12B. JOBSHEET PDF KONVEKSI (STANDAR TECH PACK BRAND SPORTSWEAR BESAR)
 // ============================================================================
 function openOrderJobsheetPDF(orderId) {
   showToast('Menyiapkan Tech Pack & Jobsheet PDF...', 'info');
@@ -18374,13 +18931,16 @@ function openOrderJobsheetPDF(orderId) {
 
     var nowPrint = new Date().toLocaleString('id-ID');
     var isMakloonJs = (ord.tipeOrder === 'Makloon');
+    var jsBahanSource = isMakloonJs ? resolveMakloonBahanSource_(ord) : '';
+    var jsKainInfo = res.makloonKainUsage || null;
     var sheetHtml =
       '<div id="jobsheetPrintArea" style="font-family:\'Inter\',Arial,sans-serif;color:#0f172a;background:#fff;padding:16px;font-size:11px;line-height:1.4;">' +
         // TOP TECH PACK HEADER
         '<div style="background:#0f172a;color:#ffffff;padding:14px 18px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
           '<div>' +
             '<div style="font-size:9px;letter-spacing:1.8px;color:#38bdf8;font-weight:800;text-transform:uppercase;">ARTEES™ MANUFACTURING WORK ORDER</div>' +
-            '<h2 style="margin:2px 0 0;font-size:18px;font-weight:900;letter-spacing:0.5px;color:#ffffff;">' + (isMakloonJs ? ('JOBSHEET MAKLOON SUBLIM • ' + String(ord.jenisPesanan || ord.sumberPesanan || 'PRINT + PRESS').toUpperCase()) : 'PRODUCTION TECH PACK & JOBSHEET KONVEKSI') + '</h2>' +
+            '<h2 style="margin:2px 0 0;font-size:18px;font-weight:900;letter-spacing:0.5px;color:#ffffff;">' + (isMakloonJs ? ('JOBSHEET MAKLOON SUBLIM • ' + String(ord.jenisPesanan || 'PRINT + PRESS').toUpperCase()) : 'PRODUCTION TECH PACK & JOBSHEET KONVEKSI') + '</h2>' +
+            (isMakloonJs ? ('<div style="font-size:10px;color:#fcd34d;font-weight:800;margin-top:2px;">SUMBER BAHAN: ' + (jsBahanSource === 'Bahan Artees' ? 'BAHAN KAIN ARTEES' : 'BAHAN DARI KONSUMEN') + (jsKainInfo && jsKainInfo.jumlahKg > 0 ? (' (' + jsKainInfo.namaBarang + ' • ' + jsKainInfo.jumlahKg + ' ' + (jsKainInfo.satuan || 'Kg') + ')') : '') + '</div>') : '') +
           '</div>' +
           '<div style="text-align:right;border-left:1px solid #334155;padding-left:16px;">' +
             '<div style="font-size:10px;color:#94a3b8;">NO. PO / ORDER</div>' +
@@ -18965,40 +19525,55 @@ function openMakloonModal(makloonId) {
   window.currentMakloonItems = (existing && existing.items && existing.items.length > 0)
     ? JSON.parse(JSON.stringify(existing.items))
     : [{ layanan: 'Print + Press', deskripsi: '', meter: 1, hargaPerMeter: 25000 }];
+  window._makloonModalRefs = window._makloonModalRefs || { orders: [], kains: [] };
 
   var html =
-    '<div class="modal-card" style="max-width:740px;width:96vw;">' +
+    '<div class="modal-card" style="max-width:820px;width:96vw;">' +
       '<div class="modal-header">' +
-        '<h3>' + (existing ? ('Edit Invoice Makloon: ' + existing.nomorInvoice) : '🖨️ Buat Invoice Makloon (Print &amp; Press)') + '</h3>' +
+        '<h3>' + (existing ? ('Edit Invoice Makloon: ' + existing.nomorInvoice) : '🖨️ Buat Invoice Makloon (Jasa &amp; Bahan Kain)') + '</h3>' +
         '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
       '</div>' +
       '<div class="modal-body">' +
         '<form onsubmit="handleSaveMakloon(event, \'' + (makloonId || '') + '\')">' +
-          '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px;">' +
+          '<div style="background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;padding:10px 12px;margin-bottom:12px;">' +
+            '<div style="display:grid;grid-template-columns:1.3fr 1fr;gap:10px;align-items:center;">' +
+              '<div>' +
+                '<label style="font-size:11px;font-weight:700;color:#0f766e;">Tautkan Order Makloon (Opsional • Cek Kain Jobsheet)</label>' +
+                '<select id="mklRefOrder" class="select-control" style="width:100%;font-size:12px;" onchange="onSelectMakloonInvRefOrder_(this.value)">' +
+                  '<option value="">-- Memuat daftar Order Makloon... --</option>' +
+                '</select>' +
+              '</div>' +
+              '<div id="mklRefKainHint" style="font-size:11.5px;color:#0f766e;">Pilih PO Makloon untuk auto-isi data &amp; lihat jumlah kain (Kg) dari Jobsheet.</div>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:12px;">' +
             '<div><label style="font-size:12px;font-weight:600;">Nama Klien / Brand *</label><input type="text" id="mklKlien" class="input-control" style="width:100%;" required value="' + (existing ? String(existing.klien).replace(/"/g, '&quot;') : '') + '" placeholder="Contoh: Tim Futsal Garuda"></div>' +
             '<div><label style="font-size:12px;font-weight:600;">Nama PO</label><input type="text" id="mklNamaPo" class="input-control" style="width:100%;" value="' + (existing && existing.namaPo && existing.namaPo !== '-' ? String(existing.namaPo).replace(/"/g, '&quot;') : '') + '" placeholder="Contoh: PO Jersey Home"></div>' +
             '<div><label style="font-size:12px;font-weight:600;">No. WhatsApp</label><input type="text" id="mklNoWa" class="input-control" style="width:100%;" value="' + (existing ? String(existing.noWa || '').replace(/"/g, '&quot;') : '') + '" placeholder="0812xxxx"></div>' +
             '<div><label style="font-size:12px;font-weight:600;">Tanggal Invoice *</label><input type="date" id="mklTanggal" class="input-control" style="width:100%;" required value="' + (existing ? existing.tanggal : todayStr) + '"></div>' +
             '<div><label style="font-size:12px;font-weight:600;">Metode Bayar</label><select id="mklMetode" class="select-control" style="width:100%;"><option value="Transfer"' + (existing && existing.metodeBayar === 'Transfer' ? ' selected' : '') + '>Transfer Bank</option><option value="Tunai"' + (existing && existing.metodeBayar === 'Tunai' ? ' selected' : '') + '>Tunai / Cash</option><option value="QRIS"' + (existing && existing.metodeBayar === 'QRIS' ? ' selected' : '') + '>QRIS</option></select></div>' +
           '</div>' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
-            '<strong style="font-size:12px;">Rincian Item Cetak (Hitungan per Meter)</strong>' +
-            '<button type="button" class="btn btn-secondary btn-sm" onclick="addMakloonItemRow()">+ Tambah Baris</button>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">' +
+            '<strong style="font-size:12px;">Rincian Item Cetak (Meter) &amp; Penjualan Bahan Kain (Kg, Harga Jual Manual)</strong>' +
+            '<div style="display:flex;gap:6px;">' +
+              '<button type="button" class="btn btn-secondary btn-sm" style="color:#c2410c;border-color:#fdba74;background:#fff7ed;font-weight:700;" onclick="addMakloonKainRow_()">+ Bahan Kain (Kg)</button>' +
+              '<button type="button" class="btn btn-secondary btn-sm" onclick="addMakloonItemRow()">+ Tambah Jasa Meter</button>' +
+            '</div>' +
           '</div>' +
-          '<div id="mklItemsBox" style="max-height:220px;overflow-y:auto;margin-bottom:12px;"></div>' +
+          '<div id="mklItemsBox" style="max-height:235px;overflow-y:auto;margin-bottom:12px;"></div>' +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;background:#f8fafc;padding:10px 12px;border-radius:10px;border:1px solid var(--border);margin-bottom:12px;">' +
             '<div>' +
               '<label style="font-size:12px;font-weight:600;">Pembayaran Awal (Rp)</label>' +
               '<input type="number" id="mklBayarAwal" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.totalBayar : 0) + '"' + (existing ? ' disabled title="Gunakan tombol Bayar di tabel untuk menambah pembayaran"' : '') + '>' +
             '</div>' +
             '<div style="text-align:right;">' +
-              '<div style="font-size:12px;color:var(--text-muted);">Total Meter: <strong id="mklTotMeter">0 m</strong></div>' +
+              '<div style="font-size:12px;color:var(--text-muted);">Total Cetak: <strong id="mklTotMeter">0 m</strong> • Kain: <strong id="mklTotKg">0 Kg</strong></div>' +
               '<div style="font-size:18px;font-weight:800;color:var(--primary);margin-top:2px;">Total: <span id="mklTotTagihan">Rp 0</span></div>' +
             '</div>' +
           '</div>' +
           '<div style="margin-bottom:10px;">' +
             '<label style="font-size:12px;font-weight:600;">Catatan</label>' +
-            '<input type="text" id="mklCatatan" class="input-control" style="width:100%;" value="' + (existing ? String(existing.catatan || '').replace(/"/g, '&quot;') : '') + '" placeholder="Catatan opsional (mis: file siap print, lebar 160cm)">' +
+            '<input type="text" id="mklCatatan" class="input-control" style="width:100%;" value="' + (existing ? String(existing.catatan || '').replace(/"/g, '&quot;') : '') + '" placeholder="Catatan opsional (mis: harga kain &amp; layanan disepakati)">' +
           '</div>' +
           '<div class="modal-footer" style="padding:12px 0 0 0;background:transparent;">' +
             '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
@@ -19009,20 +19584,101 @@ function openMakloonModal(makloonId) {
     '</div>';
   openModal(html);
   renderMakloonItemRows();
+
+  Promise.all([
+    callBackend('apiGetOrders', { tipeOrder: 'Makloon', pageSize: 100 }).catch(function() { return null; }),
+    callBackend('apiGetInventory', { kategori: 'Kain' }).catch(function() { return []; })
+  ]).then(function(resArr) {
+    var ordRes = resArr[0];
+    var kainRes = Array.isArray(resArr[1]) ? resArr[1] : [];
+    var mklOrders = (ordRes && Array.isArray(ordRes.items)) ? ordRes.items : [];
+    window._makloonModalRefs = { orders: mklOrders, kains: kainRes };
+    var sel = document.getElementById('mklRefOrder');
+    if (sel) {
+      var prevRef = existing && existing.refOrderId ? existing.refOrderId : '';
+      sel.innerHTML = '<option value="">-- Tidak ditautkan (Input Manual) --</option>' +
+        mklOrders.map(function(o) {
+          var kTag = o.makloonKain && o.makloonKain.jumlahKg > 0
+            ? (' [Kain: ' + o.makloonKain.namaBarang + ' ' + o.makloonKain.jumlahKg + ' Kg]')
+            : '';
+          var poLabel = o.akunToko && o.akunToko !== '-' ? (' (' + o.akunToko + ')') : '';
+          return '<option value="' + escExcelHtml_(o.orderId) + '"' + (prevRef === o.orderId ? ' selected' : '') + '>' +
+            escExcelHtml_(o.nomorOrder + ' • ' + o.namaPelanggan + poLabel + kTag) +
+          '</option>';
+        }).join('');
+      if (prevRef) onSelectMakloonInvRefOrder_(prevRef, true);
+    }
+    renderMakloonItemRows();
+  });
+}
+
+function onSelectMakloonInvRefOrder_(orderId, keepInputs) {
+  var refs = window._makloonModalRefs || { orders: [] };
+  var ord = (refs.orders || []).find(function(o) { return o.orderId === orderId; });
+  var hintEl = document.getElementById('mklRefKainHint');
+  if (!ord) {
+    if (hintEl) hintEl.innerHTML = 'Pilih PO Makloon untuk auto-isi data &amp; lihat jumlah kain (Kg) dari Jobsheet.';
+    return;
+  }
+  if (!keepInputs) {
+    if (document.getElementById('mklKlien')) document.getElementById('mklKlien').value = ord.namaPelanggan || '';
+    if (document.getElementById('mklNamaPo') && ord.akunToko && ord.akunToko !== '-') document.getElementById('mklNamaPo').value = ord.akunToko;
+    if (document.getElementById('mklNoWa') && ord.nomorWa && ord.nomorWa !== '-') document.getElementById('mklNoWa').value = ord.nomorWa;
+  }
+  if (ord.makloonKain && (Number(ord.makloonKain.jumlahKg) || 0) > 0) {
+    var mk = ord.makloonKain;
+    if (hintEl) {
+      hintEl.innerHTML = '<strong style="color:#c2410c;">🧵 Info Kain Jobsheet:</strong> ' + escExcelHtml_(mk.namaBarang) + ' <strong>' + mk.jumlahKg + ' ' + escExcelHtml_(mk.satuan || 'Kg') + '</strong> (silakan input harga jual manual di baris Bahan Kain)';
+    }
+    if (!keepInputs) {
+      var hasKainRow = (window.currentMakloonItems || []).some(function(x) { return x.layanan === 'Bahan Kain'; });
+      if (!hasKainRow) {
+        window.currentMakloonItems.push({
+          layanan: 'Bahan Kain',
+          barangId: mk.barangId || '',
+          deskripsi: mk.namaBarang || 'Bahan Kain Artees',
+          meter: mk.jumlahKg,
+          satuan: mk.satuan || 'Kg',
+          hargaPerMeter: 0
+        });
+        renderMakloonItemRows();
+      }
+    }
+  } else {
+    if (hintEl) {
+      var srcLbl = resolveMakloonBahanSource_(ord) === 'Bahan Artees' ? 'Bahan Kain Artees (Kg belum diinput di Jobsheet)' : 'Bahan dari Konsumen (Tanpa Kain Gudang)';
+      hintEl.innerHTML = '<strong>Sumber Bahan:</strong> ' + escExcelHtml_(srcLbl);
+    }
+  }
 }
 
 function renderMakloonItemRows() {
   var box = document.getElementById('mklItemsBox');
   if (!box) return;
   var items = window.currentMakloonItems || [];
-  var html = '<table class="data-table"><thead><tr><th>Layanan</th><th>Deskripsi File / Kain</th><th>Meter (m)</th><th>Harga / m (Rp)</th><th>Subtotal</th><th></th></tr></thead><tbody>';
+  var kains = (window._makloonModalRefs && window._makloonModalRefs.kains) || [];
+  var html = '<table class="data-table"><thead><tr><th>Layanan</th><th>Deskripsi / Pilih Kain</th><th>Qty (m / Kg)</th><th>Harga Jual (Rp)</th><th>Subtotal</th><th></th></tr></thead><tbody>';
   items.forEach(function(it, idx) {
+    var isKainRow = it.layanan === 'Bahan Kain';
     var sub = Math.round((parseFloat(it.meter) || 0) * (parseFloat(it.hargaPerMeter) || 0));
+    var kainPickerHtml = '';
+    if (isKainRow && kains.length > 0) {
+      kainPickerHtml = '<select class="select-control" style="font-size:11px;padding:3px 6px;width:170px;margin-bottom:4px;" onchange="onSelectMakloonRowKain_(' + idx + ', this.value)">' +
+        '<option value="">-- Pilih Kain (Opsional) --</option>' +
+        kains.map(function(k) {
+          return '<option value="' + escExcelHtml_(k.barangId) + '"' + (it.barangId === k.barangId ? ' selected' : '') + '>' + escExcelHtml_(k.namaBarang) + '</option>';
+        }).join('') +
+      '</select>';
+    }
     html += '<tr>' +
-      '<td><select class="select-control" style="font-size:12px;padding:4px 6px;" onchange="updateMakloonItem(' + idx + ', \'layanan\', this.value)"><option value="Print + Press"' + (it.layanan === 'Print + Press' ? ' selected' : '') + '>Print + Press</option><option value="Print Saja"' + (it.layanan === 'Print Saja' ? ' selected' : '') + '>Print Saja</option></select></td>' +
-      '<td><input type="text" class="input-control" style="font-size:12px;padding:4px 6px;width:155px;" value="' + String(it.deskripsi || '').replace(/"/g, '&quot;') + '" placeholder="File motif / jenis kain" oninput="updateMakloonItem(' + idx + ', \'deskripsi\', this.value)"></td>' +
-      '<td><input type="number" step="0.001" min="0.001" class="input-control" style="font-size:12px;padding:4px 6px;width:78px;" value="' + it.meter + '" oninput="updateMakloonItem(' + idx + ', \'meter\', this.value)"></td>' +
-      '<td><input type="number" step="1" min="0" class="input-control" style="font-size:12px;padding:4px 6px;width:95px;" value="' + it.hargaPerMeter + '" oninput="updateMakloonItem(' + idx + ', \'hargaPerMeter\', this.value)"></td>' +
+      '<td><select class="select-control" style="font-size:12px;padding:4px 6px;" onchange="updateMakloonItem(' + idx + ', \'layanan\', this.value)">' +
+        '<option value="Print + Press"' + (it.layanan === 'Print + Press' ? ' selected' : '') + '>Print + Press (m)</option>' +
+        '<option value="Print Saja"' + (it.layanan === 'Print Saja' ? ' selected' : '') + '>Print Saja (m)</option>' +
+        '<option value="Bahan Kain"' + (isKainRow ? ' selected' : '') + '>Bahan Kain (Kg)</option>' +
+      '</select></td>' +
+      '<td>' + kainPickerHtml + '<input type="text" class="input-control" style="font-size:12px;padding:4px 6px;width:170px;" value="' + String(it.deskripsi || '').replace(/"/g, '&quot;') + '" placeholder="' + (isKainRow ? 'Nama bahan kain' : 'File motif') + '" oninput="updateMakloonItem(' + idx + ', \'deskripsi\', this.value)"></td>' +
+      '<td><div style="display:flex;align-items:center;gap:4px;"><input type="number" step="0.001" min="0.001" class="input-control" style="font-size:12px;padding:4px 6px;width:72px;" value="' + it.meter + '" oninput="updateMakloonItem(' + idx + ', \'meter\', this.value)"><small style="color:var(--text-muted);font-weight:700;">' + (isKainRow ? 'Kg' : 'm') + '</small></div></td>' +
+      '<td><input type="number" step="1" min="0" class="input-control" style="font-size:12px;padding:4px 6px;width:100px;" value="' + it.hargaPerMeter + '" oninput="updateMakloonItem(' + idx + ', \'hargaPerMeter\', this.value)" title="' + (isKainRow ? 'Input manual harga jual kain / Kg' : 'Harga jasa / meter') + '"></td>' +
       '<td style="font-weight:700;font-size:12px;" id="mklSub_' + idx + '">Rp ' + sub.toLocaleString('id-ID') + '</td>' +
       '<td>' + (items.length > 1 ? '<button type="button" class="btn btn-secondary btn-sm" style="color:#dc2626;" onclick="removeMakloonItemRow(' + idx + ')">✕</button>' : '') + '</td>' +
     '</tr>';
@@ -19032,8 +19688,25 @@ function renderMakloonItemRows() {
   recalcMakloonTotals();
 }
 
+function onSelectMakloonRowKain_(idx, barangId) {
+  var it = (window.currentMakloonItems || [])[idx];
+  if (!it) return;
+  it.barangId = barangId || '';
+  var kains = (window._makloonModalRefs && window._makloonModalRefs.kains) || [];
+  var found = kains.find(function(k) { return k.barangId === barangId; });
+  if (found && (!it.deskripsi || kains.some(function(kk) { return kk.namaBarang === it.deskripsi; }) || it.deskripsi === 'Bahan Kain Artees')) {
+    it.deskripsi = found.namaBarang;
+  }
+  renderMakloonItemRows();
+}
+
 function addMakloonItemRow() {
   window.currentMakloonItems.push({ layanan: 'Print + Press', deskripsi: '', meter: 1, hargaPerMeter: 25000 });
+  renderMakloonItemRows();
+}
+
+function addMakloonKainRow_() {
+  window.currentMakloonItems.push({ layanan: 'Bahan Kain', barangId: '', deskripsi: '', meter: 1, satuan: 'Kg', hargaPerMeter: 0 });
   renderMakloonItemRows();
 }
 
@@ -19046,30 +19719,40 @@ function updateMakloonItem(idx, key, val) {
   var it = window.currentMakloonItems[idx];
   if (!it) return;
   it[key] = (key === 'meter' || key === 'hargaPerMeter') ? (parseFloat(val) || 0) : val;
+  if (key === 'layanan') {
+    it.satuan = (val === 'Bahan Kain') ? 'Kg' : 'm';
+    renderMakloonItemRows();
+    return;
+  }
   var subEl = document.getElementById('mklSub_' + idx);
   if (subEl) subEl.textContent = 'Rp ' + Math.round((parseFloat(it.meter) || 0) * (parseFloat(it.hargaPerMeter) || 0)).toLocaleString('id-ID');
   recalcMakloonTotals();
 }
 
 function recalcMakloonTotals() {
-  var totM = 0, totRp = 0;
+  var totM = 0, totKg = 0, totRp = 0;
   (window.currentMakloonItems || []).forEach(function(it) {
-    var m = parseFloat(it.meter) || 0;
+    var q = parseFloat(it.meter) || 0;
     var h = parseFloat(it.hargaPerMeter) || 0;
-    totM += m;
-    totRp += Math.round(m * h);
+    if (it.layanan === 'Bahan Kain') totKg += q;
+    else totM += q;
+    totRp += Math.round(q * h);
   });
   var mEl = document.getElementById('mklTotMeter');
+  var kgEl = document.getElementById('mklTotKg');
   var rEl = document.getElementById('mklTotTagihan');
   if (mEl) mEl.textContent = (Math.round(totM * 1000) / 1000) + ' m';
+  if (kgEl) kgEl.textContent = (Math.round(totKg * 100) / 100) + ' Kg';
   if (rEl) rEl.textContent = 'Rp ' + totRp.toLocaleString('id-ID');
 }
 
 function handleSaveMakloon(e, makloonId) {
   e.preventDefault();
   var btn = document.getElementById('btnSaveMakloon');
+  var refSel = document.getElementById('mklRefOrder');
   var payload = {
     makloonId: makloonId || undefined,
+    refOrderId: refSel ? refSel.value : '',
     klien: document.getElementById('mklKlien').value.trim(),
     namaPo: document.getElementById('mklNamaPo') ? document.getElementById('mklNamaPo').value.trim() : '-',
     noWa: document.getElementById('mklNoWa').value.trim(),
@@ -19142,11 +19825,12 @@ function openMakloonInvoicePrint(makloonId) {
   var stBg = m.statusBayar === 'Lunas' ? '#dcfce7' : (m.statusBayar === 'DP' ? '#fef3c7' : '#fee2e2');
 
   var rowsHtml = (m.items || []).map(function(it, idx) {
+    var unitLbl = it.layanan === 'Bahan Kain' ? (it.satuan || 'Kg') : 'm';
     return '<tr style="border-bottom:1px solid #e2e8f0;' + (idx % 2 === 1 ? 'background:#f8fafc;' : '') + '">' +
       '<td style="padding:10px 12px;font-size:12px;color:#64748b;">' + (idx + 1) + '</td>' +
-      '<td style="padding:10px 12px;font-size:12px;"><span style="background:#ede9fe;color:#5b21b6;padding:2px 8px;border-radius:6px;font-weight:700;font-size:11px;">' + it.layanan + '</span></td>' +
+      '<td style="padding:10px 12px;font-size:12px;"><span style="background:' + (it.layanan === 'Bahan Kain' ? '#fff7ed;color:#c2410c' : '#ede9fe;color:#5b21b6') + ';padding:2px 8px;border-radius:6px;font-weight:700;font-size:11px;">' + it.layanan + '</span></td>' +
       '<td style="padding:10px 12px;font-size:12px;font-weight:600;color:#0f172a;">' + (it.deskripsi || '-') + '</td>' +
-      '<td style="padding:10px 12px;font-size:12px;text-align:right;font-weight:600;">' + it.meter + ' m</td>' +
+      '<td style="padding:10px 12px;font-size:12px;text-align:right;font-weight:600;">' + it.meter + ' ' + unitLbl + '</td>' +
       '<td style="padding:10px 12px;font-size:12px;text-align:right;">Rp ' + (it.hargaPerMeter || 0).toLocaleString('id-ID') + '</td>' +
       '<td style="padding:10px 12px;font-size:12px;text-align:right;font-weight:700;color:#0f172a;">Rp ' + (it.subtotal || 0).toLocaleString('id-ID') + '</td>' +
     '</tr>';
@@ -19195,8 +19879,8 @@ function openMakloonInvoicePrint(makloonId) {
                 '<th style="padding:10px 12px;text-align:left;">No</th>' +
                 '<th style="padding:10px 12px;text-align:left;">Layanan</th>' +
                 '<th style="padding:10px 12px;text-align:left;">Deskripsi File / Kain</th>' +
-                '<th style="padding:10px 12px;text-align:right;">Panjang</th>' +
-                '<th style="padding:10px 12px;text-align:right;">Harga / m</th>' +
+                '<th style="padding:10px 12px;text-align:right;">Qty</th>' +
+                '<th style="padding:10px 12px;text-align:right;">Harga Satuan</th>' +
                 '<th style="padding:10px 12px;text-align:right;">Subtotal</th>' +
               '</tr></thead>' +
               '<tbody>' + rowsHtml + '</tbody>' +

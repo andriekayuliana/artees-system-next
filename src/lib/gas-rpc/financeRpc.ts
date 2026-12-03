@@ -12,6 +12,8 @@ import {
   formatWibCompactDate,
   makeRand3,
   logGasActivity,
+  getSettingJson,
+  setSettingJson,
 } from './context';
 import { getWorksheetKpiSummary, getTodayDailyChecklistSummary } from './productionRpc';
 import { buildMarketplaceShopBreakdown } from './marketplaceRpc';
@@ -431,7 +433,10 @@ export async function handleDeleteBiaya(biayaId: string, token?: string | null, 
 export async function handleGetMakloonInvoices(token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak: Invoice Makloon hanya untuk Owner & Admin.');
-  const rows = await prisma.makloonInvoice.findMany({ where: { isDeleted: false }, orderBy: { id: 'desc' } });
+  const [rows, linkMap] = await Promise.all([
+    prisma.makloonInvoice.findMany({ where: { isDeleted: false }, orderBy: { id: 'desc' } }),
+    getSettingJson<Record<string, { refOrderId?: string }>>('MAKLOON_INVOICE_LINK_JSON', {}),
+  ]);
   return rows.map((r) => ({
     makloonId: r.id,
     nomorInvoice: r.noInvoice,
@@ -439,6 +444,7 @@ export async function handleGetMakloonInvoices(token?: string | null, cookieUser
     klien: r.klien,
     noWa: r.noWa || '-',
     layanan: r.layanan,
+    refOrderId: linkMap[r.id]?.refOrderId || '',
     items: (() => {
       try {
         return JSON.parse(r.itemsJson || '[]');
@@ -464,23 +470,33 @@ export async function handleSaveMakloonInvoice(payload: any, token?: string | nu
   const klien = String(payload?.klien || '').trim();
   if (!klien) throw new Error('Nama klien makloon wajib diisi.');
   const items = Array.isArray(payload?.items) ? payload.items : [];
-  if (items.length === 0) throw new Error('Minimal 1 baris item meter makloon wajib diisi.');
+  if (items.length === 0) throw new Error('Minimal 1 baris item meter / bahan makloon wajib diisi.');
 
+  const refOrderId = String(payload?.refOrderId || '').trim();
   let totalMeter = 0;
   let totalTagihan = 0;
   const svcTypes = new Set<string>();
   const cleanItems = items.map((it: any) => {
-    const meter = parseFloat(it.meter) || 0;
+    const qtyVal = parseFloat(it.meter) || 0;
     const harga = parseFloat(it.hargaPerMeter) || 0;
-    const sub = Math.round(meter * harga);
-    const lay = it.layanan === 'Print Saja' ? 'Print Saja' : 'Print + Press';
+    const sub = Math.round(qtyVal * harga);
+    const lay =
+      it.layanan === 'Bahan Kain'
+        ? 'Bahan Kain'
+        : it.layanan === 'Print Saja'
+          ? 'Print Saja'
+          : 'Print + Press';
     svcTypes.add(lay);
-    totalMeter += meter;
+    if (lay !== 'Bahan Kain') {
+      totalMeter += qtyVal;
+    }
     totalTagihan += sub;
     return {
       layanan: lay,
-      deskripsi: String(it.deskripsi || 'Cetak Sublim').trim(),
-      meter: Math.round(meter * 1000) / 1000,
+      deskripsi: String(it.deskripsi || (lay === 'Bahan Kain' ? 'Bahan Kain Artees' : 'Cetak Sublim')).trim(),
+      meter: Math.round(qtyVal * 1000) / 1000,
+      satuan: lay === 'Bahan Kain' ? (String(it.satuan || 'Kg').trim() || 'Kg') : 'm',
+      barangId: lay === 'Bahan Kain' && it.barangId ? String(it.barangId).trim() : '',
       hargaPerMeter: Math.round(harga),
       subtotal: sub,
     };
@@ -492,6 +508,13 @@ export async function handleSaveMakloonInvoice(payload: any, token?: string | nu
   const layananSummary = Array.from(svcTypes).join(' & ') || 'Print + Press';
   const todayStr = formatWibDateOnly();
   const tgl = payload.tanggal || todayStr;
+
+  const saveLink = async (id: string) => {
+    const linkMap = await getSettingJson<Record<string, { refOrderId?: string }>>('MAKLOON_INVOICE_LINK_JSON', {});
+    if (refOrderId) linkMap[id] = { refOrderId };
+    else delete linkMap[id];
+    await setSettingJson('MAKLOON_INVOICE_LINK_JSON', linkMap);
+  };
 
   if (payload?.makloonId) {
     const existing = await prisma.makloonInvoice.findUnique({ where: { id: payload.makloonId } });
@@ -515,6 +538,7 @@ export async function handleSaveMakloonInvoice(payload: any, token?: string | nu
         namaPo: String(payload.namaPo || '-').trim() || '-',
       },
     });
+    await saveLink(existing.id);
     await logGasActivity(user.userId, user.username, 'Edit Invoice Makloon', 'Invoice', existing.id, '-', `Rp ${totalTagihan}`, `Update makloon ${existing.noInvoice}`);
     return { success: true, message: `Invoice Makloon ${existing.noInvoice} berhasil diperbarui!` };
   }
@@ -548,6 +572,7 @@ export async function handleSaveMakloonInvoice(payload: any, token?: string | nu
       namaPo: String(payload.namaPo || '-').trim() || '-',
     },
   });
+  await saveLink(makloonId);
 
   if (bayarAwal > 0) {
     await prisma.financeBiaya.create({
@@ -656,7 +681,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     ['dashboard', 'order', 'stage', 'finance', 'inventory'],
     60000,
     async () => {
-  const [orderRows, biayaRows, hppRows, masterModels, invRows, makloonRows, wsKpi, todayChecklistSummary] = await Promise.all([
+  const [orderRows, biayaRows, hppRows, masterModels, invRows, makloonRows, wsKpi, todayChecklistSummary, makloonKainMap, makloonInvLinkMap] = await Promise.all([
     prisma.order.findMany({
       where: { isDeleted: false, NOT: { statusOrder: { in: ['Dibatalkan', 'Retur'] } } },
       select: {
@@ -687,7 +712,11 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     prisma.makloonInvoice.findMany({ where: { isDeleted: false } }),
     getWorksheetKpiSummary().catch(() => null),
     getTodayDailyChecklistSummary().catch(() => null),
+    isOwner ? getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_KAIN_JSON', {}) : Promise.resolve({} as Record<string, any>),
+    isOwner ? getSettingJson<Record<string, { refOrderId?: string }>>('MAKLOON_INVOICE_LINK_JSON', {}) : Promise.resolve({} as Record<string, { refOrderId?: string }>),
   ]);
+  const invById: Record<string, any> = {};
+  for (const ir of invRows) invById[ir.id] = ir;
 
   const hppMap: Record<string, number> = {};
   let defaultHppVal = 60000;
@@ -911,9 +940,54 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     } else kasKeluar += br.nominal;
   }
 
+  const calcMakloonInvKainMargin = (mr: any) => {
+    if (!isOwner) return { jual: 0, modal: 0, laba: 0, qtyKg: 0, label: '-' };
+    let parsedItems: any[] = [];
+    try {
+      parsedItems = JSON.parse(mr.itemsJson || '[]');
+    } catch { }
+    let jual = 0;
+    let modal = 0;
+    let qtyKg = 0;
+    const labels: string[] = [];
+    const linkedOrdId = makloonInvLinkMap?.[mr.id]?.refOrderId || '';
+    const linkedUsage = linkedOrdId ? makloonKainMap?.[linkedOrdId] : null;
+    for (const it of parsedItems) {
+      if (it?.layanan !== 'Bahan Kain') continue;
+      const kg = Number(it.meter) || 0;
+      const sub = Number(it.subtotal) || Math.round(kg * (Number(it.hargaPerMeter) || 0));
+      jual += sub;
+      qtyKg += kg;
+      if (it.deskripsi) labels.push(String(it.deskripsi));
+      if (it.barangId && invById[it.barangId]) {
+        modal += Math.round(kg * (Number(invById[it.barangId].hargaBeli) || 0));
+      } else if (linkedUsage) {
+        const uBuy = Number(invById[linkedUsage.barangId]?.hargaBeli ?? linkedUsage.hargaBeliUnit) || 0;
+        modal += Math.round(kg * uBuy);
+      }
+    }
+    if (modal === 0 && linkedUsage && jual > 0) {
+      const uBuy = Number(invById[linkedUsage.barangId]?.hargaBeli ?? linkedUsage.hargaBeliUnit) || 0;
+      modal = Math.round((Number(linkedUsage.jumlahKg) || qtyKg || 0) * uBuy);
+      if (labels.length === 0 && linkedUsage.namaBarang) labels.push(linkedUsage.namaBarang);
+    }
+    const laba = Math.round(jual - modal);
+    return {
+      jual: Math.round(jual),
+      modal: Math.round(modal),
+      laba,
+      qtyKg: Math.round(qtyKg * 100) / 100,
+      label: labels.join(', ') || (linkedUsage?.namaBarang || 'Bahan Kain'),
+    };
+  };
+
   const jerseyOmzet = totalOmzet;
   let makloonOmzet = 0;
   let makloonMeter = 0;
+  let makloonKainJual = 0;
+  let makloonKainModal = 0;
+  let makloonKainLaba = 0;
+  const makloonProfitRows: any[] = [];
   for (const mr of makloonRows) {
     const mDate = (mr.tanggal || '').slice(0, 10);
     if (period !== 'all') {
@@ -924,6 +998,25 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     makloonOmzet += mr.totalTagihan || 0;
     makloonMeter += mr.totalMeter || 0;
     totalOmzet += mr.totalTagihan || 0;
+    if (isOwner) {
+      const km = calcMakloonInvKainMargin(mr);
+      if (km.jual > 0 || km.modal > 0) {
+        makloonKainJual += km.jual;
+        makloonKainModal += km.modal;
+        makloonKainLaba += km.laba;
+        makloonProfitRows.push({
+          makloonId: mr.id,
+          nomorInvoice: mr.noInvoice,
+          klien: mr.klien,
+          namaPo: mr.namaPo || '-',
+          kainLabel: km.label,
+          qtyKg: km.qtyKg,
+          hargaJualTotal: km.jual,
+          hargaBeliModal: km.modal,
+          laba: km.laba,
+        });
+      }
+    }
     const mdKey = mDate || todayStr;
     if (!dailyMap[mdKey]) dailyMap[mdKey] = { date: mdKey, omzet: 0, pcs: 0, orders: 0, onlinePcs: 0, offlinePcs: 0 };
     dailyMap[mdKey].omzet += mr.totalTagihan || 0;
@@ -934,15 +1027,16 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     .map((k) => dailyMap[k]);
   if (dailyTrend.length > 14) dailyTrend = dailyTrend.slice(dailyTrend.length - 14);
 
-  const estimasiLaba = isOwner ? jerseyOmzet - totalEstimasiHPP : null;
-  const marginPct = isOwner && jerseyOmzet > 0 && estimasiLaba !== null ? Math.round((estimasiLaba / jerseyOmzet) * 100) : null;
+  const estimasiLaba = isOwner ? (jerseyOmzet - totalEstimasiHPP) + makloonKainLaba : null;
+  const marginBase = jerseyOmzet + makloonKainJual;
+  const marginPct = isOwner && marginBase > 0 && estimasiLaba !== null ? Math.round((estimasiLaba / marginBase) * 100) : null;
 
   let monthlyCompare: any = null;
   if (canSeeFinance) {
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
     const curMonthPrefix = todayStr.slice(0, 7);
-    const momThis = { orders: 0, pcs: 0, omzet: 0, jerseyOmzet: 0, modal: 0, kasMasuk: 0, kasKeluar: 0 };
-    const momLast = { orders: 0, pcs: 0, omzet: 0, jerseyOmzet: 0, modal: 0, kasMasuk: 0, kasKeluar: 0 };
+    const momThis = { orders: 0, pcs: 0, omzet: 0, jerseyOmzet: 0, modal: 0, makloonKainLaba: 0, kasMasuk: 0, kasKeluar: 0 };
+    const momLast = { orders: 0, pcs: 0, omzet: 0, jerseyOmzet: 0, modal: 0, makloonKainLaba: 0, kasMasuk: 0, kasKeluar: 0 };
     const weeklyBuckets = [
       { label: 'Minggu 1 (1-7)', thisOmzet: 0, lastOmzet: 0, thisPcs: 0, lastPcs: 0 },
       { label: 'Minggu 2 (8-14)', thisOmzet: 0, lastOmzet: 0, thisPcs: 0, lastPcs: 0 },
@@ -989,11 +1083,14 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
       const mp2 = md2.slice(0, 7);
       if (mp2 !== curMonthPrefix && mp2 !== prevMonthPrefix) continue;
       const wb = bucketIdx(md2);
+      const kmMom = isOwner ? calcMakloonInvKainMargin(mr).laba : 0;
       if (mp2 === curMonthPrefix) {
         momThis.omzet += mr.totalTagihan;
+        momThis.makloonKainLaba += kmMom;
         weeklyBuckets[wb].thisOmzet += mr.totalTagihan;
       } else {
         momLast.omzet += mr.totalTagihan;
+        momLast.makloonKainLaba += kmMom;
         weeklyBuckets[wb].lastOmzet += mr.totalTagihan;
       }
     }
@@ -1006,8 +1103,8 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
       else tgtM.kasKeluar += mbr.nominal;
     }
     const pctDiff = (curV: number, prevV: number) => (prevV <= 0 ? (curV > 0 ? 100 : 0) : Math.round(((curV - prevV) / prevV) * 100));
-    const thisLaba = isOwner ? Math.round(momThis.jerseyOmzet - momThis.modal) : null;
-    const lastLaba = isOwner ? Math.round(momLast.jerseyOmzet - momLast.modal) : null;
+    const thisLaba = isOwner ? Math.round((momThis.jerseyOmzet - momThis.modal) + momThis.makloonKainLaba) : null;
+    const lastLaba = isOwner ? Math.round((momLast.jerseyOmzet - momLast.modal) + momLast.makloonKainLaba) : null;
     monthlyCompare = {
       thisMonthLabel: `${monthNames[curM - 1]} ${curY}`,
       lastMonthLabel: `${monthNames[prevM - 1]} ${prevY}`,
@@ -1045,6 +1142,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
         })
         .sort((a: any, b: any) => b.laba - a.laba),
       byOrder: profitByOrderList,
+      makloonKain: makloonProfitRows,
     };
   }
 
@@ -1076,6 +1174,9 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
       offlineOmzet: canSeeFinance ? offlineOmzet : null,
       makloonOmzet: canSeeFinance ? Math.round(makloonOmzet) : null,
       makloonMeter: Math.round(makloonMeter * 10) / 10,
+      makloonKainJual: isOwner ? Math.round(makloonKainJual) : null,
+      makloonKainModal: isOwner ? Math.round(makloonKainModal) : null,
+      makloonKainLaba: isOwner ? Math.round(makloonKainLaba) : null,
       estimasiHppBahan: isOwner ? Math.round(totalHppBahan) : null,
       estimasiTarifJahit: isOwner ? Math.round(totalTarifJahit) : null,
       estimasiHpp: isOwner ? Math.round(totalEstimasiHPP) : null,
