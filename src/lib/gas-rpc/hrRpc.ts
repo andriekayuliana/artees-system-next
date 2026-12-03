@@ -214,20 +214,20 @@ export async function handleProsesKasbon(kasbonId: string, statusSetuju: boolean
     prisma.kasbon.update({ where: { id: kasbonId }, data: { persetujuan: statusText } }),
     ...(statusSetuju
       ? [
-          prisma.financeBiaya.create({
-            data: {
-              id: `BIAYA-${compact}-${Math.floor(Math.random() * 10000)}`,
-              noTransaksi: kasbonId,
-              tanggal: todayStr,
-              jenisArus: 'Pengeluaran',
-              kategori: 'Kasbon Karyawan',
-              nominal: k.nominal,
-              refId: kasbonId,
-              keterangan: 'Pencairan kasbon karyawan disetujui Owner',
-              createdBy: user.namaLengkap,
-            },
-          }),
-        ]
+        prisma.financeBiaya.create({
+          data: {
+            id: `BIAYA-${compact}-${Math.floor(Math.random() * 10000)}`,
+            noTransaksi: kasbonId,
+            tanggal: todayStr,
+            jenisArus: 'Pengeluaran',
+            kategori: 'Kasbon Karyawan',
+            nominal: k.nominal,
+            refId: kasbonId,
+            keterangan: 'Pencairan kasbon karyawan disetujui Owner',
+            createdBy: user.namaLengkap,
+          },
+        }),
+      ]
       : []),
   ]);
   await logGasActivity(user.userId, user.username, 'Persetujuan Kasbon', 'HRD', kasbonId, 'Menunggu', statusText, 'Owner memproses kasbon');
@@ -397,9 +397,10 @@ export async function handleGetHRDashboard(filters: any, token?: string | null, 
   for (const kr of kasRows) {
     if (!isPrivileged && kr.karyawanId !== user.userId) continue;
     if (kr.persetujuan === 'Menunggu' || kr.persetujuan === 'Menunggu Persetujuan') kasbonPendingCount++;
-    if (kr.persetujuan !== 'Ditolak' && kr.statusLunas !== 'Lunas') {
-      kasbonAktifNominal += kr.nominal;
-      if (recapMap[kr.karyawanId]) recapMap[kr.karyawanId].totalKasbon += kr.nominal;
+    const sisaKas = kr.sisa > 0 ? kr.sisa : kr.nominal;
+    if (kr.persetujuan === 'Disetujui' && kr.statusLunas !== 'Lunas') {
+      kasbonAktifNominal += sisaKas;
+      if (recapMap[kr.karyawanId]) recapMap[kr.karyawanId].totalKasbon += sisaKas;
     }
     const kEmp = empMap[kr.karyawanId] || { namaLengkap: kr.karyawanId };
     kasbonList.push({
@@ -408,6 +409,7 @@ export async function handleGetHRDashboard(filters: any, token?: string | null, 
       namaKaryawan: kEmp.namaLengkap,
       tanggal: (kr.tanggal || '-').slice(0, 10),
       nominal: Math.round(kr.nominal),
+      sisa: Math.round(kr.statusLunas === 'Lunas' ? 0 : sisaKas),
       alasan: kr.alasan || '-',
       persetujuan: kr.persetujuan || 'Menunggu',
       statusLunas: kr.statusLunas,
@@ -423,7 +425,7 @@ export async function handleGetHRDashboard(filters: any, token?: string | null, 
       telatHariIni,
       izinHariIni,
       disiplinPct: totalHadirAll > 0 ? Math.round((totalTepatWaktu / totalHadirAll) * 100) : 100,
-      totalJamLembur: Math.round(totalJamLembur * 10) / 10,
+      totalJamLembur: Math.round(totalJamLembur * 100) / 100,
       totalNominalLembur: Math.round(totalNominalLembur),
       kasbonAktifNominal: Math.round(kasbonAktifNominal),
       kasbonPendingCount,
@@ -720,6 +722,7 @@ export async function handleGetSlipGajiPrefill(args: unknown[], cookieUser?: Gas
   let jamLembur = 0;
   let nominalLembur = 0;
   for (const lr of lemRows) {
+    if (lr.statusBayar === 'Dibayar') continue;
     const lt = (lr.tanggal || '').slice(0, 10);
     if (tglMulai && lt < tglMulai) continue;
     if (tglSelesai && lt > tglSelesai) continue;
@@ -729,7 +732,9 @@ export async function handleGetSlipGajiPrefill(args: unknown[], cookieUser?: Gas
 
   let kasbonAktif = 0;
   for (const kr of kasRows) {
-    if (kr.persetujuan !== 'Ditolak' && kr.statusLunas !== 'Lunas') kasbonAktif += kr.nominal;
+    if (kr.persetujuan === 'Disetujui' && kr.statusLunas !== 'Lunas') {
+      kasbonAktif += Math.max(0, kr.sisa > 0 ? kr.sisa : kr.nominal);
+    }
   }
 
   let cicilanAktif = 0;
@@ -740,11 +745,16 @@ export async function handleGetSlipGajiPrefill(args: unknown[], cookieUser?: Gas
     cicilanNotes.push(`${cr.namaBarang} (ke-${cr.terbayarKali + 1}/${cr.tenor})`);
   }
 
+  const roundedJam = Math.round(jamLembur * 100) / 100;
+  const roundedNom = Math.round(nominalLembur);
+  const lemburTarifAvg = roundedJam > 0 ? Math.round(roundedNom / roundedJam) : 13000;
+
   return {
     hariKerja,
     hariIzin,
-    jamLembur: Math.round(jamLembur * 10) / 10,
-    nominalLembur: Math.round(nominalLembur),
+    jamLembur: roundedJam,
+    nominalLembur: roundedNom,
+    lemburTarifAvg,
     kasbonAktif: Math.round(kasbonAktif),
     cicilanAktif: Math.round(cicilanAktif),
     cicilanInfo: cicilanNotes.join(', '),
@@ -769,6 +779,95 @@ async function applyCicilanPaymentForEmployee(karyawanId: string, potCicilan: nu
   }
 }
 
+async function applyKasbonPaymentForEmployee(karyawanId: string, potKasbon: number) {
+  let rem = Math.round(potKasbon || 0);
+  if (rem <= 0) return;
+  const rows = await prisma.kasbon.findMany({
+    where: { karyawanId, persetujuan: 'Disetujui', statusLunas: { not: 'Lunas' } },
+    orderBy: { id: 'asc' },
+  });
+  for (const r of rows) {
+    if (rem <= 0) continue;
+    const curSisa = r.sisa > 0 ? r.sisa : r.nominal;
+    if (curSisa <= 0) continue;
+    const payHere = Math.min(curSisa, rem);
+    const newSisa = Math.max(0, curSisa - payHere);
+    await prisma.kasbon.update({
+      where: { id: r.id },
+      data: { sisa: newSisa, statusLunas: newSisa <= 0 ? 'Lunas' : 'Belum Lunas' },
+    });
+    rem -= payHere;
+  }
+}
+
+async function markLemburPaidForPeriod(karyawanId: string, tglMulai?: string | null, tglSelesai?: string | null) {
+  const lemRows = await prisma.lembur.findMany({
+    where: { karyawanId, statusBayar: { not: 'Dibayar' } },
+  });
+  const start = String(tglMulai || '').slice(0, 10);
+  const end = String(tglSelesai || '').slice(0, 10);
+  const targetIds = lemRows
+    .filter((lr) => {
+      const lt = (lr.tanggal || '').slice(0, 10);
+      if (start && lt < start) return false;
+      if (end && lt > end) return false;
+      return true;
+    })
+    .map((lr) => lr.id);
+  if (targetIds.length > 0) {
+    await prisma.lembur.updateMany({
+      where: { id: { in: targetIds } },
+      data: { statusBayar: 'Dibayar' },
+    });
+  }
+}
+
+async function settleSlipGajiRelations(
+  karyawanId: string,
+  tglMulai: string,
+  tglSelesai: string,
+  potCicilan: number,
+  potKasbon: number
+) {
+  if (potCicilan > 0) {
+    await applyCicilanPaymentForEmployee(karyawanId, potCicilan);
+  }
+  if (potKasbon > 0) {
+    await applyKasbonPaymentForEmployee(karyawanId, potKasbon);
+  }
+  await markLemburPaidForPeriod(karyawanId, tglMulai, tglSelesai);
+}
+
+async function recordSlipGajiFinanceExpense(
+  noSlip: string,
+  slipId: string,
+  namaKaryawan: string,
+  siklusGaji: string,
+  nominal: number,
+  createdBy: string
+) {
+  if (nominal <= 0) return;
+  const existing = await prisma.financeBiaya.findFirst({
+    where: { refId: slipId, kategori: 'Gaji & Tunjangan Karyawan' },
+  });
+  if (existing) return;
+  const todayStr = formatWibDateOnly();
+  const compact = formatWibCompactDate();
+  await prisma.financeBiaya.create({
+    data: {
+      id: `BIAYA-${compact}-${Math.floor(Math.random() * 10000)}`,
+      noTransaksi: noSlip,
+      tanggal: todayStr,
+      jenisArus: 'Pengeluaran',
+      kategori: 'Gaji & Tunjangan Karyawan',
+      nominal,
+      refId: slipId,
+      keterangan: `Pembayaran Gaji ${namaKaryawan} (${siklusGaji})`,
+      createdBy,
+    },
+  });
+}
+
 export async function handleSaveSlipGaji(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   if (!isOwnerOrAdminRole(user.role) && user.role !== 'HRD') throw new Error('Akses ditolak.');
@@ -784,7 +883,6 @@ export async function handleSaveSlipGaji(payload: any, token?: string | null, co
   const totalDiterima = gajiPokok + nominalLembur + bonus - (potIzin + potKasbon + potCicilan + potLain);
   const totalPendapatan = totalDiterima + uangMakan;
   const statusBayar = payload.statusBayar === 'Lunas' ? 'Lunas' : 'Draft';
-  const todayStr = formatWibDateOnly();
   const compact = formatWibCompactDate();
 
   if (payload.slipId) {
@@ -818,8 +916,18 @@ export async function handleSaveSlipGaji(payload: any, token?: string | null, co
         catatan: payload.catatan || '-',
       },
     });
-    if (ex.statusBayar !== 'Lunas' && statusBayar === 'Lunas' && potCicilan > 0) {
-      await applyCicilanPaymentForEmployee(payload.karyawanId, potCicilan);
+    if (ex.statusBayar !== 'Lunas' && statusBayar === 'Lunas') {
+      await settleSlipGajiRelations(payload.karyawanId, payload.tglMulai, payload.tglSelesai, potCicilan, potKasbon);
+      if (payload.catatKas && totalDiterima > 0) {
+        await recordSlipGajiFinanceExpense(
+          ex.noSlip,
+          ex.id,
+          payload.namaKaryawan,
+          payload.siklusGaji || 'Bulanan',
+          totalDiterima,
+          user.namaLengkap
+        );
+      }
     }
     await logGasActivity(user.userId, user.username, 'Edit Slip Gaji', 'HRD', ex.id, '-', `${ex.noSlip} (Rp ${totalPendapatan})`, payload.namaKaryawan);
     return { success: true, message: `Slip Gaji ${ex.noSlip} berhasil diperbarui!` };
@@ -859,23 +967,18 @@ export async function handleSaveSlipGaji(payload: any, token?: string | null, co
       isDeleted: false,
     },
   });
-  if (statusBayar === 'Lunas' && potCicilan > 0) {
-    await applyCicilanPaymentForEmployee(payload.karyawanId, potCicilan);
+  if (statusBayar === 'Lunas') {
+    await settleSlipGajiRelations(payload.karyawanId, payload.tglMulai, payload.tglSelesai, potCicilan, potKasbon);
   }
   if (payload.catatKas && statusBayar === 'Lunas' && totalDiterima > 0) {
-    await prisma.financeBiaya.create({
-      data: {
-        id: `BIAYA-${compact}-${Math.floor(Math.random() * 10000)}`,
-        noTransaksi: noSlip,
-        tanggal: todayStr,
-        jenisArus: 'Pengeluaran',
-        kategori: 'Gaji & Tunjangan Karyawan',
-        nominal: totalDiterima,
-        refId: slipId,
-        keterangan: `Pembayaran Gaji ${payload.namaKaryawan} (${payload.siklusGaji})`,
-        createdBy: user.namaLengkap,
-      },
-    });
+    await recordSlipGajiFinanceExpense(
+      noSlip,
+      slipId,
+      payload.namaKaryawan,
+      payload.siklusGaji || 'Bulanan',
+      totalDiterima,
+      user.namaLengkap
+    );
   }
   await logGasActivity(user.userId, user.username, 'Buat Slip Gaji', 'HRD', slipId, '-', `${noSlip} (Rp ${totalPendapatan})`, payload.namaKaryawan);
   return { success: true, message: `Slip Gaji ${noSlip} (${payload.namaKaryawan}) berhasil dibuat!` };
@@ -886,27 +989,20 @@ export async function handleMarkSlipGajiLunas(slipId: string, catatKas: boolean,
   if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak.');
   const slip = await prisma.slipGaji.findUnique({ where: { id: slipId } });
   if (!slip) throw new Error('Slip gaji tidak ditemukan.');
-  const todayStr = formatWibDateOnly();
-  const compact = formatWibCompactDate();
 
   await prisma.slipGaji.update({ where: { id: slipId }, data: { statusBayar: 'Lunas' } });
-  if (slip.statusBayar !== 'Lunas' && slip.potCicilan > 0) {
-    await applyCicilanPaymentForEmployee(slip.karyawanId, slip.potCicilan);
+  if (slip.statusBayar !== 'Lunas') {
+    await settleSlipGajiRelations(slip.karyawanId, slip.tglMulai, slip.tglSelesai, slip.potCicilan, slip.potKasbon);
   }
   if (catatKas && slip.totalDiterima > 0) {
-    await prisma.financeBiaya.create({
-      data: {
-        id: `BIAYA-${compact}-${Math.floor(Math.random() * 10000)}`,
-        noTransaksi: slip.noSlip,
-        tanggal: todayStr,
-        jenisArus: 'Pengeluaran',
-        kategori: 'Gaji & Tunjangan Karyawan',
-        nominal: slip.totalDiterima,
-        refId: slip.id,
-        keterangan: `Pembayaran Gaji ${slip.namaKaryawan} (${slip.siklusGaji})`,
-        createdBy: user.namaLengkap,
-      },
-    });
+    await recordSlipGajiFinanceExpense(
+      slip.noSlip,
+      slip.id,
+      slip.namaKaryawan,
+      slip.siklusGaji || 'Bulanan',
+      slip.totalDiterima,
+      user.namaLengkap
+    );
   }
   await logGasActivity(user.userId, user.username, 'Lunasi Slip Gaji', 'HRD', slip.id, 'Draft', 'Lunas', `${slip.noSlip} - ${slip.namaKaryawan}`);
   return { success: true, message: `Slip Gaji ${slip.noSlip} ditandai LUNAS!` };

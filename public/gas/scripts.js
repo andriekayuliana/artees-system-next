@@ -9543,8 +9543,8 @@ function openSlipGajiModal(slipId) {
         '<form onsubmit="handleSaveSlipGaji(event, \'' + (slipId || '') + '\')">' +
           '<div style="display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:10px;margin-bottom:10px;">' +
             '<div><label style="font-size:12px;font-weight:600;">Pilih Karyawan *</label><select id="slpEmpId" class="select-control" style="width:100%;" onchange="onSlipEmployeeChange()">' + empOpts + '</select></div>' +
-            '<div><label style="font-size:12px;font-weight:600;">Tanggal Mulai *</label><input type="date" id="slpMulai" class="input-control" style="width:100%;" value="' + (existing ? existing.tglMulai : defStart) + '" required></div>' +
-            '<div><label style="font-size:12px;font-weight:600;">Tanggal Selesai *</label><input type="date" id="slpSelesai" class="input-control" style="width:100%;" value="' + (existing ? existing.tglSelesai : defEnd) + '" required></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">Tanggal Mulai *</label><input type="date" id="slpMulai" class="input-control" style="width:100%;" value="' + (existing ? existing.tglMulai : defStart) + '" onchange="refreshSlipGajiPrefill()" required></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">Tanggal Selesai *</label><input type="date" id="slpSelesai" class="input-control" style="width:100%;" value="' + (existing ? existing.tglSelesai : defEnd) + '" onchange="refreshSlipGajiPrefill()" required></div>' +
           '</div>' +
           '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;background:#f8fafc;padding:8px 10px;border-radius:8px;border:1px solid var(--border);">' +
             '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">' +
@@ -9556,40 +9556,51 @@ function openSlipGajiModal(slipId) {
             '<button type="button" class="btn btn-primary btn-sm" style="font-size:11px;" onclick="refreshSlipGajiPrefill()">🔄 Tarik Absen &amp; Lembur</button>' +
           '</div>' +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:12px;">' +
-            '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px;">' +
+            '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px;display:flex;flex-direction:column;">' +
               '<div style="font-size:12px;font-weight:800;color:#15803d;margin-bottom:8px;">➕ PENDAPATAN</div>' +
               '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">' +
-                '<div><label style="font-size:11px;font-weight:600;">Hari Kerja</label><input type="number" id="slpHariKerja" class="input-control" style="width:100%;" step="0.5" value="' + (existing ? existing.hariKerja : 26) + '"></div>' +
+                '<div><label style="font-size:11px;font-weight:600;">Hari Kerja</label><input type="number" id="slpHariKerja" class="input-control" style="width:100%;" step="0.5" min="0" value="' + (existing ? existing.hariKerja : 0) + '" oninput="recalcSlipGajiPreview(\'hariKerja\')"></div>' +
                 '<div><label style="font-size:11px;font-weight:600;">Siklus Gaji</label><select id="slpSiklus" class="select-control" style="width:100%;"><option value="Bulanan"' + (existing && existing.siklusGaji === 'Bulanan' ? ' selected' : '') + '>Bulanan</option><option value="Per 2 Minggu"' + (existing && existing.siklusGaji === 'Per 2 Minggu' ? ' selected' : '') + '>Per 2 Minggu</option><option value="Mingguan"' + (existing && existing.siklusGaji === 'Mingguan' ? ' selected' : '') + '>Mingguan</option></select></div>' +
               '</div>' +
-              '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Gaji Pokok (Rp) *</label><input type="number" id="slpGajiPokok" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.gajiPokok : 0) + '" oninput="recalcSlipGajiPreview()" required></div>' +
+              '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Gaji Pokok (Rp) *</label><input type="number" id="slpGajiPokok" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.gajiPokok : 0) + '" oninput="recalcSlipGajiPreview(\'gajiPokok\')" required></div>' +
               '<div style="display:grid;grid-template-columns:1fr 1.4fr;gap:8px;margin-bottom:8px;">' +
-                '<div><label style="font-size:11px;font-weight:600;">Jam Lembur</label><input type="number" id="slpJamLembur" class="input-control" style="width:100%;" step="0.5" min="0" value="' + (existing ? existing.jamLembur : 0) + '"></div>' +
-                '<div><label style="font-size:11px;font-weight:600;">Nominal Lembur (Rp)</label><input type="number" id="slpNomLembur" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.nominalLembur : 0) + '" oninput="recalcSlipGajiPreview()"></div>' +
+                '<div><label style="font-size:11px;font-weight:600;">Jam Lembur</label><input type="number" id="slpJamLembur" class="input-control" style="width:100%;" step="0.01" min="0" value="' + (existing ? existing.jamLembur : 0) + '" oninput="recalcSlipGajiPreview(\'jamLembur\')"></div>' +
+                '<div><label style="font-size:11px;font-weight:600;">Nominal Lembur (Rp)</label><input type="number" id="slpNomLembur" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.nominalLembur : 0) + '" oninput="recalcSlipGajiPreview(\'nomLembur\')"></div>' +
               '</div>' +
-              '<div><label style="font-size:11px;font-weight:600;">Bonus / Tunjangan Lain (Rp)</label><input type="number" id="slpBonus" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.bonus : 0) + '" oninput="recalcSlipGajiPreview()"></div>' +
+              '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">' +
+                '<div><label style="font-size:11px;font-weight:600;">Bonus / Tunjangan (Rp)</label><input type="number" id="slpBonus" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.bonus : 0) + '" oninput="recalcSlipGajiPreview(\'bonus\')"></div>' +
+                '<div><label style="font-size:11px;font-weight:600;">Uang Makan (Rp)</label><input type="number" id="slpUangMakan" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.uangMakan : 0) + '" oninput="recalcSlipGajiPreview(\'uangMakan\')" title="Uang makan mingguan karyawan"></div>' +
+              '</div>' +
+              '<div style="margin-top:auto;padding-top:8px;border-top:1px dashed #86efac;display:flex;justify-content:space-between;align-items:center;font-size:11.5px;">' +
+                '<span style="color:#166534;font-weight:600;">Total Pendapatan (+ Makan)</span>' +
+                '<strong id="slpPrevPendapatan" style="color:#15803d;font-size:13px;">Rp 0</strong>' +
+              '</div>' +
             '</div>' +
-            '<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px;">' +
+            '<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px;display:flex;flex-direction:column;">' +
               '<div style="font-size:12px;font-weight:800;color:#dc2626;margin-bottom:8px;">➖ POTONGAN</div>' +
               '<div style="display:grid;grid-template-columns:1fr 1.4fr;gap:8px;margin-bottom:8px;">' +
-                '<div><label style="font-size:11px;font-weight:600;">Izin / Alpha (Hr)</label><input type="number" id="slpHariIzin" class="input-control" style="width:100%;" step="0.5" min="0" value="' + (existing ? existing.hariIzin : 0) + '"></div>' +
-                '<div><label style="font-size:11px;font-weight:600;">Potongan Izin (Rp)</label><input type="number" id="slpPotIzin" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.potIzin : 0) + '" oninput="recalcSlipGajiPreview()"></div>' +
+                '<div><label style="font-size:11px;font-weight:600;">Izin / Alpha (Hr)</label><input type="number" id="slpHariIzin" class="input-control" style="width:100%;" step="0.5" min="0" value="' + (existing ? existing.hariIzin : 0) + '" oninput="recalcSlipGajiPreview(\'hariIzin\')"></div>' +
+                '<div><label style="font-size:11px;font-weight:600;">Potongan Izin (Rp)</label><input type="number" id="slpPotIzin" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.potIzin : 0) + '" oninput="recalcSlipGajiPreview(\'potIzin\')"></div>' +
               '</div>' +
-              '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Potongan Kasbon (Rp)</label><input type="number" id="slpPotKasbon" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.potKasbon : 0) + '" oninput="recalcSlipGajiPreview()"></div>' +
-              '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Potongan Cicilan Barang (Rp)</label><input type="number" id="slpPotCicilan" class="input-control" style="width:100%;" min="0" value="' + (existing ? (existing.potCicilan || 0) : 0) + '" oninput="recalcSlipGajiPreview()"><div id="slpCicilanHint" style="font-size:10px;color:#0f766e;margin-top:2px;"></div></div>' +
-              '<div><label style="font-size:11px;font-weight:600;">Potongan Lainnya (Rp)</label><input type="number" id="slpPotLain" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.potLain : 0) + '" oninput="recalcSlipGajiPreview()"></div>' +
+              '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Potongan Kasbon (Rp)</label><input type="number" id="slpPotKasbon" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.potKasbon : 0) + '" oninput="recalcSlipGajiPreview(\'potKasbon\')"></div>' +
+              '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Potongan Cicilan Barang (Rp)</label><input type="number" id="slpPotCicilan" class="input-control" style="width:100%;" min="0" value="' + (existing ? (existing.potCicilan || 0) : 0) + '" oninput="recalcSlipGajiPreview(\'potCicilan\')"><div id="slpCicilanHint" style="font-size:10px;color:#0f766e;margin-top:2px;"></div></div>' +
+              '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Potongan Lainnya (Rp)</label><input type="number" id="slpPotLain" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.potLain : 0) + '" oninput="recalcSlipGajiPreview(\'potLain\')"></div>' +
+              '<div style="margin-top:auto;padding-top:8px;border-top:1px dashed #fca5a5;display:flex;justify-content:space-between;align-items:center;font-size:11.5px;">' +
+                '<span style="color:#991b1b;font-weight:600;">Total Potongan</span>' +
+                '<strong id="slpPrevPotongan" style="color:#dc2626;font-size:13px;">Rp 0</strong>' +
+              '</div>' +
             '</div>' +
           '</div>' +
           '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;background:#f8fafc;padding:10px 12px;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;align-items:center;">' +
-            '<div><label style="font-size:11px;font-weight:600;">Uang Makan (Dibayar Mingguan)</label><input type="number" id="slpUangMakan" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.uangMakan : 0) + '" oninput="recalcSlipGajiPreview()"></div>' +
             '<div><div style="font-size:11px;color:var(--text-muted);">Total Diterima (Take Home Pay)</div><div id="slpPrevDiterima" style="font-size:16px;font-weight:800;color:#0f172a;">Rp 0</div></div>' +
+            '<div><div style="font-size:11px;color:var(--text-muted);">Total Potongan</div><div id="slpPrevPotonganBox" style="font-size:16px;font-weight:800;color:#dc2626;">Rp 0</div></div>' +
             '<div><div style="font-size:11px;color:var(--text-muted);">Total Pendapatan Keseluruhan</div><div id="slpPrevTotal" style="font-size:16px;font-weight:800;color:#0f766e;">Rp 0</div></div>' +
           '</div>' +
           '<div style="display:grid;grid-template-columns:1fr 1.6fr;gap:10px;margin-bottom:10px;">' +
             '<div><label style="font-size:12px;font-weight:600;">Status Pembayaran</label><select id="slpStatusBayar" class="select-control" style="width:100%;"><option value="Draft"' + (existing && existing.statusBayar === 'Draft' ? ' selected' : '') + '>Draft / Belum Lunas</option><option value="Lunas"' + (!existing || existing.statusBayar === 'Lunas' ? ' selected' : '') + '>Lunas</option></select></div>' +
             '<div><label style="font-size:12px;font-weight:600;">Catatan</label><input type="text" id="slpCatatan" class="input-control" style="width:100%;" value="' + (existing ? String(existing.catatan || '').replace(/"/g, '&quot;') : '') + '" placeholder="Catatan opsional"></div>' +
           '</div>' +
-          (!existing ? '<label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;margin-bottom:8px;"><input type="checkbox" id="slpCatatKas"> Catat otomatis ke Pengeluaran Kas Finance jika status LUNAS</label>' : '') +
+          ((!existing || existing.statusBayar !== 'Lunas') ? '<label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;margin-bottom:8px;"><input type="checkbox" id="slpCatatKas"> Catat otomatis ke Pengeluaran Kas Finance jika status LUNAS</label>' : '') +
           '<div class="modal-footer" style="padding:12px 0 0 0;background:transparent;">' +
             '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
             '<button type="submit" class="btn btn-primary" id="btnSaveSlipGaji">Simpan Slip Gaji</button>' +
@@ -9598,6 +9609,7 @@ function openSlipGajiModal(slipId) {
       '</div>' +
     '</div>';
   openModal(html);
+  window._slpLemburTarifRate = (existing && existing.jamLembur > 0) ? Math.round(existing.nominalLembur / existing.jamLembur) : 13000;
   if (!existing) {
     onSlipEmployeeChange();
   } else {
@@ -9641,8 +9653,9 @@ function refreshSlipGajiPrefill() {
   if (!empId) return;
   callBackend('apiGetSlipGajiPrefill', empId, m, s).then(function(p) {
     if (!p) return;
-    if (document.getElementById('slpHariKerja') && p.hariKerja > 0) document.getElementById('slpHariKerja').value = p.hariKerja;
+    if (document.getElementById('slpHariKerja')) document.getElementById('slpHariKerja').value = p.hariKerja !== undefined ? p.hariKerja : 0;
     if (document.getElementById('slpHariIzin')) document.getElementById('slpHariIzin').value = p.hariIzin || 0;
+    window._slpLemburTarifRate = p.lemburTarifAvg || 13000;
     if (document.getElementById('slpJamLembur')) document.getElementById('slpJamLembur').value = p.jamLembur || 0;
     if (document.getElementById('slpNomLembur')) document.getElementById('slpNomLembur').value = p.nominalLembur || 0;
     if (document.getElementById('slpPotKasbon')) document.getElementById('slpPotKasbon').value = p.kasbonAktif || 0;
@@ -9652,12 +9665,28 @@ function refreshSlipGajiPrefill() {
   });
 }
 
-function recalcSlipGajiPreview() {
+function recalcSlipGajiPreview(sourceField) {
   function v(id) { return parseFloat(document.getElementById(id) ? document.getElementById(id).value : 0) || 0; }
-  var masuk = v('slpGajiPokok') + v('slpNomLembur') + v('slpBonus');
-  var potong = v('slpPotIzin') + v('slpPotKasbon') + v('slpPotCicilan') + v('slpPotLain');
-  var diterima = Math.round(masuk - potong);
-  var total = Math.round(diterima + v('slpUangMakan'));
+  var jamEl = document.getElementById('slpJamLembur');
+  var nomLmbEl = document.getElementById('slpNomLembur');
+  if (sourceField === 'jamLembur' && jamEl && nomLmbEl) {
+    var rate = window._slpLemburTarifRate || 13000;
+    nomLmbEl.value = String(Math.round(v('slpJamLembur') * rate));
+  } else if (sourceField === 'nomLembur' && jamEl && nomLmbEl) {
+    var jVal = v('slpJamLembur');
+    if (jVal > 0) window._slpLemburTarifRate = Math.round(v('slpNomLembur') / jVal);
+  }
+
+  var pendapatanTakeHome = v('slpGajiPokok') + v('slpNomLembur') + v('slpBonus');
+  var uangMakan = v('slpUangMakan');
+  var pendapatanAll = Math.round(pendapatanTakeHome + uangMakan);
+  var potong = Math.round(v('slpPotIzin') + v('slpPotKasbon') + v('slpPotCicilan') + v('slpPotLain'));
+  var diterima = Math.round(pendapatanTakeHome - potong);
+  var total = Math.round(diterima + uangMakan);
+
+  if (document.getElementById('slpPrevPendapatan')) document.getElementById('slpPrevPendapatan').textContent = 'Rp ' + pendapatanAll.toLocaleString('id-ID');
+  if (document.getElementById('slpPrevPotongan')) document.getElementById('slpPrevPotongan').textContent = 'Rp ' + potong.toLocaleString('id-ID');
+  if (document.getElementById('slpPrevPotonganBox')) document.getElementById('slpPrevPotonganBox').textContent = 'Rp ' + potong.toLocaleString('id-ID');
   if (document.getElementById('slpPrevDiterima')) document.getElementById('slpPrevDiterima').textContent = 'Rp ' + diterima.toLocaleString('id-ID');
   if (document.getElementById('slpPrevTotal')) document.getElementById('slpPrevTotal').textContent = 'Rp ' + total.toLocaleString('id-ID');
 }
