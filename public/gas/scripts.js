@@ -567,8 +567,8 @@ function filterNavByRole(role) {
     allowedTabs = ['dashboard', 'productionDashboard', 'dailyChecklist', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing', 'finance', 'invoices', 'hpp', 'hrd', 'rejectReport', 'report', 'activityLog', 'settings'];
     initialTab = 'dashboard';
   } else if (isAdmin) {
-    // Admin Operasional & Finance: Fokus Order, Customer, Keuangan (+ Pembayaran PO Supplier), Invoice, HRD & Cutting (tanpa Inventory & Purchasing fisik & HPP Rahasia)
-    allowedTabs = ['dashboard', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'finance', 'invoices', 'hrd', 'rejectReport', 'report', 'activityLog'];
+    // Admin Operasional & Finance: Fokus Order, Customer, Stok & Inventaris (ATK/front-end), Purchasing & PO (lengkap dengan harga), Keuangan, Invoice, HRD & Cutting (tanpa HPP Rahasia)
+    allowedTabs = ['dashboard', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing', 'finance', 'invoices', 'hrd', 'rejectReport', 'report', 'activityLog'];
     initialTab = 'dashboard';
   } else if (isKepalaProduksi) {
     // Kepala Produksi: Dashboard Produksi, Checklist Harian SOP, Order (tanpa harga), Lembar Kerja Full, SJ Fisik, Cutting, Stok & PO Restock (tanpa harga), Reject & Log Produksi
