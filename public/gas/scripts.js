@@ -18100,8 +18100,13 @@ var ARTEES_CHAT_FIREBASE_CFG = {
 window._teamChatState = {
   db: null,
   isOpen: false,
+  chatMode: 'group',
+  activeGroupRoom: 'ALL',
+  activeDmRoom: '',
   activeRoom: 'ALL',
   rooms: [],
+  dmContacts: [],
+  canInitiateDmAll: false,
   messagesByRoom: {},
   unreadByRoom: {},
   listeners: {},
@@ -18313,6 +18318,60 @@ function getTeamChatRoomsForRole_(role) {
   return filtered;
 }
 
+function getVisibleTeamChatDmContacts_() {
+  var st = window._teamChatState;
+  var list = Array.isArray(st.dmContacts) ? st.dmContacts : [];
+  if (st.canInitiateDmAll) return list;
+  // Untuk non-Admin/Owner: hanya tampilkan kontak Owner/Admin yang sudah memiliki riwayat DM / unread masuk (untuk baca & balas)
+  return list.filter(function(c) {
+    var k = 'DM:' + c.dmRoomId;
+    return ((st.messagesByRoom[k] || []).length > 0) || ((st.unreadByRoom[k] || 0) > 0);
+  });
+}
+
+function attachTeamChatRoomListener_(db, storeKey, fbPath, toastLabel) {
+  var st = window._teamChatState;
+  if (!db || !storeKey || !fbPath || st.listeners[storeKey]) return;
+  st.messagesByRoom[storeKey] = st.messagesByRoom[storeKey] || [];
+  st.unreadByRoom[storeKey] = st.unreadByRoom[storeKey] || 0;
+  var ref = db.ref(fbPath).limitToLast(60);
+  var initialLoadDone = false;
+  var initialKeys = {};
+  ref.once('value', function() { initialLoadDone = true; });
+  var handler = ref.on('child_added', function(snap) {
+    var val = snap.val();
+    if (!val) return;
+    val._key = snap.key;
+    if (!initialLoadDone) {
+      initialKeys[val._key] = true;
+    }
+    var list = st.messagesByRoom[storeKey] || [];
+    if (list.some(function(m) { return m._key === val._key; })) return;
+    list.push(val);
+    if (list.length > 80) list.shift();
+    st.messagesByRoom[storeKey] = list;
+
+    var isOwn = val.userId && st.user && val.userId === st.user.userId;
+    var isNewLive = initialLoadDone && !initialKeys[val._key];
+    if (isNewLive && !isOwn) {
+      playTeamChatNotifySound_();
+      if (!st.isOpen || st.activeRoom !== storeKey) {
+        st.unreadByRoom[storeKey] = (st.unreadByRoom[storeKey] || 0) + 1;
+        updateTeamChatBadges_();
+        var previewTxt = val.text ? String(val.text).slice(0, 60) : (val.image ? '📷 Mengirim gambar' : '');
+        showToast('💬 [' + toastLabel + '] ' + (val.nama || 'Tim') + ': ' + previewTxt, 'neutral');
+      }
+    }
+    if (storeKey.indexOf('DM:') === 0 && !st.canInitiateDmAll && !document.getElementById('chatModeBadge_dm')) {
+      renderTeamChatShell_();
+    }
+    if (st.isOpen && st.activeRoom === storeKey) {
+      renderTeamChatMessages_();
+    }
+  });
+  st.listeners[storeKey] = { ref: ref, handler: handler };
+}
+
 function initTeamChatWidget(user) {
   var root = document.getElementById('teamChatWidgetRoot');
   if (!root || !user) return;
@@ -18331,7 +18390,12 @@ function initTeamChatWidget(user) {
     st.db = db;
     st.user = user;
     st.rooms = getTeamChatRoomsForRole_(roleUp);
-    st.activeRoom = (st.rooms.length > 1 && roleUp !== 'OWNER' && roleUp !== 'ADMIN') ? st.rooms[1].id : 'ALL';
+    st.chatMode = 'group';
+    st.activeGroupRoom = (st.rooms.length > 1 && roleUp !== 'OWNER' && roleUp !== 'ADMIN') ? st.rooms[1].id : 'ALL';
+    st.activeDmRoom = '';
+    st.activeRoom = st.activeGroupRoom;
+    st.dmContacts = [];
+    st.canInitiateDmAll = (roleUp === 'OWNER' || roleUp === 'ADMIN' || roleUp === 'SUPERADMIN' || roleUp === 'ADMIN_OPERASIONAL');
     st.messagesByRoom = {};
     st.unreadByRoom = {};
     st.initializedAt = Date.now();
@@ -18342,42 +18406,23 @@ function initTeamChatWidget(user) {
     renderTeamChatShell_();
 
     st.rooms.forEach(function(rm) {
-      st.messagesByRoom[rm.id] = [];
-      st.unreadByRoom[rm.id] = 0;
-      var ref = db.ref('team_chat/' + rm.id).limitToLast(60);
-      var initialLoadDone = false;
-      var initialKeys = {};
-      ref.once('value', function() { initialLoadDone = true; });
-      var handler = ref.on('child_added', function(snap) {
-        var val = snap.val();
-        if (!val) return;
-        val._key = snap.key;
-        if (!initialLoadDone) {
-          initialKeys[val._key] = true;
-        }
-        var list = st.messagesByRoom[rm.id] || [];
-        if (list.some(function(m) { return m._key === val._key; })) return;
-        list.push(val);
-        if (list.length > 80) list.shift();
-        st.messagesByRoom[rm.id] = list;
-
-        var isOwn = val.userId && st.user && val.userId === st.user.userId;
-        var isNewLive = initialLoadDone && !initialKeys[val._key];
-        if (isNewLive && !isOwn) {
-          playTeamChatNotifySound_();
-          if (!st.isOpen || st.activeRoom !== rm.id) {
-            st.unreadByRoom[rm.id] = (st.unreadByRoom[rm.id] || 0) + 1;
-            updateTeamChatBadges_();
-            var previewTxt = val.text ? String(val.text).slice(0, 60) : (val.image ? '📷 Mengirim gambar' : '');
-            showToast('💬 [' + rm.id + '] ' + (val.nama || 'Tim') + ': ' + previewTxt, 'neutral');
-          }
-        }
-        if (st.isOpen && st.activeRoom === rm.id) {
-          renderTeamChatMessages_();
-        }
-      });
-      st.listeners[rm.id] = { ref: ref, handler: handler };
+      attachTeamChatRoomListener_(db, rm.id, 'team_chat/' + rm.id, rm.id);
     });
+
+    if (typeof callBackend === 'function') {
+      callBackend('apiGetTeamChatContacts', {}).then(function(res) {
+        if (!res || !window._teamChatState || window._teamChatState.db !== db) return;
+        st.canInitiateDmAll = !!res.canInitiateDmAll;
+        st.dmContacts = Array.isArray(res.contacts) ? res.contacts : [];
+        if (st.dmContacts.length > 0 && !st.activeDmRoom) {
+          st.activeDmRoom = 'DM:' + st.dmContacts[0].dmRoomId;
+        }
+        renderTeamChatShell_();
+        st.dmContacts.forEach(function(c) {
+          attachTeamChatRoomListener_(db, 'DM:' + c.dmRoomId, 'team_chat_dm/' + c.dmRoomId, 'DM ' + (c.namaLengkap || c.username));
+        });
+      }).catch(function() {});
+    }
   } catch (err) {
     console.error('Firebase Chat init error:', err);
   }
@@ -18394,6 +18439,9 @@ function destroyTeamChatWidget() {
     });
   }
   st.listeners = {};
+  st.dmContacts = [];
+  st.activeDmRoom = '';
+  st.chatMode = 'group';
   st.isOpen = false;
   var root = document.getElementById('teamChatWidgetRoot');
   if (root) {
@@ -18402,19 +18450,70 @@ function destroyTeamChatWidget() {
   }
 }
 
+function getTeamChatRoleShortBadge_(role) {
+  var r = String(role || '').toUpperCase();
+  if (r === 'OWNER' || r === 'SUPERADMIN') return '👑 Owner';
+  if (r === 'ADMIN' || r === 'ADMIN_OPERASIONAL') return '🧾 Admin';
+  if (r === 'KEPALA_PRODUKSI') return '🏭 Kep. Prod';
+  if (r === 'SUBLIM') return '🎨 Sublim';
+  if (r === 'CUTTING') return '✂️ Cutting';
+  if (r === 'QC') return '🔍 QC';
+  if (r === 'PACKING') return '📦 Packing';
+  return r;
+}
+
 function renderTeamChatShell_() {
   var root = document.getElementById('teamChatWidgetRoot');
   var st = window._teamChatState;
   if (!root) return;
 
-  var roomTabsHtml = st.rooms.map(function(rm) {
-    var active = rm.id === st.activeRoom;
-    return '<button type="button" id="chatRoomTab_' + rm.id + '" onclick="switchTeamChatRoom(\'' + rm.id + '\')" ' +
-      'style="border:none;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;' +
-      (active ? 'background:#4f46e5;color:#fff;' : 'background:#f1f5f9;color:#334155;') + '">' +
-      rm.label + '<span id="chatRoomBadge_' + rm.id + '" style="display:none;background:#ef4444;color:#fff;font-size:9px;padding:1px 5px;border-radius:999px;">0</span>' +
-    '</button>';
-  }).join('');
+  var visDm = getVisibleTeamChatDmContacts_();
+  var showDmModeSwitch = st.canInitiateDmAll || visDm.length > 0;
+  if (st.chatMode === 'dm' && !showDmModeSwitch) {
+    st.chatMode = 'group';
+    st.activeRoom = st.activeGroupRoom || 'ALL';
+  }
+
+  var roomTabsHtml = '';
+  if (st.chatMode === 'dm') {
+    if (visDm.length === 0) {
+      roomTabsHtml = '<span style="font-size:11px;color:#64748b;padding:4px 6px;">Belum ada kontak aktif.</span>';
+    } else {
+      roomTabsHtml = visDm.map(function(c) {
+        var storeKey = 'DM:' + c.dmRoomId;
+        var active = storeKey === st.activeRoom;
+        var escKey = storeKey.replace(/'/g, "\\'");
+        return '<button type="button" id="chatRoomTab_' + storeKey + '" onclick="switchTeamChatRoom(\'' + escKey + '\')" ' +
+          'style="border:none;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;' +
+          (active ? 'background:#0f766e;color:#fff;' : 'background:#f0fdfa;color:#115e59;border:1px solid #99f6e4;') + '">' +
+          escExcelHtml_(c.namaLengkap || c.username) + ' <span style="opacity:0.78;font-size:10px;">(' + getTeamChatRoleShortBadge_(c.role) + ')</span>' +
+          '<span id="chatRoomBadge_' + storeKey + '" style="display:none;background:#ef4444;color:#fff;font-size:9px;padding:1px 5px;border-radius:999px;">0</span>' +
+        '</button>';
+      }).join('');
+    }
+  } else {
+    roomTabsHtml = st.rooms.map(function(rm) {
+      var active = rm.id === st.activeRoom;
+      return '<button type="button" id="chatRoomTab_' + rm.id + '" onclick="switchTeamChatRoom(\'' + rm.id + '\')" ' +
+        'style="border:none;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;' +
+        (active ? 'background:#4f46e5;color:#fff;' : 'background:#f1f5f9;color:#334155;') + '">' +
+        rm.label + '<span id="chatRoomBadge_' + rm.id + '" style="display:none;background:#ef4444;color:#fff;font-size:9px;padding:1px 5px;border-radius:999px;">0</span>' +
+      '</button>';
+    }).join('');
+  }
+
+  var modeBarHtml = showDmModeSwitch
+    ? '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:7px 10px 0;background:#fff;">' +
+        '<button type="button" onclick="switchTeamChatMode(\'group\')" style="border:none;border-radius:8px;padding:6px 8px;font-size:11px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px;' +
+          (st.chatMode === 'group' ? 'background:#eef2ff;color:#4338ca;box-shadow:inset 0 0 0 1.5px #6366f1;' : 'background:#f8fafc;color:#64748b;') + '">' +
+          '👥 Grup Divisi <span id="chatModeBadge_group" style="display:none;background:#ef4444;color:#fff;font-size:9px;padding:1px 5px;border-radius:999px;">0</span>' +
+        '</button>' +
+        '<button type="button" onclick="switchTeamChatMode(\'dm\')" style="border:none;border-radius:8px;padding:6px 8px;font-size:11px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px;' +
+          (st.chatMode === 'dm' ? 'background:#f0fdfa;color:#0f766e;box-shadow:inset 0 0 0 1.5px #0d9488;' : 'background:#f8fafc;color:#64748b;') + '">' +
+          '🔒 ' + (st.canInitiateDmAll ? 'Chat Pribadi (DM)' : 'Japri Bos/Admin') + ' <span id="chatModeBadge_dm" style="display:none;background:#ef4444;color:#fff;font-size:9px;padding:1px 5px;border-radius:999px;">0</span>' +
+        '</button>' +
+      '</div>'
+    : '';
 
   root.innerHTML =
     '<button type="button" id="teamChatFab" onclick="toggleTeamChatBox()" ' +
@@ -18423,7 +18522,7 @@ function renderTeamChatShell_() {
       '<span id="teamChatTotalBadge" style="display:none;background:#ef4444;color:#fff;font-size:11px;font-weight:800;padding:1px 7px;border-radius:999px;">0</span>' +
     '</button>' +
 
-    '<div id="teamChatPanel" style="display:none;position:fixed;bottom:76px;right:20px;z-index:9991;width:360px;max-width:94vw;height:480px;max-height:76vh;background:#ffffff;border-radius:16px;box-shadow:0 20px 50px rgba(15,23,42,0.28);border:1px solid #cbd5e1;flex-direction:column;overflow:hidden;">' +
+    '<div id="teamChatPanel" style="display:' + (st.isOpen ? 'flex' : 'none') + ';position:fixed;bottom:76px;right:20px;z-index:9991;width:360px;max-width:94vw;height:495px;max-height:78vh;background:#ffffff;border-radius:16px;box-shadow:0 20px 50px rgba(15,23,42,0.28);border:1px solid #cbd5e1;flex-direction:column;overflow:hidden;">' +
       '<div style="background:linear-gradient(135deg,#312e81 0%,#4f46e5 100%);color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;">' +
         '<div>' +
           '<div style="font-size:14px;font-weight:800;">💬 Live Chat Grup Tim</div>' +
@@ -18434,6 +18533,7 @@ function renderTeamChatShell_() {
           '<button type="button" onclick="toggleTeamChatBox(false)" style="background:rgba(255,255,255,0.18);border:none;color:#fff;border-radius:8px;width:28px;height:28px;cursor:pointer;font-weight:700;">✕</button>' +
         '</div>' +
       '</div>' +
+      modeBarHtml +
       '<div style="padding:8px 10px;border-bottom:1px solid #e2e8f0;background:#fff;display:flex;gap:6px;overflow-x:auto;">' +
         roomTabsHtml +
       '</div>' +
@@ -18448,10 +18548,34 @@ function renderTeamChatShell_() {
       '<form onsubmit="sendTeamChatMessage(event)" style="padding:10px;border-top:1px solid #e2e8f0;background:#fff;display:flex;align-items:center;gap:6px;">' +
         '<input type="file" id="teamChatImageInput" accept="image/*" style="display:none;" onchange="handleTeamChatImageSelect(event)">' +
         '<button type="button" onclick="document.getElementById(\'teamChatImageInput\').click()" title="Kirim Gambar (atau Paste Ctrl+V)" style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:7px 9px;cursor:pointer;font-size:14px;line-height:1;">📷</button>' +
-        '<input type="text" id="teamChatInput" class="input-control" maxlength="500" placeholder="Tulis pesan / Paste foto (Ctrl+V)..." onpaste="handleTeamChatPaste(event)" style="flex:1;padding:8px 10px;font-size:12px;" autocomplete="off">' +
+        '<input type="text" id="teamChatInput" class="input-control" maxlength="500" placeholder="' + (st.chatMode === 'dm' ? 'Tulis pesan pribadi (DM)...' : 'Tulis pesan grup / Paste foto (Ctrl+V)...') + '" onpaste="handleTeamChatPaste(event)" style="flex:1;padding:8px 10px;font-size:12px;" autocomplete="off">' +
         '<button type="submit" class="btn btn-primary btn-sm" style="padding:8px 14px;font-weight:700;">Kirim</button>' +
       '</form>' +
     '</div>';
+  updateTeamChatBadges_();
+  if (st.isOpen) renderTeamChatMessages_();
+}
+
+function switchTeamChatMode(mode) {
+  var st = window._teamChatState;
+  st.chatMode = mode === 'dm' ? 'dm' : 'group';
+  if (st.chatMode === 'dm') {
+    var visDm = getVisibleTeamChatDmContacts_();
+    var targetKey = st.activeDmRoom;
+    var hasCur = visDm.some(function(c) { return ('DM:' + c.dmRoomId) === targetKey; });
+    if (!hasCur && visDm.length > 0) {
+      var unreadFirst = visDm.find(function(c) { return (st.unreadByRoom['DM:' + c.dmRoomId] || 0) > 0; });
+      targetKey = 'DM:' + (unreadFirst || visDm[0]).dmRoomId;
+    }
+    st.activeDmRoom = targetKey || '';
+    st.activeRoom = st.activeDmRoom;
+  } else {
+    st.activeRoom = st.activeGroupRoom || (st.rooms[0] && st.rooms[0].id) || 'ALL';
+  }
+  if (st.activeRoom) st.unreadByRoom[st.activeRoom] = 0;
+  renderTeamChatShell_();
+  var inp = document.getElementById('teamChatInput');
+  if (inp) setTimeout(function() { inp.focus(); }, 40);
 }
 
 function toggleTeamChatBox(forceState) {
@@ -18460,7 +18584,7 @@ function toggleTeamChatBox(forceState) {
   var panel = document.getElementById('teamChatPanel');
   if (panel) panel.style.display = st.isOpen ? 'flex' : 'none';
   if (st.isOpen) {
-    st.unreadByRoom[st.activeRoom] = 0;
+    if (st.activeRoom) st.unreadByRoom[st.activeRoom] = 0;
     updateTeamChatBadges_();
     renderTeamChatMessages_();
     var inp = document.getElementById('teamChatInput');
@@ -18471,31 +18595,51 @@ function toggleTeamChatBox(forceState) {
 function switchTeamChatRoom(roomId) {
   var st = window._teamChatState;
   st.activeRoom = roomId;
+  if (String(roomId || '').indexOf('DM:') === 0) {
+    st.chatMode = 'dm';
+    st.activeDmRoom = roomId;
+  } else {
+    st.chatMode = 'group';
+    st.activeGroupRoom = roomId;
+  }
   st.unreadByRoom[roomId] = 0;
-  st.rooms.forEach(function(rm) {
-    var tab = document.getElementById('chatRoomTab_' + rm.id);
-    if (tab) {
-      var act = rm.id === roomId;
-      tab.style.background = act ? '#4f46e5' : '#f1f5f9';
-      tab.style.color = act ? '#fff' : '#334155';
-    }
-  });
-  updateTeamChatBadges_();
-  renderTeamChatMessages_();
+  renderTeamChatShell_();
 }
 
 function updateTeamChatBadges_() {
   var st = window._teamChatState;
-  var total = 0;
+  var groupTotal = 0;
   st.rooms.forEach(function(rm) {
     var cnt = st.unreadByRoom[rm.id] || 0;
-    total += cnt;
+    groupTotal += cnt;
     var rb = document.getElementById('chatRoomBadge_' + rm.id);
     if (rb) {
       rb.style.display = cnt > 0 ? 'inline-block' : 'none';
       rb.textContent = cnt > 99 ? '99+' : String(cnt);
     }
   });
+  var dmTotal = 0;
+  (st.dmContacts || []).forEach(function(c) {
+    var k = 'DM:' + c.dmRoomId;
+    var cnt = st.unreadByRoom[k] || 0;
+    dmTotal += cnt;
+    var dbEl = document.getElementById('chatRoomBadge_' + k);
+    if (dbEl) {
+      dbEl.style.display = cnt > 0 ? 'inline-block' : 'none';
+      dbEl.textContent = cnt > 99 ? '99+' : String(cnt);
+    }
+  });
+  var gb = document.getElementById('chatModeBadge_group');
+  if (gb) {
+    gb.style.display = groupTotal > 0 ? 'inline-block' : 'none';
+    gb.textContent = groupTotal > 99 ? '99+' : String(groupTotal);
+  }
+  var dmb = document.getElementById('chatModeBadge_dm');
+  if (dmb) {
+    dmb.style.display = dmTotal > 0 ? 'inline-block' : 'none';
+    dmb.textContent = dmTotal > 99 ? '99+' : String(dmTotal);
+  }
+  var total = groupTotal + dmTotal;
   var tb = document.getElementById('teamChatTotalBadge');
   if (tb) {
     tb.style.display = total > 0 ? 'inline-block' : 'none';
@@ -18616,7 +18760,13 @@ function renderTeamChatMessages_() {
   if (!box) return;
   var msgs = st.messagesByRoom[st.activeRoom] || [];
   if (msgs.length === 0) {
-    box.innerHTML = '<div style="margin:auto;text-align:center;color:#94a3b8;font-size:12px;padding:20px;">Belum ada pesan di grup <strong>' + st.activeRoom + '</strong>.<br>Mulai koordinasi tim di sini!</div>';
+    if (String(st.activeRoom || '').indexOf('DM:') === 0) {
+      var dmPartner = (st.dmContacts || []).find(function(c) { return ('DM:' + c.dmRoomId) === st.activeRoom; });
+      var partnerLabel = dmPartner ? (escExcelHtml_(dmPartner.namaLengkap || dmPartner.username) + ' (' + escExcelHtml_(dmPartner.role || '-') + ')') : 'tim ini';
+      box.innerHTML = '<div style="margin:auto;text-align:center;color:#64748b;font-size:12px;padding:20px;">🔒 Belum ada chat pribadi dengan <strong>' + partnerLabel + '</strong>.<br><span style="font-size:11px;color:#94a3b8;">Pesan pribadi ini hanya terlihat oleh Anda berdua.</span></div>';
+    } else {
+      box.innerHTML = '<div style="margin:auto;text-align:center;color:#94a3b8;font-size:12px;padding:20px;">Belum ada pesan di grup <strong>' + st.activeRoom + '</strong>.<br>Mulai koordinasi tim di sini!</div>';
+    }
     return;
   }
   box.innerHTML = msgs.map(function(m) {
@@ -18629,7 +18779,7 @@ function renderTeamChatMessages_() {
     return '<div style="display:flex;flex-direction:column;align-items:' + (isOwn ? 'flex-end' : 'flex-start') + ';">' +
       (!isOwn ? '<div style="font-size:10px;color:#64748b;margin:0 4px 2px;"><strong>' + String(m.nama || 'Tim').replace(/</g, '&lt;') + '</strong> • <span style="color:#4f46e5;font-weight:700;">' + String(m.role || '').replace(/</g, '&lt;') + '</span></div>' : '') +
       '<div style="max-width:84%;padding:8px 11px;border-radius:12px;font-size:12px;line-height:1.4;word-break:break-word;' +
-        (isOwn ? 'background:#4f46e5;color:#fff;border-bottom-right-radius:4px;' : 'background:#ffffff;color:#0f172a;border:1px solid #e2e8f0;border-bottom-left-radius:4px;') + '">' +
+        (isOwn ? (st.chatMode === 'dm' ? 'background:#0f766e;color:#fff;border-bottom-right-radius:4px;' : 'background:#4f46e5;color:#fff;border-bottom-right-radius:4px;') : 'background:#ffffff;color:#0f172a;border:1px solid #e2e8f0;border-bottom-left-radius:4px;') + '">' +
         imgHtml +
         (m.text ? '<div>' + formatChatMessageText_(m.text) + '</div>' : '') +
         '<div style="font-size:9px;margin-top:3px;text-align:right;opacity:0.75;">' + hh + '</div>' +
@@ -18643,7 +18793,7 @@ function sendTeamChatMessage(e) {
   e.preventDefault();
   var st = window._teamChatState;
   var inp = document.getElementById('teamChatInput');
-  if (!inp || !st.db || !st.user) return;
+  if (!inp || !st.db || !st.user || !st.activeRoom) return;
   var txt = inp.value.trim();
   var imgData = st.pendingImage || '';
   if (!txt && !imgData) return;
@@ -18657,7 +18807,10 @@ function sendTeamChatMessage(e) {
     ts: firebase.database.ServerValue.TIMESTAMP
   };
   if (imgData) payload.image = imgData;
-  st.db.ref('team_chat/' + st.activeRoom).push(payload).catch(function(err) {
+  var roomPath = String(st.activeRoom).indexOf('DM:') === 0
+    ? ('team_chat_dm/' + String(st.activeRoom).slice(3))
+    : ('team_chat/' + st.activeRoom);
+  st.db.ref(roomPath).push(payload).catch(function(err) {
     showToast('Gagal kirim chat: ' + (err.message || err), 'error');
   });
 }

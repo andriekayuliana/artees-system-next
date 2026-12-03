@@ -10,6 +10,7 @@ import {
   handleGetUsers,
   handleSaveUser,
   handleDeleteUser,
+  handleGetTeamChatContacts,
   handleGetAppBranding,
   handleSaveAppLogo,
   handleSaveUserAvatar,
@@ -267,6 +268,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         break;
       case 'apiGetUsers':
         result = await handleGetUsers(token, cookieUser);
+        break;
+      case 'apiGetTeamChatContacts':
+        result = await handleGetTeamChatContacts(token, cookieUser);
         break;
       case 'apiSaveUser':
         result = await handleSaveUser(param, token, cookieUser);

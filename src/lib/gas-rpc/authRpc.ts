@@ -153,6 +153,48 @@ export async function handleChangePassword(
   return { success: true, message: 'Password berhasil diubah!' };
 }
 
+export async function handleGetTeamChatContacts(token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  const canInitiateDmAll = isOwnerOrAdminRole(user.role);
+  const rows = await prisma.user.findMany({
+    where: { status: 'Aktif' },
+    select: { id: true, username: true, namaLengkap: true, role: true },
+  });
+
+  const roleRank = (r: string) => {
+    const up = String(r || '').toUpperCase();
+    if (up === 'OWNER' || up === 'SUPERADMIN') return 0;
+    if (up === 'ADMIN' || up === 'ADMIN_OPERASIONAL') return 1;
+    if (up === 'KEPALA_PRODUKSI' || up === 'HEAD_OF_PRODUCTION') return 2;
+    if (up === 'SUBLIM') return 3;
+    if (up === 'CUTTING') return 4;
+    if (up === 'QC') return 5;
+    if (up === 'PACKING') return 6;
+    return 9;
+  };
+
+  const sanitizeKey = (s: string) => String(s || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+  const myKey = sanitizeKey(user.userId || user.username);
+
+  const contacts = rows
+    .filter((u) => u.id !== user.userId)
+    .filter((u) => canInitiateDmAll || isOwnerOrAdminRole(u.role))
+    .sort((a, b) => roleRank(a.role) - roleRank(b.role) || a.namaLengkap.localeCompare(b.namaLengkap, 'id'))
+    .map((u) => {
+      const targetKey = sanitizeKey(u.id || u.username);
+      const dmRoomId = [myKey, targetKey].sort().join('__');
+      return {
+        userId: u.id,
+        username: u.username,
+        namaLengkap: u.namaLengkap,
+        role: u.role,
+        dmRoomId,
+      };
+    });
+
+  return { canInitiateDmAll, contacts };
+}
+
 export async function handleGetUsers(token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   if (!isOwnerOrAdminRole(user.role)) {
