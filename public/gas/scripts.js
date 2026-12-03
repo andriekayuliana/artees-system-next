@@ -2426,11 +2426,18 @@ function loadOrdersView(container, tipeOrder) {
     return '<button type="button" class="btn btn-sm ' + (active ? 'btn-primary' : 'btn-secondary') + '" style="font-size:11px;padding:4px 10px;" onclick="setOrderDatePreset(\'' + tipeOrder + '\', \'' + key + '\')">' + label + '</button>';
   };
 
+  var isOnlineView = (tipeOrder === 'Online');
+  var onlineMode = window.orderOnlineViewMode || 'grouped';
   container.innerHTML = 
     '<div class="content-card">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:10px;">' +
         '<div>' +
           '<h3 style="margin:0;">' + (isMakloonView ? 'Order Makloon &amp; Surat Jalan Klien' : ('Daftar Order ' + tipeOrder)) + '</h3>' +
+          (isOnlineView ?
+            '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">' +
+              '<button type="button" id="btnOrdOnlineModeGrouped" class="btn ' + (onlineMode !== 'flat' ? 'btn-primary' : 'btn-secondary') + ' btn-sm" onclick="switchOrderOnlineViewMode(\'grouped\')">📅 Per Tanggal</button>' +
+              '<button type="button" id="btnOrdOnlineModeFlat" class="btn ' + (onlineMode === 'flat' ? 'btn-primary' : 'btn-secondary') + ' btn-sm" onclick="switchOrderOnlineViewMode(\'flat\')">📋 Tabel List</button>' +
+            '</div>' : '') +
           (isMakloonView ?
             '<div style="display:flex;gap:6px;margin-top:8px;">' +
               '<button type="button" id="btnMklTabOrders" class="btn ' + (window.makloonSubTab === 'orders' ? 'btn-primary' : 'btn-secondary') + ' btn-sm" onclick="switchMakloonSubTab(\'orders\')">📋 Daftar Order Makloon</button>' +
@@ -2930,6 +2937,83 @@ function resetOrderFilters(tipeOrder) {
   loadOrdersView(document.getElementById('viewContainer'), tipeOrder);
 }
 
+function switchOrderOnlineViewMode(mode) {
+  window.orderOnlineViewMode = (mode === 'flat') ? 'flat' : 'grouped';
+  if (window.orderListFilter && window.orderListFilter.tipe === 'Online') {
+    window.orderListFilter.page = 1;
+  }
+  loadOrdersView(document.getElementById('viewContainer'), 'Online');
+}
+
+function formatOrderDateCardLabel_(ymd) {
+  var s = String(ymd || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return s || '-';
+  var parts = s.split('-');
+  var dt = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+  var days = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+  var months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  return days[dt.getDay()] + ', ' + parts[2] + ' ' + months[parseInt(parts[1], 10) - 1] + ' ' + parts[0];
+}
+
+function toggleOrderDateCard_(idx) {
+  var body = document.getElementById('ordDateBody_' + idx);
+  var btn = document.getElementById('btnOrdDateToggle_' + idx);
+  if (!body) return;
+  var isHidden = (body.style.display === 'none');
+  body.style.display = isHidden ? 'block' : 'none';
+  if (btn) {
+    btn.style.background = isHidden ? '#ede9fe' : '';
+    btn.style.color = isHidden ? '#6d28d9' : '';
+    if (isHidden) btn.classList.remove('btn-rincian-pulse');
+  }
+}
+
+function buildOrdersTableHtml_(rows, tipeOrder, isMakloonList, isAdminOrOwner) {
+  var html = '<table class="data-table" style="font-size:12px;"><thead><tr>' +
+    '<th>No. Order</th>' +
+    '<th>Tgl &amp; Deadline</th>' +
+    '<th>' + (isMakloonList ? 'Klien / Brand' : 'Pelanggan') + '</th>' +
+    (tipeOrder === 'Online' ? '<th>Platform / Penerima</th>' : (isMakloonList ? '<th>Layanan Makloon</th>' : '<th>Sumber Pesanan</th>')) +
+    '<th>Jumlah</th>' +
+    (isAdminOrOwner ? (isMakloonList ? '<th>Tagihan Meteran</th>' : '<th>Tagihan / Sisa</th><th>Status Bayar</th>') : '') +
+    '<th>Status Order</th>' +
+    '<th>Aksi</th>' +
+    '</tr></thead><tbody>';
+
+  for (var i = 0; i < rows.length; i++) {
+    var it = rows[i];
+    html += '<tr>' +
+      '<td class="cell-highlight" style="padding:7px 10px;">' + it.nomorOrder +
+        (tipeOrder === 'Online' && it.nomorMarketplace && it.nomorMarketplace !== '-' ? '<br><small style="color:var(--text-muted);">MP: ' + it.nomorMarketplace + '</small>' : '') +
+        ((tipeOrder === 'Offline' || isMakloonList) && it.akunToko && it.akunToko !== '-' ? '<br><small style="color:#4338ca;font-weight:700;">PO: ' + it.akunToko + '</small>' : '') +
+      '</td>' +
+      '<td style="padding:7px 10px;">' + it.tanggalOrder + '<br><small style="color:#dc2626;">DL: ' + it.deadline + '</small></td>' +
+      '<td style="padding:7px 10px;"><strong>' + it.namaPelanggan + '</strong>' + (isAdminOrOwner ? ('<br><small>' + it.nomorWa + '</small>') : '') + '</td>' +
+      '<td style="padding:7px 10px;">' + (tipeOrder === 'Online' ? (it.platform + ' - ' + it.akunToko) : (isMakloonList ? '<span class="status-pill" style="background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;font-weight:700;">' + (it.jenisPesanan || it.sumberPesanan || 'Print + Press') + '</span>' : it.sumberPesanan)) + '</td>' +
+      '<td style="padding:7px 10px;"><strong>' + it.totalPcs + ' PCS</strong></td>' +
+      (isAdminOrOwner
+        ? (isMakloonList
+            ? '<td style="padding:7px 10px;"><span style="font-size:11px;color:var(--text-muted);">Diinput di Invoice Makloon</span></td>'
+            : ('<td style="padding:7px 10px;">Rp ' + it.totalTagihan.toLocaleString('id-ID') + '<br><small style="color:' + (it.sisaTagihan > 0 ? '#dc2626' : '#16a34a') + '">Sisa: Rp ' + it.sisaTagihan.toLocaleString('id-ID') + '</small></td>' +
+               '<td style="padding:7px 10px;"><span class="status-pill ' + (it.statusBayar === 'Lunas' ? 'success' : 'neutral') + '">' + it.statusBayar + '</span></td>'))
+        : '') +
+      '<td style="padding:7px 10px;"><span class="status-pill sublim">' + it.statusOrder + '</span></td>' +
+      '<td style="padding:7px 10px;">' +
+        '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
+          (!isMakloonList && isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" onclick="openPaymentModal(\'' + it.orderId + '\', \'' + it.nomorOrder + '\', ' + it.sisaTagihan + ')">Bayar</button>' : '') +
+          (!isMakloonList ? '<button class="btn btn-secondary btn-sm" onclick="openOrderDetailModal(\'' + it.orderId + '\', \'' + it.nomorOrder + '\')">Detail</button>' : '') +
+          ((tipeOrder === 'Offline' || isMakloonList) ? '<button class="btn btn-secondary btn-sm" style="color:#0f766e;border-color:#99f6e4;background:#f0fdfa;font-weight:700;" onclick="openOrderJobsheetPDF(\'' + it.orderId + '\')">📄 Jobsheet PDF</button>' : '') +
+          (isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openEditOrderModal(\'' + it.orderId + '\')">Edit</button>' : '') +
+          (!isMakloonList && isAdminOrOwner && it.statusOrder !== 'Retur' ? '<button class="btn btn-secondary btn-sm" style="color:#d97706;" onclick="openReturOrderModal(\'' + it.orderId + '\', \'' + String(it.nomorOrder || '').replace(/'/g, "\\'") + '\')" title="Tandai Retur Marketplace &amp; masukkan ke Stok Ready">↩️ Retur</button>' : '') +
+          (isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" style="color:#dc2626;" onclick="handleDeleteOrder(\'' + it.orderId + '\', \'' + it.nomorOrder + '\')">Hapus</button>' : '') +
+        '</div>' +
+      '</td>' +
+    '</tr>';
+  }
+  html += '</tbody></table>';
+  return html;
+}
+
 function fetchOrdersTable(tipeOrder, search) {
   var f = (window.orderListFilter && window.orderListFilter.tipe === tipeOrder)
     ? window.orderListFilter
@@ -2937,6 +3021,7 @@ function fetchOrdersTable(tipeOrder, search) {
   if (search !== undefined) {
     f.search = search;
   }
+  var useGroupedOnline = (tipeOrder === 'Online' && window.orderOnlineViewMode !== 'flat');
   var filter = {
     tipe: tipeOrder,
     search: f.search || '',
@@ -2947,7 +3032,8 @@ function fetchOrdersTable(tipeOrder, search) {
     status: f.status || '',
     statusBayar: f.statusBayar || '',
     page: f.page || 1,
-    pageSize: f.pageSize || 25
+    pageSize: f.pageSize || 25,
+    groupByDate: useGroupedOnline
   };
 
   callBackend('apiGetOrders', filter).then(function(res) {
@@ -3035,52 +3121,56 @@ function fetchOrdersTable(tipeOrder, search) {
     }
 
     var isAdminOrOwner = getStagePermissions().canSeeFinance;
-    var html = '<table class="data-table" style="font-size:12px;"><thead><tr>' +
-      '<th>No. Order</th>' +
-      '<th>Tgl & Deadline</th>' +
-      '<th>' + (isMakloonList ? 'Klien / Brand' : 'Pelanggan') + '</th>' +
-      (tipeOrder === 'Online' ? '<th>Platform / Penerima</th>' : (isMakloonList ? '<th>Layanan Makloon</th>' : '<th>Sumber Pesanan</th>')) +
-      '<th>Jumlah</th>' +
-      (isAdminOrOwner ? (isMakloonList ? '<th>Tagihan Meteran</th>' : '<th>Tagihan / Sisa</th><th>Status Bayar</th>') : '') +
-      '<th>Status Order</th>' +
-      '<th>Aksi</th>' +
-      '</tr></thead><tbody>';
-
     window.cachedOrdersList = res.items;
 
-    for (var i = 0; i < res.items.length; i++) {
-      var it = res.items[i];
-      html += '<tr>' +
-        '<td class="cell-highlight" style="padding:7px 10px;">' + it.nomorOrder +
-          (tipeOrder === 'Online' && it.nomorMarketplace && it.nomorMarketplace !== '-' ? '<br><small style="color:var(--text-muted);">MP: ' + it.nomorMarketplace + '</small>' : '') +
-          ((tipeOrder === 'Offline' || isMakloonList) && it.akunToko && it.akunToko !== '-' ? '<br><small style="color:#4338ca;font-weight:700;">PO: ' + it.akunToko + '</small>' : '') +
-        '</td>' +
-        '<td style="padding:7px 10px;">' + it.tanggalOrder + '<br><small style="color:#dc2626;">DL: ' + it.deadline + '</small></td>' +
-        '<td style="padding:7px 10px;"><strong>' + it.namaPelanggan + '</strong>' + (isAdminOrOwner ? ('<br><small>' + it.nomorWa + '</small>') : '') + '</td>' +
-        '<td style="padding:7px 10px;">' + (tipeOrder === 'Online' ? (it.platform + ' - ' + it.akunToko) : (isMakloonList ? '<span class="status-pill" style="background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;font-weight:700;">' + (it.jenisPesanan || it.sumberPesanan || 'Print + Press') + '</span>' : it.sumberPesanan)) + '</td>' +
-        '<td style="padding:7px 10px;"><strong>' + it.totalPcs + ' PCS</strong></td>' +
-        (isAdminOrOwner
-          ? (isMakloonList
-              ? '<td style="padding:7px 10px;"><span style="font-size:11px;color:var(--text-muted);">Diinput di Invoice Makloon</span></td>'
-              : ('<td style="padding:7px 10px;">Rp ' + it.totalTagihan.toLocaleString('id-ID') + '<br><small style="color:' + (it.sisaTagihan > 0 ? '#dc2626' : '#16a34a') + '">Sisa: Rp ' + it.sisaTagihan.toLocaleString('id-ID') + '</small></td>' +
-                 '<td style="padding:7px 10px;"><span class="status-pill ' + (it.statusBayar === 'Lunas' ? 'success' : 'neutral') + '">' + it.statusBayar + '</span></td>'))
-          : '') +
-        '<td style="padding:7px 10px;"><span class="status-pill sublim">' + it.statusOrder + '</span></td>' +
-        '<td style="padding:7px 10px;">' +
-          '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
-            (!isMakloonList && isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" onclick="openPaymentModal(\'' + it.orderId + '\', \'' + it.nomorOrder + '\', ' + it.sisaTagihan + ')">Bayar</button>' : '') +
-            (!isMakloonList ? '<button class="btn btn-secondary btn-sm" onclick="openOrderDetailModal(\'' + it.orderId + '\', \'' + it.nomorOrder + '\')">Detail</button>' : '') +
-            ((tipeOrder === 'Offline' || isMakloonList) ? '<button class="btn btn-secondary btn-sm" style="color:#0f766e;border-color:#99f6e4;background:#f0fdfa;font-weight:700;" onclick="openOrderJobsheetPDF(\'' + it.orderId + '\')">📄 Jobsheet PDF</button>' : '') +
-            (isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openEditOrderModal(\'' + it.orderId + '\')">Edit</button>' : '') +
-            (!isMakloonList && isAdminOrOwner && it.statusOrder !== 'Retur' ? '<button class="btn btn-secondary btn-sm" style="color:#d97706;" onclick="openReturOrderModal(\'' + it.orderId + '\', \'' + String(it.nomorOrder || '').replace(/'/g, "\\'") + '\')" title="Tandai Retur Marketplace &amp; masukkan ke Stok Ready">↩️ Retur</button>' : '') +
-            (isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" style="color:#dc2626;" onclick="handleDeleteOrder(\'' + it.orderId + '\', \'' + it.nomorOrder + '\')">Hapus</button>' : '') +
-          '</div>' +
-        '</td>' +
-      '</tr>';
+    if (useGroupedOnline && Array.isArray(res.dateGroups) && res.dateGroups.length > 0) {
+      var autoExpand = Boolean(filter.search && String(filter.search).trim().length > 0);
+      var cardsHtml = '<div style="display:flex;flex-direction:column;gap:10px;padding:14px 16px;">';
+      for (var gi = 0; gi < res.dateGroups.length; gi++) {
+        var grp = res.dateGroups[gi];
+        var niceDate = formatOrderDateCardLabel_(grp.dateYmd);
+        var hasActive = (grp.activeCount || 0) > 0;
+        var pulseCls = (!autoExpand && hasActive) ? ' btn-rincian-pulse' : '';
+        var platText = (grp.platformSummary || []).map(function(ps) {
+          return escExcelHtml_(ps.platform) + ': <strong>' + ps.count + '</strong>';
+        }).join(' • ');
+        var finSummary = '';
+        if (isAdminOrOwner) {
+          finSummary = ' • Tagihan: <strong style="color:#059669;">Rp ' + (grp.totalTagihan || 0).toLocaleString('id-ID') + '</strong>' +
+            ((grp.unpaidCount || 0) > 0 ? (' • <span style="color:#dc2626;font-weight:700;">Belum Lunas: ' + grp.unpaidCount + '</span>') : ' • <span style="color:#16a34a;font-weight:700;">Lunas Semua</span>');
+        }
+        var statPill = hasActive
+          ? '<span class="status-pill sublim">Diproses: ' + grp.activeCount + '</span>' + ((grp.doneCount || 0) > 0 ? '<span class="status-pill success">Selesai: ' + grp.doneCount + '</span>' : '')
+          : '<span class="status-pill success">✅ SELESAI (' + grp.totalOrders + '/' + grp.totalOrders + ')</span>';
+
+        cardsHtml +=
+          '<div class="sj-row-card" style="border:1px solid var(--border-color);border-radius:10px;padding:12px 16px;background:#fff;box-shadow:var(--shadow-sm);">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">' +
+              '<div style="display:flex;flex-direction:column;gap:5px;flex:1;min-width:240px;">' +
+                '<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">' +
+                  '<strong style="font-size:14px;color:var(--primary);">📅 ' + escExcelHtml_(niceDate) + '</strong>' +
+                  '<span style="background:#eef2ff;color:#4338ca;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:800;">' + grp.totalOrders + ' ORDER • ' + grp.totalPcs + ' PCS</span>' +
+                  statPill +
+                '</div>' +
+                '<div style="font-size:12px;color:var(--text-muted);line-height:1.4;">' + (platText || 'Order Marketplace') + finSummary + '</div>' +
+              '</div>' +
+              '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                '<button type="button" class="btn btn-secondary btn-sm' + pulseCls + '" id="btnOrdDateToggle_' + gi + '" onclick="toggleOrderDateCard_(' + gi + ')"' + (autoExpand ? ' style="background:#ede9fe;color:#6d28d9;"' : '') + '>👁️ Rincian (' + grp.orders.length + ')</button>' +
+              '</div>' +
+            '</div>' +
+            '<div id="ordDateBody_' + gi + '" style="display:' + (autoExpand ? 'block' : 'none') + ';margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;">' +
+              '<div class="table-responsive">' +
+                buildOrdersTableHtml_(grp.orders, tipeOrder, isMakloonList, isAdminOrOwner) +
+              '</div>' +
+            '</div>' +
+          '</div>';
+      }
+      cardsHtml += '</div>';
+      box.innerHTML = cardsHtml;
+      return;
     }
 
-    html += '</tbody></table>';
-    box.innerHTML = html;
+    box.innerHTML = buildOrdersTableHtml_(res.items, tipeOrder, isMakloonList, isAdminOrOwner);
   });
 }
 

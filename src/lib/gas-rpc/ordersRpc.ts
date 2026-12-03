@@ -62,8 +62,9 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
   const platformFilter = filters?.platform ? String(filters.platform).toLowerCase().trim() : '';
   const dateFrom = filters?.dateFrom ? String(filters.dateFrom).trim().slice(0, 10) : '';
   const dateTo = filters?.dateTo ? String(filters.dateTo).trim().slice(0, 10) : '';
+  const groupByDate = !!filters?.groupByDate;
 
-  const cacheKey = `orders:${canSeeFinance ? 'fin' : 'nofin'}:${tipeFilter}:${statusFilter}:${statusBayarFilter}:${pelangganFilter}:${platformFilter}:${dateFrom}:${dateTo}:${search}:${filters?.page || 1}:${filters?.pageSize || 25}`;
+  const cacheKey = `orders:${canSeeFinance ? 'fin' : 'nofin'}:${groupByDate ? 'grp' : 'flat'}:${tipeFilter}:${statusFilter}:${statusBayarFilter}:${pelangganFilter}:${platformFilter}:${dateFrom}:${dateTo}:${search}:${filters?.page || 1}:${filters?.pageSize || 25}`;
   return withServerMicroCache(cacheKey, ['order', 'finance'], 45000, async () => {
     const allOrders = await prisma.order.findMany({
       where: { isDeleted: false },
@@ -173,6 +174,80 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
 
   let page = Math.max(1, filters?.page ? parseInt(filters.page, 10) : 1);
   const pageSize = Math.min(200, Math.max(5, filters?.pageSize ? parseInt(filters.pageSize, 10) : 25));
+
+  if (groupByDate) {
+    const groupMap: Record<string, any> = {};
+    for (const ord of filtered) {
+      const ymd = String(ord.tanggalOrder || '-').trim().slice(0, 10) || '-';
+      if (!groupMap[ymd]) {
+        groupMap[ymd] = {
+          dateYmd: ymd,
+          totalOrders: 0,
+          totalPcs: 0,
+          totalTagihan: 0,
+          totalSisa: 0,
+          activeCount: 0,
+          doneCount: 0,
+          unpaidCount: 0,
+          platformCounts: {} as Record<string, number>,
+          orders: [] as any[],
+        };
+      }
+      const g = groupMap[ymd];
+      g.totalOrders++;
+      g.totalPcs += ord.totalPcs || 0;
+      g.totalTagihan += ord.totalTagihan || 0;
+      g.totalSisa += ord.sisaTagihan || 0;
+      const stOrd = String(ord.statusOrder || '').toLowerCase();
+      if (stOrd === 'selesai' || stOrd === 'terkirim' || stOrd === 'dibatalkan' || stOrd === 'retur') {
+        g.doneCount++;
+      } else {
+        g.activeCount++;
+      }
+      if (canSeeFinance && String(ord.statusBayar || '').toLowerCase() !== 'lunas' && (ord.sisaTagihan || 0) > 0) {
+        g.unpaidCount++;
+      }
+      const platName = String(ord.platform || 'Direct').trim() || 'Direct';
+      g.platformCounts[platName] = (g.platformCounts[platName] || 0) + 1;
+      g.orders.push(ord);
+    }
+
+    const allGroups = Object.values(groupMap)
+      .sort((a: any, b: any) => String(b.dateYmd).localeCompare(String(a.dateYmd)))
+      .map((g: any) => ({
+        dateYmd: g.dateYmd,
+        totalOrders: g.totalOrders,
+        totalPcs: g.totalPcs,
+        totalTagihan: canSeeFinance ? Math.round(g.totalTagihan) : 0,
+        totalSisa: canSeeFinance ? Math.round(g.totalSisa) : 0,
+        activeCount: g.activeCount,
+        doneCount: g.doneCount,
+        unpaidCount: canSeeFinance ? g.unpaidCount : 0,
+        platformSummary: Object.keys(g.platformCounts)
+          .sort((a, b) => g.platformCounts[b] - g.platformCounts[a])
+          .map((p) => ({ platform: p, count: g.platformCounts[p] })),
+        orders: g.orders,
+      }));
+
+    const totalItems = allGroups.length;
+    const totalPages = Math.ceil(totalItems / pageSize) || 1;
+    if (page > totalPages) page = totalPages;
+    const startIndex = (page - 1) * pageSize;
+    const pagedGroups = allGroups.slice(startIndex, startIndex + pageSize);
+    const pagedItems = pagedGroups.flatMap((g) => g.orders);
+
+    return {
+      groupByDate: true,
+      dateGroups: pagedGroups,
+      items: pagedItems,
+      pagination: { page, pageSize, totalItems, totalPages },
+      summary: { totalOrders: sumOrders, totalPcs: sumPcs, totalTagihan: sumTagihan, totalSisa: sumSisa },
+      customers: Array.from(customerSet).sort(),
+      platforms: Array.from(platformSet).sort(),
+      statuses: Array.from(statusSet).sort(),
+    };
+  }
+
   const totalItems = filtered.length;
   const totalPages = Math.ceil(totalItems / pageSize) || 1;
   if (page > totalPages) page = totalPages;
