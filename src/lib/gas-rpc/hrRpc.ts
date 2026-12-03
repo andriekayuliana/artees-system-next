@@ -898,8 +898,8 @@ export async function handleSaveSlipGaji(payload: any, token?: string | null, co
   const potCicilan = Math.round(parseFloat(payload.potCicilan) || 0);
   const potLain = Math.round(parseFloat(payload.potLain) || 0);
   const uangMakan = Math.round(parseFloat(payload.uangMakan) || 0);
-  const totalDiterima = gajiPokok + nominalLembur + bonus - (potIzin + potKasbon + potCicilan + potLain);
-  const totalPendapatan = totalDiterima + uangMakan;
+  const totalPendapatan = gajiPokok + nominalLembur + bonus + uangMakan;
+  const totalDiterima = totalPendapatan - (potIzin + potKasbon + potCicilan + potLain);
   const statusBayar = payload.statusBayar === 'Lunas' ? 'Lunas' : 'Draft';
   const compact = formatWibCompactDate();
 

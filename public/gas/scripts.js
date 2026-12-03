@@ -9565,16 +9565,16 @@ function openSlipGajiModal(slipId) {
               '<div style="font-size:12px;font-weight:800;color:#15803d;margin-bottom:8px;">➕ PENDAPATAN</div>' +
               '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">' +
                 '<div><label style="font-size:11px;font-weight:600;">Hari Kerja</label><input type="number" id="slpHariKerja" class="input-control" style="width:100%;" step="0.5" min="0" value="' + (existing ? existing.hariKerja : 0) + '" oninput="recalcSlipGajiPreview(\'hariKerja\')"></div>' +
-                '<div><label style="font-size:11px;font-weight:600;">Siklus Gaji</label><select id="slpSiklus" class="select-control" style="width:100%;"><option value="Bulanan"' + (existing && existing.siklusGaji === 'Bulanan' ? ' selected' : '') + '>Bulanan</option><option value="Per 2 Minggu"' + (existing && existing.siklusGaji === 'Per 2 Minggu' ? ' selected' : '') + '>Per 2 Minggu</option><option value="Mingguan"' + (existing && existing.siklusGaji === 'Mingguan' ? ' selected' : '') + '>Mingguan</option></select></div>' +
+                '<div><label style="font-size:11px;font-weight:600;">Siklus Gaji</label><select id="slpSiklus" class="select-control" style="width:100%;" onchange="onSlipCycleSelectChange(this.value)"><option value="Bulanan"' + (existing && existing.siklusGaji === 'Bulanan' ? ' selected' : '') + '>Bulanan</option><option value="Per 2 Minggu"' + (existing && existing.siklusGaji === 'Per 2 Minggu' ? ' selected' : '') + '>Per 2 Minggu</option><option value="Mingguan"' + (existing && existing.siklusGaji === 'Mingguan' ? ' selected' : '') + '>Mingguan</option></select></div>' +
               '</div>' +
-              '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Gaji Pokok (Rp) *</label><input type="number" id="slpGajiPokok" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.gajiPokok : 0) + '" oninput="recalcSlipGajiPreview(\'gajiPokok\')" required></div>' +
+              '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Gaji Pokok (Rp) * <span id="slpGajiDailyHint" style="font-weight:400;color:#166534;"></span></label><input type="number" id="slpGajiPokok" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.gajiPokok : 0) + '" oninput="recalcSlipGajiPreview(\'gajiPokok\')" required></div>' +
               '<div style="display:grid;grid-template-columns:1fr 1.4fr;gap:8px;margin-bottom:8px;">' +
                 '<div><label style="font-size:11px;font-weight:600;">Jam Lembur</label><input type="number" id="slpJamLembur" class="input-control" style="width:100%;" step="0.01" min="0" value="' + (existing ? existing.jamLembur : 0) + '" oninput="recalcSlipGajiPreview(\'jamLembur\')"></div>' +
                 '<div><label style="font-size:11px;font-weight:600;">Nominal Lembur (Rp)</label><input type="number" id="slpNomLembur" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.nominalLembur : 0) + '" oninput="recalcSlipGajiPreview(\'nomLembur\')"></div>' +
               '</div>' +
               '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">' +
                 '<div><label style="font-size:11px;font-weight:600;">Bonus / Tunjangan (Rp)</label><input type="number" id="slpBonus" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.bonus : 0) + '" oninput="recalcSlipGajiPreview(\'bonus\')"></div>' +
-                '<div><label style="font-size:11px;font-weight:600;">Uang Makan (Rp)</label><input type="number" id="slpUangMakan" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.uangMakan : 0) + '" oninput="recalcSlipGajiPreview(\'uangMakan\')" title="Uang makan mingguan karyawan"></div>' +
+                '<div><label style="font-size:11px;font-weight:600;">Uang Makan (Rp)</label><input type="number" id="slpUangMakan" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.uangMakan : 0) + '" oninput="recalcSlipGajiPreview(\'uangMakan\')" title="Full sesuai siklus (90rb/minggu), masuk Take Home Pay"></div>' +
               '</div>' +
               '<div style="margin-top:auto;padding-top:8px;border-top:1px dashed #86efac;display:flex;justify-content:space-between;align-items:center;font-size:11.5px;">' +
                 '<span style="color:#166534;font-weight:600;">Total Pendapatan (+ Makan)</span>' +
@@ -9589,7 +9589,7 @@ function openSlipGajiModal(slipId) {
               '</div>' +
               '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Potongan Kasbon (Rp)</label><input type="number" id="slpPotKasbon" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.potKasbon : 0) + '" oninput="recalcSlipGajiPreview(\'potKasbon\')"></div>' +
               '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Potongan Cicilan Barang (Rp)</label><input type="number" id="slpPotCicilan" class="input-control" style="width:100%;" min="0" value="' + (existing ? (existing.potCicilan || 0) : 0) + '" oninput="recalcSlipGajiPreview(\'potCicilan\')"><div id="slpCicilanHint" style="font-size:10px;color:#0f766e;margin-top:2px;"></div></div>' +
-              '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Potongan Lainnya (Rp)</label><input type="number" id="slpPotLain" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.potLain : 0) + '" oninput="recalcSlipGajiPreview(\'potLain\')"></div>' +
+              '<div style="margin-bottom:8px;"><label style="font-size:11px;font-weight:600;">Potongan Lainnya (Rp)</label><input type="number" id="slpPotLain" class="input-control" style="width:100%;" min="0" value="' + (existing ? existing.potLain : 0) + '" oninput="recalcSlipGajiPreview(\'potLain\')"><div id="slpPotLainHint" style="font-size:10px;color:#b91c1c;margin-top:2px;"></div></div>' +
               '<div style="margin-top:auto;padding-top:8px;border-top:1px dashed #fca5a5;display:flex;justify-content:space-between;align-items:center;font-size:11.5px;">' +
                 '<span style="color:#991b1b;font-weight:600;">Total Potongan</span>' +
                 '<strong id="slpPrevPotongan" style="color:#dc2626;font-size:13px;">Rp 0</strong>' +
@@ -9597,9 +9597,9 @@ function openSlipGajiModal(slipId) {
             '</div>' +
           '</div>' +
           '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;background:#f8fafc;padding:10px 12px;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;align-items:center;">' +
-            '<div><div style="font-size:11px;color:var(--text-muted);">Total Diterima (Take Home Pay)</div><div id="slpPrevDiterima" style="font-size:16px;font-weight:800;color:#0f172a;">Rp 0</div></div>' +
+            '<div><div style="font-size:11px;color:var(--text-muted);">Total Pendapatan (+ Makan)</div><div id="slpPrevPendapatanBox" style="font-size:16px;font-weight:800;color:#0f172a;">Rp 0</div></div>' +
             '<div><div style="font-size:11px;color:var(--text-muted);">Total Potongan</div><div id="slpPrevPotonganBox" style="font-size:16px;font-weight:800;color:#dc2626;">Rp 0</div></div>' +
-            '<div><div style="font-size:11px;color:var(--text-muted);">Total Pendapatan Keseluruhan</div><div id="slpPrevTotal" style="font-size:16px;font-weight:800;color:#0f766e;">Rp 0</div></div>' +
+            '<div><div style="font-size:11px;color:var(--text-muted);">Total Diterima (Take Home Pay)</div><div id="slpPrevDiterima" style="font-size:17px;font-weight:900;color:#0f766e;">Rp 0</div></div>' +
           '</div>' +
           '<div style="display:grid;grid-template-columns:1fr 1.6fr;gap:10px;margin-bottom:10px;">' +
             '<div><label style="font-size:12px;font-weight:600;">Status Pembayaran</label><select id="slpStatusBayar" class="select-control" style="width:100%;"><option value="Draft"' + (existing && existing.statusBayar === 'Draft' ? ' selected' : '') + '>Draft / Belum Lunas</option><option value="Lunas"' + (!existing || existing.statusBayar === 'Lunas' ? ' selected' : '') + '>Lunas</option></select></div>' +
@@ -9614,12 +9614,45 @@ function openSlipGajiModal(slipId) {
       '</div>' +
     '</div>';
   openModal(html);
+  var matchEmpInit = emps.find(function(x) { return x.karyawanId === (existing ? existing.karyawanId : (document.getElementById('slpEmpId') ? document.getElementById('slpEmpId').value : '')); }) || {};
+  window._slpMasterGajiPokok = matchEmpInit.gajiPokok || (existing ? existing.gajiPokok : 0) || 0;
+  window._slpMasterUangMakan = matchEmpInit.uangMakan || 0;
   window._slpLemburTarifRate = (existing && existing.jamLembur > 0) ? Math.round(existing.nominalLembur / existing.jamLembur) : 13000;
   if (!existing) {
     onSlipEmployeeChange();
   } else {
+    updateSlipGajiHints_();
     recalcSlipGajiPreview();
   }
+}
+
+function calcSlipUangMakanFull_(weeklyUangMakan, siklusMode) {
+  var base = parseFloat(weeklyUangMakan) || 0;
+  if (base <= 0) return 0;
+  if (siklusMode === 'Mingguan') return Math.round(base);
+  if (siklusMode === 'Per 2 Minggu') return Math.round(base * 2);
+  return Math.round(base * 4);
+}
+
+function updateSlipGajiHints_() {
+  var gEl = document.getElementById('slpGajiDailyHint');
+  var pEl = document.getElementById('slpPotLainHint');
+  var masterGaji = window._slpMasterGajiPokok || 0;
+  var masterMakan = window._slpMasterUangMakan || 0;
+  if (gEl) {
+    gEl.textContent = masterGaji > 0 ? ('(Basis 26 hr: Rp ' + Math.round(masterGaji / 26).toLocaleString('id-ID') + '/hr)') : '';
+  }
+  if (pEl) {
+    var makanDaily = masterMakan > 0 ? Math.round(masterMakan / 6) : 0;
+    pEl.textContent = makanDaily > 0 ? ('Auto pot. uang makan izin/alpha: Rp ' + makanDaily.toLocaleString('id-ID') + '/hr') : '';
+  }
+}
+
+function onSlipCycleSelectChange(mode) {
+  if (document.getElementById('slpUangMakan')) {
+    document.getElementById('slpUangMakan').value = String(calcSlipUangMakanFull_(window._slpMasterUangMakan || 0, mode));
+  }
+  recalcSlipGajiPreview();
 }
 
 function onSlipEmployeeChange() {
@@ -9627,10 +9660,14 @@ function onSlipEmployeeChange() {
   var emps = (window.cachedHRDashboard && window.cachedHRDashboard.employees) || [];
   var emp = emps.find(function(x) { return x.karyawanId === empId; });
   if (emp) {
-    if (document.getElementById('slpSiklus')) document.getElementById('slpSiklus').value = emp.siklusGaji || 'Bulanan';
+    var siklus = emp.siklusGaji || 'Bulanan';
+    window._slpMasterGajiPokok = emp.gajiPokok || 0;
+    window._slpMasterUangMakan = emp.uangMakan || 0;
+    if (document.getElementById('slpSiklus')) document.getElementById('slpSiklus').value = siklus;
     if (document.getElementById('slpGajiPokok')) document.getElementById('slpGajiPokok').value = emp.gajiPokok || 0;
-    if (document.getElementById('slpUangMakan')) document.getElementById('slpUangMakan').value = emp.uangMakan || 0;
-    setSlipQuickPeriod(emp.siklusGaji || 'Bulanan', true);
+    if (document.getElementById('slpUangMakan')) document.getElementById('slpUangMakan').value = calcSlipUangMakanFull_(emp.uangMakan || 0, siklus);
+    updateSlipGajiHints_();
+    setSlipQuickPeriod(siklus, true);
   }
   refreshSlipGajiPrefill();
 }
@@ -9653,7 +9690,12 @@ function setSlipQuickPeriod(mode, skipFetch) {
   if (document.getElementById('slpMulai')) document.getElementById('slpMulai').value = fmtYmd(startD);
   if (document.getElementById('slpSelesai')) document.getElementById('slpSelesai').value = fmtYmd(endD);
   if (document.getElementById('slpSiklus')) document.getElementById('slpSiklus').value = mode;
-  if (!skipFetch) refreshSlipGajiPrefill();
+  if (document.getElementById('slpUangMakan')) document.getElementById('slpUangMakan').value = String(calcSlipUangMakanFull_(window._slpMasterUangMakan || 0, mode));
+  if (!skipFetch) {
+    refreshSlipGajiPrefill();
+  } else {
+    recalcSlipGajiPreview();
+  }
 }
 
 function refreshSlipGajiPrefill(btnEl) {
@@ -9663,20 +9705,37 @@ function refreshSlipGajiPrefill(btnEl) {
   if (!empId) return;
   callBackend('apiGetSlipGajiPrefill', { karyawanId: empId, tglMulai: m, tglSelesai: s }, btnEl || null).then(function(p) {
     if (!p) return;
-    if (document.getElementById('slpHariKerja')) document.getElementById('slpHariKerja').value = p.hariKerja !== undefined ? p.hariKerja : 0;
-    if (document.getElementById('slpHariIzin')) document.getElementById('slpHariIzin').value = p.hariIzin || 0;
+    var hk = p.hariKerja !== undefined ? p.hariKerja : 0;
+    var hi = p.hariIzin || 0;
+    if (document.getElementById('slpHariKerja')) document.getElementById('slpHariKerja').value = hk;
+    if (document.getElementById('slpHariIzin')) document.getElementById('slpHariIzin').value = hi;
     window._slpLemburTarifRate = p.lemburTarifAvg || 13000;
     if (document.getElementById('slpJamLembur')) document.getElementById('slpJamLembur').value = p.jamLembur || 0;
     if (document.getElementById('slpNomLembur')) document.getElementById('slpNomLembur').value = p.nominalLembur || 0;
     if (document.getElementById('slpPotKasbon')) document.getElementById('slpPotKasbon').value = p.kasbonAktif || 0;
     if (document.getElementById('slpPotCicilan')) document.getElementById('slpPotCicilan').value = p.cicilanAktif || 0;
     if (document.getElementById('slpCicilanHint')) document.getElementById('slpCicilanHint').textContent = p.cicilanInfo ? ('Aktif: ' + p.cicilanInfo) : '';
-    recalcSlipGajiPreview();
+    recalcSlipGajiPreview('prefill');
   });
 }
 
 function recalcSlipGajiPreview(sourceField) {
   function v(id) { return parseFloat(document.getElementById(id) ? document.getElementById(id).value : 0) || 0; }
+  if (sourceField === 'hariKerja' || sourceField === 'prefill') {
+    var gajiEl = document.getElementById('slpGajiPokok');
+    var masterGaji = window._slpMasterGajiPokok || 0;
+    if (gajiEl && masterGaji > 0) {
+      gajiEl.value = String(Math.round((masterGaji / 26) * v('slpHariKerja')));
+    }
+  }
+  if (sourceField === 'hariIzin' || sourceField === 'prefill') {
+    var potLainEl = document.getElementById('slpPotLain');
+    var masterMakan = window._slpMasterUangMakan || 0;
+    if (potLainEl) {
+      potLainEl.value = String(masterMakan > 0 ? Math.round((masterMakan / 6) * v('slpHariIzin')) : 0);
+    }
+  }
+
   var jamEl = document.getElementById('slpJamLembur');
   var nomLmbEl = document.getElementById('slpNomLembur');
   if (sourceField === 'jamLembur' && jamEl && nomLmbEl) {
@@ -9687,18 +9746,16 @@ function recalcSlipGajiPreview(sourceField) {
     if (jVal > 0) window._slpLemburTarifRate = Math.round(v('slpNomLembur') / jVal);
   }
 
-  var pendapatanTakeHome = v('slpGajiPokok') + v('slpNomLembur') + v('slpBonus');
   var uangMakan = v('slpUangMakan');
-  var pendapatanAll = Math.round(pendapatanTakeHome + uangMakan);
+  var pendapatanAll = Math.round(v('slpGajiPokok') + v('slpNomLembur') + v('slpBonus') + uangMakan);
   var potong = Math.round(v('slpPotIzin') + v('slpPotKasbon') + v('slpPotCicilan') + v('slpPotLain'));
-  var diterima = Math.round(pendapatanTakeHome - potong);
-  var total = Math.round(diterima + uangMakan);
+  var diterima = Math.round(pendapatanAll - potong);
 
   if (document.getElementById('slpPrevPendapatan')) document.getElementById('slpPrevPendapatan').textContent = 'Rp ' + pendapatanAll.toLocaleString('id-ID');
+  if (document.getElementById('slpPrevPendapatanBox')) document.getElementById('slpPrevPendapatanBox').textContent = 'Rp ' + pendapatanAll.toLocaleString('id-ID');
   if (document.getElementById('slpPrevPotongan')) document.getElementById('slpPrevPotongan').textContent = 'Rp ' + potong.toLocaleString('id-ID');
   if (document.getElementById('slpPrevPotonganBox')) document.getElementById('slpPrevPotonganBox').textContent = 'Rp ' + potong.toLocaleString('id-ID');
   if (document.getElementById('slpPrevDiterima')) document.getElementById('slpPrevDiterima').textContent = 'Rp ' + diterima.toLocaleString('id-ID');
-  if (document.getElementById('slpPrevTotal')) document.getElementById('slpPrevTotal').textContent = 'Rp ' + total.toLocaleString('id-ID');
 }
 
 function handleSaveSlipGaji(e, slipId) {
@@ -9795,8 +9852,9 @@ function openSlipGajiPrint(slipId) {
               '<div style="border:1px solid #bbf7d0;border-radius:10px;overflow:hidden;">' +
                 '<div style="background:#dcfce7;color:#15803d;font-size:11px;font-weight:800;padding:8px 12px;letter-spacing:0.5px;">PENDAPATAN (+)</div>' +
                 '<div style="padding:10px 12px;font-size:12px;">' +
-                  '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed #e2e8f0;"><span>Gaji Pokok</span><strong>Rp ' + s.gajiPokok.toLocaleString('id-ID') + '</strong></div>' +
+                  '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed #e2e8f0;"><span>Gaji Pokok (' + s.hariKerja + ' Hr)</span><strong>Rp ' + s.gajiPokok.toLocaleString('id-ID') + '</strong></div>' +
                   '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed #e2e8f0;"><span>Lembur (' + s.jamLembur + ' Jam)</span><strong>Rp ' + s.nominalLembur.toLocaleString('id-ID') + '</strong></div>' +
+                  '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed #e2e8f0;"><span>Uang Makan</span><strong>Rp ' + (s.uangMakan || 0).toLocaleString('id-ID') + '</strong></div>' +
                   '<div style="display:flex;justify-content:space-between;padding:5px 0;"><span>Bonus / Tunjangan</span><strong>Rp ' + s.bonus.toLocaleString('id-ID') + '</strong></div>' +
                 '</div>' +
               '</div>' +
@@ -9806,17 +9864,17 @@ function openSlipGajiPrint(slipId) {
                   '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed #e2e8f0;"><span>Izin / Alpha (' + s.hariIzin + ' Hr)</span><strong style="color:#dc2626;">- Rp ' + s.potIzin.toLocaleString('id-ID') + '</strong></div>' +
                   '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed #e2e8f0;"><span>Kasbon</span><strong style="color:#dc2626;">- Rp ' + s.potKasbon.toLocaleString('id-ID') + '</strong></div>' +
                   '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed #e2e8f0;"><span>Cicilan Barang</span><strong style="color:#dc2626;">- Rp ' + (s.potCicilan || 0).toLocaleString('id-ID') + '</strong></div>' +
-                  '<div style="display:flex;justify-content:space-between;padding:5px 0;"><span>Potongan Lain</span><strong style="color:#dc2626;">- Rp ' + s.potLain.toLocaleString('id-ID') + '</strong></div>' +
+                  '<div style="display:flex;justify-content:space-between;padding:5px 0;"><span>Potongan Lain (Uang Makan dll)</span><strong style="color:#dc2626;">- Rp ' + s.potLain.toLocaleString('id-ID') + '</strong></div>' +
                 '</div>' +
               '</div>' +
             '</div>' +
             '<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:14px 18px;margin-bottom:18px;">' +
-              '<div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px;"><span>Total Gaji Diterima (Take Home Pay)</span><strong>Rp ' + s.totalDiterima.toLocaleString('id-ID') + '</strong></div>' +
-              '<div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:8px;color:#475569;"><span>Uang Makan (Sudah Dibayar Perminggu)</span><strong>Rp ' + s.uangMakan.toLocaleString('id-ID') + '</strong></div>' +
+              '<div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px;"><span>Total Pendapatan (+ Uang Makan)</span><strong>Rp ' + (s.totalPendapatan || 0).toLocaleString('id-ID') + '</strong></div>' +
+              '<div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:8px;color:#dc2626;"><span>Total Potongan</span><strong>- Rp ' + ((s.potIzin || 0) + (s.potKasbon || 0) + (s.potCicilan || 0) + (s.potLain || 0)).toLocaleString('id-ID') + '</strong></div>' +
               '<div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:2px solid #0f172a;">' +
-                '<span style="font-size:15px;font-weight:900;">TOTAL PENDAPATAN KESELURUHAN</span>' +
+                '<span style="font-size:15px;font-weight:900;">TOTAL GAJI DITERIMA (TAKE HOME PAY)</span>' +
                 '<div style="display:flex;align-items:center;gap:10px;">' +
-                  '<span style="font-size:18px;font-weight:900;color:#0f766e;">Rp ' + s.totalPendapatan.toLocaleString('id-ID') + '</span>' +
+                  '<span style="font-size:18px;font-weight:900;color:#0f766e;">Rp ' + (s.totalDiterima || 0).toLocaleString('id-ID') + '</span>' +
                   '<span style="background:' + (isLunas ? '#dcfce7;color:#15803d' : '#fef3c7;color:#b45309') + ';font-size:11px;font-weight:800;padding:4px 12px;border-radius:999px;">' + (isLunas ? 'LUNAS' : 'DRAFT') + '</span>' +
                 '</div>' +
               '</div>' +
