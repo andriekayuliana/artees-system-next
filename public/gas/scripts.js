@@ -11550,7 +11550,7 @@ var TAB_SYNC_DOMAINS = {
 
 var TAB_MUTATION_FN_MAP = {
   worksheet: ['apiCreateSuratJalanBatch', 'apiUpdateSuratJalanBatch', 'apiDeleteSuratJalanBatch', 'apiTerimaSuratJalan', 'apiDeleteKonveksiReturnBatch'],
-  suratJalan: ['apiCreateSuratJalanBatch', 'apiUpdateSuratJalanBatch', 'apiDeleteSuratJalanBatch', 'apiTerimaSuratJalan', 'apiDeleteKonveksiReturnBatch', 'apiBayarInvoiceJahit', 'apiSaveQC', 'apiCancelQC', 'apiCancelShipping', 'apiSaveMasterModel', 'apiDeleteMasterModel'],
+  suratJalan: ['apiCreateSuratJalanBatch', 'apiUpdateSuratJalanBatch', 'apiDeleteSuratJalanBatch', 'apiTerimaSuratJalan', 'apiDeleteKonveksiReturnBatch', 'apiBayarInvoiceJahit', 'apiSaveQC', 'apiCancelQC', 'apiCancelShipping', 'apiSaveMasterModel', 'apiDeleteMasterModel', 'apiSaveMasterKonveksi'],
   rejectReport: ['apiSaveRejectReport', 'apiDeleteRejectReport'],
   cutting: ['apiCuttingKain', 'apiSaveInventoryItem', 'apiDeleteInventoryItem', 'apiAdjustInventoryStock', 'apiUpdateInventoryMutasi', 'apiDeleteInventoryMutasi', 'apiTerimaPO', 'apiSaveOrder', 'apiToggleCuttingFlag'],
   inventory: ['apiSaveInventoryItem', 'apiDeleteInventoryItem', 'apiAdjustInventoryStock', 'apiUpdateInventoryMutasi', 'apiDeleteInventoryMutasi', 'apiCuttingKain', 'apiTerimaPO', 'apiReturOrder', 'apiJualUlangRetur', 'apiMarkReturRusak', 'apiUploadReturPhoto'],
@@ -13342,6 +13342,7 @@ function loadSuratJalanView(container, silent) {
   if (!container) return Promise.resolve();
   var perms = getStagePermissions();
   var canSeeFinance = perms.canSeeFinance;
+  var canManageKonveksi = canSeeFinance || perms.isKepalaProduksi;
   var canCreateSJ = perms.canQc || perms.canSeeFinance;
   var isSilent = !!(silent && document.getElementById('suratJalanContentBox'));
 
@@ -13354,6 +13355,7 @@ function loadSuratJalanView(container, silent) {
           '<small style="color:var(--text-muted);">QC Terbitkan Surat Jalan (Multi-Batch Harian) • Packing Audit Barang Datang • Admin Rekap Invoice Sabtu</small>' +
         '</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+          (canManageKonveksi ? '<button class="btn btn-secondary btn-sm" onclick="openMasterKonveksiModal()">🏭 Mitra Konveksi</button>' : '') +
           (canSeeFinance ? '<button class="btn btn-secondary btn-sm" onclick="openMasterModelModal()">⚙️ Master Model & Tarif</button>' : '') +
           (canCreateSJ ? '<button class="btn btn-primary btn-sm" onclick="openCreateSuratJalanModal()">+ Buat Surat Jalan Konveksi</button>' : '') +
         '</div>' +
@@ -14141,8 +14143,15 @@ function openCreateSuratJalanModal(modeType) {
         '<form onsubmit="handleSaveSuratJalanBatch(event)">' +
           '<div style="display:grid;grid-template-columns:1.3fr 0.9fr 1fr;gap:10px;margin-bottom:12px;">' +
             '<div>' +
-              '<label style="font-size:12px;font-weight:600;">Nama Mitra Konveksi Makloon *</label>' +
-              '<input type="text" id="sjNamaKonveksi" class="input-control" style="width:100%;" required placeholder="Contoh: Konveksi Pak Budi / Konveksi Jaya">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;">' +
+                '<label style="font-size:12px;font-weight:600;margin:0;">Nama Mitra Konveksi Makloon *</label>' +
+                ((getStagePermissions().canSeeFinance || getStagePermissions().isKepalaProduksi)
+                  ? '<button type="button" class="btn btn-secondary btn-sm" style="font-size:10px;padding:1px 6px;" onclick="openMasterKonveksiModal()">⚙️ Kelola</button>'
+                  : '') +
+              '</div>' +
+              '<select id="sjNamaKonveksi" class="select-control" style="width:100%;" required>' +
+                buildMasterKonveksiOptionsHtml_('', true) +
+              '</select>' +
             '</div>' +
             '<div>' +
               '<label style="font-size:12px;font-weight:600;">Tanggal Kirim *</label>' +
@@ -15902,6 +15911,132 @@ function handleDeleteMasterModel(modelId, nama) {
   });
 }
 
+// MASTER MITRA KONVEKSI (DROPDOWN RESMI ANTI-TYPO + GABUNG / RENAME)
+function getMasterKonveksiOptionsList_(extraVal) {
+  var list = (window.cachedSJData && Array.isArray(window.cachedSJData.masterKonveksiList) && window.cachedSJData.masterKonveksiList.length > 0)
+    ? window.cachedSJData.masterKonveksiList.slice()
+    : ['Panghegar', 'Fake'];
+  var extra = String(extraVal || '').trim();
+  if (extra && !list.some(function(x) { return x.toLowerCase() === extra.toLowerCase(); })) {
+    list.push(extra);
+  }
+  return list;
+}
+
+function buildMasterKonveksiOptionsHtml_(selectedVal, includePlaceholder) {
+  var list = getMasterKonveksiOptionsList_(selectedVal);
+  var selLow = String(selectedVal || '').trim().toLowerCase();
+  var html = '';
+  if (includePlaceholder && !selLow && list.length > 1) {
+    html += '<option value="">-- Pilih Mitra Konveksi --</option>';
+  }
+  html += list.map(function(name) {
+    var esc = String(name).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    var isSel = selLow ? (name.toLowerCase() === selLow) : (!includePlaceholder && list[0] === name);
+    return '<option value="' + esc + '"' + (isSel ? ' selected' : '') + '>' + esc + '</option>';
+  }).join('');
+  return html;
+}
+
+function openMasterKonveksiModal() {
+  var data = window.cachedSJData || {};
+  var list = getMasterKonveksiOptionsList_();
+  var sjs = Array.isArray(data.suratJalanList) ? data.suratJalanList : [];
+
+  var countByKonv = {};
+  sjs.forEach(function(sj) {
+    var k = String(sj.namaKonveksi || '').trim();
+    if (!k) return;
+    if (!countByKonv[k.toLowerCase()]) countByKonv[k.toLowerCase()] = { sjCount: 0, pcsCount: 0 };
+    countByKonv[k.toLowerCase()].sjCount++;
+    countByKonv[k.toLowerCase()].pcsCount += (Number(sj.totalKirim) || 0);
+  });
+
+  var rowsHtml = list.map(function(name, idx) {
+    var st = countByKonv[name.toLowerCase()] || { sjCount: 0, pcsCount: 0 };
+    var escName = escExcelHtml_(name);
+    var escJs = String(name).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    return '<div style="display:grid;grid-template-columns:1fr 120px 150px;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #f1f5f9;">' +
+      '<div>' +
+        '<input type="text" id="editKonvName_' + idx + '" class="input-control" style="width:100%;font-size:12px;font-weight:700;padding:5px 8px;" value="' + escName + '">' +
+      '</div>' +
+      '<div style="font-size:11px;color:var(--text-muted);text-align:center;"><strong>' + st.sjCount + '</strong> SJ • <strong>' + st.pcsCount + '</strong> PCS</div>' +
+      '<div style="display:flex;gap:5px;justify-content:flex-end;">' +
+        '<button type="button" class="btn btn-secondary btn-sm" style="font-size:11px;padding:4px 8px;" onclick="handleRenameMasterKonveksi(this, ' + idx + ', \'' + escJs + '\')">Simpan/Gabung</button>' +
+        (list.length > 1 ? '<button type="button" class="btn btn-secondary btn-sm" style="color:#dc2626;font-size:11px;padding:4px 8px;" onclick="handleDeleteMasterKonveksi(\'' + escJs + '\')" title="Hapus dari dropdown">🗑️</button>' : '') +
+      '</div>' +
+    '</div>';
+  }).join('');
+
+  openModal(
+    '<div class="modal-card" style="max-width:620px;width:95vw;">' +
+      '<div class="modal-header">' +
+        '<div>' +
+          '<h3 style="margin:0;">🏭 Master Mitra Konveksi</h3>' +
+          '<small style="color:var(--text-muted);">Hanya daftar ini yang muncul di dropdown Surat Jalan (anti salah ketik / duplikat QC).</small>' +
+        '</div>' +
+        '<button type="button" class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
+      '</div>' +
+      '<div class="modal-body">' +
+        '<form onsubmit="handleAddMasterKonveksi(event)" style="display:flex;gap:8px;margin-bottom:14px;">' +
+          '<input type="text" id="newMasterKonveksiName" class="input-control" style="flex:1;" placeholder="Tambah nama mitra konveksi baru..." required>' +
+          '<button type="submit" class="btn btn-primary btn-sm" id="btnAddMasterKonveksi">+ Tambah Mitra</button>' +
+        '</form>' +
+        '<div style="border:1px solid var(--border-color);border-radius:10px;max-height:300px;overflow-y:auto;background:#fff;">' +
+          '<div style="display:grid;grid-template-columns:1fr 120px 150px;gap:8px;padding:7px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:10.5px;font-weight:800;color:var(--text-muted);">' +
+            '<span>NAMA MITRA (Bisa diubah/digabung)</span>' +
+            '<span style="text-align:center;">RIWAYAT SJ</span>' +
+            '<span style="text-align:right;">AKSI</span>' +
+          '</div>' +
+          rowsHtml +
+        '</div>' +
+        '<p style="font-size:11px;color:var(--text-muted);margin:10px 0 0;">💡 Tips: Jika ingin menggabungkan dua nama mitra, ketikkan nama target pada baris lama lalu klik <strong>Simpan/Gabung</strong> — semua Surat Jalan lama otomatis menyatu.</p>' +
+      '</div>' +
+    '</div>'
+  );
+}
+
+function handleAddMasterKonveksi(e) {
+  e.preventDefault();
+  var inp = document.getElementById('newMasterKonveksiName');
+  var btn = document.getElementById('btnAddMasterKonveksi');
+  var nama = inp ? inp.value.trim() : '';
+  if (!nama) return;
+  callBackend('apiSaveMasterKonveksi', { action: 'add', nama: nama }, btn).then(function(res) {
+    showToast(res.message || 'Mitra ditambahkan!', 'success');
+    if (window.cachedSJData && res.list) window.cachedSJData.masterKonveksiList = res.list;
+    loadSuratJalanView(document.getElementById('viewContainer'), true).then(function() {
+      openMasterKonveksiModal();
+    });
+  });
+}
+
+function handleRenameMasterKonveksi(btnEl, idx, oldName) {
+  var inp = document.getElementById('editKonvName_' + idx);
+  var newName = inp ? inp.value.trim() : '';
+  if (!newName) { showToast('Nama mitra tidak boleh kosong.', 'error'); return; }
+  if (newName === oldName) { showToast('Nama mitra belum diubah.', 'neutral'); return; }
+  if (!confirm('Ubah / gabungkan seluruh Surat Jalan dari "' + oldName + '" menjadi "' + newName + '"?')) return;
+  callBackend('apiSaveMasterKonveksi', { action: 'rename', oldName: oldName, newName: newName }, btnEl).then(function(res) {
+    showToast(res.message || 'Berhasil diperbarui!', 'success');
+    if (window.cachedSJData && res.list) window.cachedSJData.masterKonveksiList = res.list;
+    loadSuratJalanView(document.getElementById('viewContainer'), true).then(function() {
+      openMasterKonveksiModal();
+    });
+  });
+}
+
+function handleDeleteMasterKonveksi(nama) {
+  if (!confirm('Hapus "' + nama + '" dari pilihan dropdown Surat Jalan baru?')) return;
+  callBackend('apiSaveMasterKonveksi', { action: 'delete', nama: nama }).then(function(res) {
+    showToast(res.message || 'Mitra dihapus dari dropdown.', 'success');
+    if (window.cachedSJData && res.list) window.cachedSJData.masterKonveksiList = res.list;
+    loadSuratJalanView(document.getElementById('viewContainer'), true).then(function() {
+      openMasterKonveksiModal();
+    });
+  });
+}
+
 // EDIT & HAPUS SURAT JALAN KONVEKSI
 function openEditSuratJalanModal(noSJ) {
   var sj = (window.cachedSJData && window.cachedSJData.suratJalanList || []).find(function(x) { return x.noSuratJalan === noSJ; });
@@ -15936,7 +16071,9 @@ function openEditSuratJalanModal(noSJ) {
           '<div style="display:grid;grid-template-columns:1.3fr 0.9fr 1fr;gap:10px;margin-bottom:12px;">' +
             '<div>' +
               '<label style="font-size:12px;font-weight:600;">Nama Mitra Konveksi *</label>' +
-              '<input type="text" id="editSjKonveksi" class="input-control" style="width:100%;" value="' + (sj.namaKonveksi || '').replace(/"/g, '&quot;') + '" required>' +
+              '<select id="editSjKonveksi" class="select-control" style="width:100%;" required>' +
+                buildMasterKonveksiOptionsHtml_(sj.namaKonveksi, false) +
+              '</select>' +
             '</div>' +
             '<div>' +
               '<label style="font-size:12px;font-weight:600;">Tanggal Kirim *</label>' +

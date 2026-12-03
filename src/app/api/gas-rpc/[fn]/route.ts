@@ -58,6 +58,7 @@ import {
   handleGetMasterModels,
   handleSaveMasterModel,
   handleDeleteMasterModel,
+  handleSaveMasterKonveksi,
   handleGetPricelist,
   handleSavePricelistRule,
   handleDeletePricelistRule,
@@ -170,6 +171,7 @@ const MUTATION_DOMAIN_MAP: Record<string, SyncDomainKey[]> = {
   apiTogglePlayerStep: ['stage', 'dashboard'],
   apiSaveMasterModel: ['master'],
   apiDeleteMasterModel: ['master'],
+  apiSaveMasterKonveksi: ['master', 'stage', 'finance'],
   apiSavePricelistRule: ['master'],
   apiDeletePricelistRule: ['master'],
   apiCreateSuratJalanBatch: ['stage', 'finance', 'dashboard'],
@@ -425,6 +427,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         break;
       case 'apiDeleteMasterModel':
         result = await handleDeleteMasterModel(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiSaveMasterKonveksi':
+        result = await handleSaveMasterKonveksi(param, token, cookieUser);
         break;
       case 'apiGetPricelist':
         result = await handleGetPricelist(token, cookieUser);

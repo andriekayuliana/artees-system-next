@@ -1761,6 +1761,110 @@ function buildSuratJalanCatatanStr(rawNote: unknown, isTambahanSore: boolean, se
   return base ? `${base} ${tags.join(' ')}` : tags.join(' ');
 }
 
+const MASTER_MITRA_KONVEKSI_SETTING_KEY = 'MASTER_MITRA_KONVEKSI_JSON';
+
+async function getMasterKonveksiList_(): Promise<string[]> {
+  const saved = await getSettingJson<string[]>(MASTER_MITRA_KONVEKSI_SETTING_KEY, []);
+  if (Array.isArray(saved) && saved.length > 0) {
+    const uniq: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of saved) {
+      const name = String(raw || '').trim();
+      const key = name.toLowerCase();
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
+      uniq.push(name);
+    }
+    if (uniq.length > 0) return uniq.sort((a, b) => a.localeCompare(b, 'id'));
+  }
+  const existingRows = await prisma.konveksiKirim.findMany({
+    select: { namaKonveksi: true },
+    distinct: ['namaKonveksi'],
+  });
+  const seedSet = new Map<string, string>();
+  for (const r of existingRows) {
+    const n = String(r.namaKonveksi || '').trim();
+    if (n && !seedSet.has(n.toLowerCase())) seedSet.set(n.toLowerCase(), n);
+  }
+  if (seedSet.size === 0) {
+    seedSet.set('panghegar', 'Panghegar');
+    seedSet.set('fake', 'Fake');
+  }
+  const initial = Array.from(seedSet.values()).sort((a, b) => a.localeCompare(b, 'id'));
+  await setSettingJson(MASTER_MITRA_KONVEKSI_SETTING_KEY, initial);
+  return initial;
+}
+
+export async function handleSaveMasterKonveksi(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isProductionSupervisorOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner, Admin, atau Kepala Produksi yang dapat mengelola Master Mitra Konveksi.');
+  }
+  const action = String(payload?.action || 'add').trim().toLowerCase();
+  const list = await getMasterKonveksiList_();
+
+  if (action === 'add') {
+    const newName = String(payload?.nama || '').trim();
+    if (!newName) throw new Error('Nama Mitra Konveksi wajib diisi.');
+    if (list.some((x) => x.toLowerCase() === newName.toLowerCase())) {
+      throw new Error(`Mitra "${newName}" sudah ada di daftar resmi.`);
+    }
+    const nextList = [...list, newName].sort((a, b) => a.localeCompare(b, 'id'));
+    await setSettingJson(MASTER_MITRA_KONVEKSI_SETTING_KEY, nextList);
+    await logGasActivity(user.userId, user.username, 'Tambah Mitra Konveksi', 'Konveksi', newName, '-', newName, 'Tambah pilihan resmi dropdown Konveksi');
+    return { success: true, list: nextList, message: `Mitra "${newName}" berhasil ditambahkan ke dropdown!` };
+  }
+
+  if (action === 'rename') {
+    const oldName = String(payload?.oldName || '').trim();
+    const newName = String(payload?.newName || '').trim();
+    if (!oldName || !newName) throw new Error('Nama lama dan nama baru wajib diisi.');
+    if (oldName === newName) return { success: true, list, message: 'Tidak ada perubahan nama mitra.' };
+
+    const matchingRows = await prisma.konveksiKirim.findMany({
+      select: { id: true, namaKonveksi: true },
+    });
+    const targetIds = matchingRows
+      .filter((r) => String(r.namaKonveksi || '').trim().toLowerCase() === oldName.toLowerCase())
+      .map((r) => r.id);
+
+    if (targetIds.length > 0) {
+      await prisma.konveksiKirim.updateMany({
+        where: { id: { in: targetIds } },
+        data: { namaKonveksi: newName },
+      });
+    }
+
+    const nextMap = new Map<string, string>();
+    for (const item of list) {
+      if (item.toLowerCase() === oldName.toLowerCase()) continue;
+      nextMap.set(item.toLowerCase(), item);
+    }
+    nextMap.set(newName.toLowerCase(), newName);
+    const nextList = Array.from(nextMap.values()).sort((a, b) => a.localeCompare(b, 'id'));
+    await setSettingJson(MASTER_MITRA_KONVEKSI_SETTING_KEY, nextList);
+    await logGasActivity(user.userId, user.username, 'Gabung / Ubah Mitra Konveksi', 'Konveksi', newName, oldName, `${newName} (${targetIds.length} baris SJ)`, 'Normalisasi & penggabungan data Mitra Konveksi');
+    return {
+      success: true,
+      list: nextList,
+      updatedRows: targetIds.length,
+      message: `"${oldName}" berhasil digabung/diubah menjadi "${newName}" (${targetIds.length} item Surat Jalan diperbarui)!`,
+    };
+  }
+
+  if (action === 'delete') {
+    const targetName = String(payload?.nama || '').trim();
+    if (!targetName) throw new Error('Nama mitra wajib dipilih.');
+    const nextList = list.filter((x) => x.toLowerCase() !== targetName.toLowerCase());
+    if (nextList.length === 0) throw new Error('Minimal harus tersisa 1 Mitra Konveksi di daftar dropdown.');
+    await setSettingJson(MASTER_MITRA_KONVEKSI_SETTING_KEY, nextList);
+    await logGasActivity(user.userId, user.username, 'Hapus Mitra Konveksi', 'Konveksi', targetName, targetName, 'Dihapus dari dropdown', 'Hapus pilihan mitra dari dropdown SJ baru');
+    return { success: true, list: nextList, message: `Mitra "${targetName}" dihapus dari pilihan dropdown baru.` };
+  }
+
+  throw new Error('Aksi Master Mitra Konveksi tidak dikenal.');
+}
+
 export async function handleGetSuratJalanData(
   token?: string | null,
   cookieUser?: GasUser | null,
@@ -1768,6 +1872,7 @@ export async function handleGetSuratJalanData(
 ) {
   const user = await requireGasUser(token, cookieUser);
   const canSeePrice = isOwnerOrAdminRole(user.role);
+  const canManageKonveksi = isProductionSupervisorOrAdminRole(user.role);
   const summaryOnly = !!(opts && typeof opts === 'object' && opts.summaryOnly);
 
   return withServerMicroCache(
@@ -1775,7 +1880,7 @@ export async function handleGetSuratJalanData(
     ['stage', 'order', 'finance', 'master'],
     60000,
     async () => {
-      const [orders, photoMetaMap, kirimRows, kembaliRows, masterModels, desainMap, sjLenganMap, sjSpecMap] = await Promise.all([
+      const [orders, photoMetaMap, kirimRows, kembaliRows, masterModels, masterKonveksiList, desainMap, sjLenganMap, sjSpecMap] = await Promise.all([
         prisma.order.findMany({
           select: {
             id: true,
@@ -1801,6 +1906,7 @@ export async function handleGetSuratJalanData(
         prisma.konveksiKirim.findMany({ orderBy: { id: 'desc' } }),
         prisma.konveksiKembali.findMany(),
         handleGetMasterModels(token, user),
+        getMasterKonveksiList_(),
         getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
         getSettingJson<Record<string, string>>('SJ_LINE_LENGAN_JSON', {}),
         getSettingJson<Record<string, any>>('SJ_LINE_SPEC_JSON', {}),
@@ -2170,7 +2276,7 @@ export async function handleGetSuratJalanData(
       return sj;
     });
 
-    return { readyOrders, suratJalanList, masterModels, canSeePrice };
+    return { readyOrders, suratJalanList, masterModels, masterKonveksiList, canSeePrice, canManageKonveksi };
     }
   );
 }
@@ -2217,6 +2323,13 @@ export async function handleCreateSuratJalanBatch(payload: any, token?: string |
   const tarifMap: Record<string, number> = {};
   for (const m of models) tarifMap[m.namaModel.toLowerCase().trim()] = m.tarifJahit || 0;
 
+  const masterKonveksiList = await getMasterKonveksiList_();
+  const reqKonveksiRaw = String(payload?.namaKonveksi || '').trim();
+  const canonicalKonveksi = masterKonveksiList.find((x) => x.toLowerCase() === reqKonveksiRaw.toLowerCase());
+  if (!canonicalKonveksi) {
+    throw new Error('Mitra Konveksi wajib dipilih dari daftar resmi. Hubungi Owner/Admin/Kepala Produksi jika perlu menambah mitra baru.');
+  }
+
   const sjLenganMap = await getSettingJson<Record<string, string>>('SJ_LINE_LENGAN_JSON', {});
   const sjSpecMap = await getSettingJson<Record<string, any>>('SJ_LINE_SPEC_JSON', {});
   const isTambahanSore = Boolean(payload?.isTambahanSore) || String(payload?.sesiKirim || '').toUpperCase() === 'SORE';
@@ -2246,7 +2359,7 @@ export async function handleCreateSuratJalanBatch(payload: any, token?: string |
       id: kirimId,
       noSuratJalan,
       orderId: ln.orderId,
-      namaKonveksi: payload.namaKonveksi || 'Konveksi Mitra',
+      namaKonveksi: canonicalKonveksi,
       tanggal: tgl,
       jam,
       model: modelName,
@@ -2264,7 +2377,7 @@ export async function handleCreateSuratJalanBatch(payload: any, token?: string |
     setSettingJson('SJ_LINE_LENGAN_JSON', sjLenganMap),
     setSettingJson('SJ_LINE_SPEC_JSON', sjSpecMap),
   ]);
-  await logGasActivity(user.userId, user.username, 'Terbit Surat Jalan Konveksi', 'Konveksi', noSuratJalan, '-', `${payload.namaKonveksi} (${totalPcsAll} PCS)`, 'QC terbitkan Surat Jalan');
+  await logGasActivity(user.userId, user.username, 'Terbit Surat Jalan Konveksi', 'Konveksi', noSuratJalan, '-', `${canonicalKonveksi} (${totalPcsAll} PCS)`, 'QC terbitkan Surat Jalan');
   return { success: true, noSuratJalan, message: `Surat Jalan ${noSuratJalan} (${totalPcsAll} PCS) berhasil diterbitkan!` };
 }
 
@@ -2429,6 +2542,16 @@ export async function handleUpdateSuratJalanBatch(payload: any, token?: string |
   const models = await prisma.masterModel.findMany({ where: { isActive: true } });
   const tarifMap: Record<string, number> = {};
   for (const m of models) tarifMap[m.namaModel.toLowerCase().trim()] = m.tarifJahit || 0;
+
+  const masterKonveksiList = await getMasterKonveksiList_();
+  const reqKonveksiRaw = String(payload?.namaKonveksi || '').trim();
+  const canonicalKonveksi = reqKonveksiRaw
+    ? masterKonveksiList.find((x) => x.toLowerCase() === reqKonveksiRaw.toLowerCase())
+    : '';
+  if (reqKonveksiRaw && !canonicalKonveksi && !isProductionSupervisorOrAdminRole(user.role)) {
+    throw new Error('Mitra Konveksi wajib dipilih dari daftar resmi. Hubungi Owner/Admin/Kepala Produksi jika perlu menambah mitra baru.');
+  }
+  const finalKonveksiName = canonicalKonveksi || reqKonveksiRaw;
   const lineMap: Record<string, any> = {};
   for (const l of payload.lines || []) lineMap[l.kirimId] = l;
 
@@ -2456,14 +2579,14 @@ export async function handleUpdateSuratJalanBatch(payload: any, token?: string |
     await prisma.konveksiKirim.update({
       where: { id: r.id },
       data: {
-        ...(payload.namaKonveksi ? { namaKonveksi: payload.namaKonveksi } : {}),
+        ...(finalKonveksiName ? { namaKonveksi: finalKonveksiName } : {}),
         ...(payload.tanggal ? { tanggal: payload.tanggal } : {}),
         ...(shouldUpdateCatatan ? { catatan: nextCatatan } : {}),
         ...(upd ? { model: newModel, jmlQc: newPcs, jmlKirim: newPcs, tarifPcs: newTarif, totalEstimasi: newPcs * newTarif } : {}),
       },
     });
   }
-  await logGasActivity(user.userId, user.username, 'Edit Surat Jalan Konveksi', 'Konveksi', noSJ, '-', payload.namaKonveksi || '-', 'Perubahan data Surat Jalan');
+  await logGasActivity(user.userId, user.username, 'Edit Surat Jalan Konveksi', 'Konveksi', noSJ, '-', finalKonveksiName || '-', 'Perubahan data Surat Jalan');
   return { success: true, message: `Surat Jalan ${noSJ} berhasil diperbarui!` };
 }
 
