@@ -505,14 +505,16 @@ function formatWorksheetOrderRecord(
   }
 
   const statusOrd = ord.statusOrder;
-  const isSelesai =
-    statusOrd === 'Selesai' ||
-    statusOrd === 'Dikirim' ||
-    (hasItemProgress && itemPackingCount >= ordPcs && ordPcs > 0);
+  const isMakloonOrd = String(ord.tipeOrder || '').toLowerCase() === 'makloon';
   const isQcOk =
     (qcInfo.siapJahit >= ordPcs && ordPcs > 0) ||
     (totalKembali >= ordPcs && ordPcs > 0) ||
     (hasItemProgress && itemQcCount >= ordPcs && ordPcs > 0);
+  const isSelesai =
+    statusOrd === 'Selesai' ||
+    statusOrd === 'Dikirim' ||
+    (hasItemProgress && itemPackingCount >= ordPcs && ordPcs > 0) ||
+    (isMakloonOrd && isQcOk);
   const isSublimOk = subInfo.status === 'Selesai' || (hasItemProgress && itemSublimCount >= ordPcs && ordPcs > 0);
 
   let mp = makloonPartsMap[ordId];
@@ -653,21 +655,23 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
           makloonPartsMap,
           photoMetaMap,
         });
-        const ordPcs = formatted.ordPcs;
-        countTotalOrders++;
-        countTotalPcs += ordPcs;
-        if (formatted.classification === 'selesai') {
-          countSelesaiOrders++;
-          countSelesaiPcs += ordPcs;
-        } else if (formatted.classification === 'siapKirim') {
-          countSiapKirimOrders++;
-          countSiapKirimPcs += ordPcs;
-        } else if (formatted.classification === 'belumQc') {
-          countBelumQcOrders++;
-          countBelumQcPcs += ordPcs;
-        } else {
-          countBelumSublimOrders++;
-          countBelumSublimPcs += ordPcs;
+        if (String(ord.tipeOrder || '').toLowerCase() !== 'makloon') {
+          const ordPcs = formatted.ordPcs;
+          countTotalOrders++;
+          countTotalPcs += ordPcs;
+          if (formatted.classification === 'selesai') {
+            countSelesaiOrders++;
+            countSelesaiPcs += ordPcs;
+          } else if (formatted.classification === 'siapKirim') {
+            countSiapKirimOrders++;
+            countSiapKirimPcs += ordPcs;
+          } else if (formatted.classification === 'belumQc') {
+            countBelumQcOrders++;
+            countBelumQcPcs += ordPcs;
+          } else {
+            countBelumSublimOrders++;
+            countBelumSublimPcs += ordPcs;
+          }
         }
         return formatted.record;
       });
@@ -730,6 +734,7 @@ export async function getWorksheetKpiSummary() {
 
     for (const ord of orders) {
       if (isOpeningReceivableOrder(ord)) continue;
+      if (String(ord.tipeOrder || '').toLowerCase() === 'makloon') continue;
       const ordPcs = ord.totalPcs || 0;
       totalOrders++;
       totalPcs += ordPcs;
@@ -892,6 +897,12 @@ export async function handleSaveQC(payload: any, token?: string | null, cookieUs
     });
     await logGasActivity(user.userId, user.username, 'Simpan QC', 'QC', ord.id, '-', `Reject: ${reject}, Siap: ${siapJahit}`, 'Inspeksi QC Hasil Press');
   }
+  const isMakloonOrder = String(ord.tipeOrder || '').toLowerCase() === 'makloon';
+  let nextStatusOrder = ord.statusOrder;
+  if (isMakloonOrder && siapJahit >= (Number(ord.totalPcs) || 1)) {
+    nextStatusOrder = 'Selesai';
+    await prisma.order.update({ where: { id: ord.id }, data: { statusOrder: 'Selesai' } });
+  }
   await bumpStageRev();
   await publishRealtimeEvent({
     channel: 'artees:ws:online',
@@ -901,12 +912,16 @@ export async function handleSaveQC(payload: any, token?: string | null, cookieUs
     actorName: petugas,
     payload: {
       orderId: ord.id,
+      statusOrder: nextStatusOrder,
       qc: { periksa, reject, alasan, siapJahit, petugas },
     },
   });
   return {
     success: true,
-    message: `Hasil QC berhasil dicatat: ${siapJahit} PCS siap dijahit (Reject: ${reject} PCS)`,
+    statusOrder: nextStatusOrder,
+    message: isMakloonOrder && nextStatusOrder === 'Selesai'
+      ? `QC Makloon selesai (${siapJahit} PCS) & order otomatis ditandai Selesai 100%!`
+      : `Hasil QC berhasil dicatat: ${siapJahit} PCS siap dijahit (Reject: ${reject} PCS)`,
     siapJahit,
   };
 }
@@ -922,6 +937,9 @@ export async function handleCancelQC(payload: any, token?: string | null, cookie
       where: { orderId: ord.id },
       data: { jmlPeriksa: 0, jmlReject: 0, jmlSiapJahit: 0, catatan: 'Inspeksi QC Dibatalkan', tanggal: formatWibDateTime() },
     });
+    if (String(ord.tipeOrder || '').toLowerCase() === 'makloon' && ord.statusOrder === 'Selesai') {
+      await prisma.order.update({ where: { id: ord.id }, data: { statusOrder: 'Siap Produksi' } });
+    }
     await logGasActivity(user.userId, user.username, 'Batal QC', 'QC', ord.id, 'Siap Jahit', '0', 'Hasil inspeksi QC dibatalkan');
   }
   await bumpStageRev();

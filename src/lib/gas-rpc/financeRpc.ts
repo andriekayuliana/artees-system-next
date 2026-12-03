@@ -676,6 +676,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
         totalTagihan: true,
         totalBayar: true,
         sisaTagihan: true,
+        qc: { select: { jmlSiapJahit: true } },
         items: { select: { namaModel: true, totalPcs: true, subtotal: true } },
       },
     }),
@@ -781,7 +782,8 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
       continue;
     }
 
-    if (o.statusOrder !== 'Selesai' && o.statusOrder !== 'Dikirim' && oDeadline && /^\d{4}-\d{2}-\d{2}$/.test(oDeadline) && oDeadline <= todayStr) {
+    const isMakloonDoneQc = String(o.tipeOrder || '').toLowerCase() === 'makloon' && (Number(o.qc?.jmlSiapJahit) || 0) >= oPcs;
+    if (o.statusOrder !== 'Selesai' && o.statusOrder !== 'Dikirim' && !isMakloonDoneQc && oDeadline && /^\d{4}-\d{2}-\d{2}$/.test(oDeadline) && oDeadline <= todayStr) {
       deadlineAlerts.push({
         orderId: o.id,
         nomorOrder: o.nomorOrder,

@@ -3673,6 +3673,20 @@ function renderWsSopTickerHtml() {
   '</div>';
 }
 
+function buildWorksheetTabsHtml_(activeTab) {
+  return '<div class="ws-tab-switcher">' +
+    '<button class="btn ' + (activeTab === 'online' ? 'btn-primary' : 'btn-secondary') + ' btn-sm" onclick="switchWorksheetTab(\'online\')">' +
+      '<svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg> Tab 1: Pesanan Online' +
+    '</button>' +
+    '<button class="btn ' + (activeTab === 'offline' ? 'btn-primary' : 'btn-secondary') + ' btn-sm" onclick="switchWorksheetTab(\'offline\')">' +
+      '<svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg> Tab 2: Pesanan Offline Custom' +
+    '</button>' +
+    '<button class="btn ' + (activeTab === 'makloon' ? 'btn-primary' : 'btn-secondary') + ' btn-sm" style="' + (activeTab === 'makloon' ? 'background:#c2410c;border-color:#c2410c;' : 'color:#c2410c;border-color:#fed7aa;background:#fff7ed;font-weight:700;') + '" onclick="switchWorksheetTab(\'makloon\')">' +
+      '🖨️ Tab 3: Makloon (Print &amp; Press)' +
+    '</button>' +
+  '</div>';
+}
+
 function switchWorksheetTab(tabName, poId) {
   window.productionActiveTab = tabName;
   if (poId) window.currentOfflinePO = poId;
@@ -3680,8 +3694,16 @@ function switchWorksheetTab(tabName, poId) {
 }
 
 function loadProductionWorksheetView(container) {
+  if (window.pendingFloorFilter && window.pendingFloorFilter.type === 'Makloon') {
+    window.pendingFloorFilter = null;
+    window.productionActiveTab = 'makloon';
+  }
   if (window.productionActiveTab === 'offline') {
     loadProductionWorksheetOfflineView(container, window.currentOfflinePO);
+    return;
+  }
+  if (window.productionActiveTab === 'makloon') {
+    loadProductionWorksheetMakloonView(container);
     return;
   }
 
@@ -3692,19 +3714,12 @@ function loadProductionWorksheetView(container) {
       '<div class="ws-title-block">' +
         '<div class="ws-title-row">' +
           '<span class="badge-trend ws-badge-sys">ARTEES SYSTEM</span>' +
-          '<h2 class="ws-main-title">LEMBAR KERJA PRODUKSI — ORDER ONLINE (MARKETPLACE)</h2>' +
+          '<h2 class="ws-main-title">LEMBAR KERJA PRODUKSI — ORDER ONLINE &amp; JAHIT REGULER</h2>' +
           '<span class="badge-trend ws-badge-term">Terminal Sublimasi #Floor-02</span>' +
         '</div>' +
-        '<p class="ws-sub-desc">Antrean Otomatis Shopee, TikTok Shop & Reseller Digital • Terhubung Database Google Sheets</p>' +
+        '<p class="ws-sub-desc">Antrean Produksi Jahit &amp; Packing (Shopee, TikTok, Reseller &amp; Offline) • Order Makloon terpisah di Tab 3</p>' +
       '</div>' +
-      '<div class="ws-tab-switcher">' +
-        '<button class="btn ' + (window.productionActiveTab === 'online' ? 'btn-primary' : 'btn-secondary') + ' btn-sm" onclick="switchWorksheetTab(\'online\')">' +
-          '<svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg> Tab 1: Pesanan Online' +
-        '</button>' +
-        '<button class="btn ' + (window.productionActiveTab === 'offline' ? 'btn-primary' : 'btn-secondary') + ' btn-sm" onclick="switchWorksheetTab(\'offline\')">' +
-          '<svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg> Tab 2: Pesanan Offline Custom' +
-        '</button>' +
-      '</div>' +
+      buildWorksheetTabsHtml_('online') +
     '</div>' +
 
     // SUB-HEADER: INFINITE SOP RUNNING TEXT
@@ -3768,8 +3783,7 @@ function loadProductionWorksheetView(container) {
             '<select id="floorTypeSelect" class="select-control" style="min-width:135px;padding:3px 8px;font-size:11px;height:28px;" onchange="setFloorTypeFilter(this.value)">' +
               '<option value="Online" selected>Order Online</option>' +
               '<option value="Offline">Order Offline</option>' +
-              ((getStagePermissions().canSeeFinance || getStagePermissions().canQc || getStagePermissions().canSublim || getStagePermissions().canCutting) ? '<option value="Makloon">Order Makloon</option>' : '') +
-              '<option value="all">Semua Tipe</option>' +
+              '<option value="all">Semua Reguler (Online + Offline)</option>' +
             '</select>' +
           '</div>' +
         '</div>' +
@@ -4025,7 +4039,7 @@ function recalculateFloorKPIDynamically(sourceOrders) {
 
   for (var i = 0; i < orders.length; i++) {
     var o = orders[i];
-    if (o.statusOrder === 'Dibatalkan') continue;
+    if (o.statusOrder === 'Dibatalkan' || o.tipeOrder === 'Makloon') continue;
 
     var pcs = parseInt(o.totalPcs, 10) || 1;
     totOrd++;
@@ -4069,7 +4083,7 @@ function recalculateFloorKPIDynamically(sourceOrders) {
   var allForDeadline = window.rawFloorOrders || orders;
   for (var di = 0; di < allForDeadline.length; di++) {
     var dOrd = allForDeadline[di];
-    if (dOrd.statusOrder === 'Dibatalkan') continue;
+    if (dOrd.statusOrder === 'Dibatalkan' || dOrd.tipeOrder === 'Makloon') continue;
     var dPcs = parseInt(dOrd.totalPcs, 10) || 1;
     var dPackedAll = (dOrd.itemProgressSummary && dOrd.itemProgressSummary.hasProgress && dOrd.itemProgressSummary.packingCount >= dPcs && dPcs > 0);
     if (dOrd.statusOrder === 'Dikirim' || dOrd.statusOrder === 'Selesai' || dPackedAll) continue;
@@ -4357,7 +4371,7 @@ function renderFloorCardsGrid(orders) {
         })() +
         '<div class="status-btn-subtext">' +
           '<span>Tgl: ' + (ord.tanggal || '-') + '</span>' +
-          '<span>' + (isOrderLockedBySJ_(ord) ? '🔒 ' : '') + (kirimActive ? 'Selesai' : (qcActive ? 'Siap Kirim' : 'Proses')) + '</span>' +
+          '<span>' + (isOrderLockedBySJ_(ord) ? '🔒 ' : '') + ((isMakloonOrd && qcActive) || kirimActive ? 'Selesai (Siap Ambil)' : (qcActive ? 'Siap Kirim' : 'Proses')) + '</span>' +
         '</div>' +
       '</div>';
   }
@@ -4632,6 +4646,10 @@ function updateOnlineDateBanner(f, todayStr, yestStr) {
 }
 
 function applyFloorFilters() {
+  if (window.productionActiveTab === 'makloon') {
+    if (typeof applyMakloonFloorFilters === 'function') applyMakloonFloorFilters();
+    return;
+  }
   if (!window.rawFloorOrders) return;
   var f = window.floorFilter || { stage: 'all', date: 'today', customer: 'all', type: 'Online', search: '' };
   var all = window.rawFloorOrders;
@@ -4642,10 +4660,11 @@ function applyFloorFilters() {
 
   updateOnlineDateBanner(f, todayStr, yestStr);
 
-  // Kumpulkan order yang cocok dengan filter TANGGAL & TIPE (Online / Offline)
+  // Kumpulkan order yang cocok dengan filter TANGGAL & TIPE (Online / Offline — Makloon dipisahkan di Tab 3)
   var dateMatchedOrders = all.filter(function(o) {
     if (o.statusOrder === 'Dibatalkan') return false;
     var oTipe = o.tipeOrder || 'Online';
+    if (oTipe === 'Makloon') return false;
     if (f.type && f.type !== 'all' && oTipe !== f.type) return false;
     if (f.date !== 'all') {
       var ordDate = parseDateYMD(o.tanggal || o.deadline || '');
@@ -4752,6 +4771,282 @@ function applyFloorFilters() {
 }
 
 // ============================================================================
+// TAB 3: LEMBAR KERJA MAKLOON (PRINT & PRESS KAIN TANPA JAHIT / PACKING)
+// ============================================================================
+
+function loadProductionWorksheetMakloonView(container) {
+  if (!window.makloonFloorFilter) {
+    window.makloonFloorFilter = { stage: 'active', date: 'all', customDate: '', client: 'all', search: '', page: 1, pageSize: 25 };
+  }
+  var mf = window.makloonFloorFilter;
+
+  container.innerHTML =
+    '<div class="ws-top-header">' +
+      '<div class="ws-title-block">' +
+        '<div class="ws-title-row">' +
+          '<span class="badge-trend ws-badge-sys">ARTEES SYSTEM</span>' +
+          '<h2 class="ws-main-title">LEMBAR KERJA MAKLOON — PRINT &amp; PRESS KAIN</h2>' +
+          '<span class="badge-trend" style="background:#ffedd5;color:#c2410c;font-weight:800;">Tanpa Jahit &amp; Packing</span>' +
+        '</div>' +
+        '<p class="ws-sub-desc">Alur Khusus Cutting, Print/Sublim &amp; QC Press Komponen • Begitu QC OK, order langsung beres 100% tanpa masuk deadline jahit</p>' +
+      '</div>' +
+      buildWorksheetTabsHtml_('makloon') +
+    '</div>' +
+
+    renderWsSopTickerHtml() +
+
+    '<div class="kpi-floor-grid" id="makloonKpiFloorBox">' +
+      '<div class="kpi-floor-card kpi-blue"><div class="kpi-floor-title">Memuat data makloon...</div></div>' +
+    '</div>' +
+
+    '<div class="content-card" style="margin:14px 0 16px;padding:14px 16px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px;">' +
+        '<div style="display:flex;align-items:center;gap:10px;flex:1;min-width:220px;">' +
+          '<input type="text" id="makloonSearchInput" class="input-control" style="flex:1;" placeholder="🔍 Cari No Order Makloon, Nama Klien, atau Nama PO..." value="' + escExcelHtml_(mf.search || '') + '" oninput="handleMakloonSearch()">' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+          '<button class="btn btn-secondary btn-sm" onclick="switchTab(\'orderMakloon\')">📄 Buka Order &amp; Surat Jalan Makloon</button>' +
+          (getStagePermissions().canSeeFinance ? '<button class="btn btn-primary btn-sm" style="background:#c2410c;border-color:#c2410c;" onclick="openOrderModal(\'Makloon\')">+ Order Makloon Baru</button>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding-top:10px;border-top:1px solid #f1f5f9;">' +
+        '<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">' +
+          '<div style="display:flex;align-items:center;gap:6px;">' +
+            '<span style="font-size:11px;font-weight:700;color:var(--text-muted);">📅 TANGGAL:</span>' +
+            '<select id="makloonDateSelect" class="select-control" style="min-width:135px;padding:3px 8px;font-size:11px;height:28px;" onchange="setMakloonDateFilter(this.value)">' +
+              '<option value="all"' + (mf.date === 'all' ? ' selected' : '') + '>Semua Tanggal</option>' +
+              '<option value="today"' + (mf.date === 'today' ? ' selected' : '') + '>Hari Ini</option>' +
+              '<option value="yesterday"' + (mf.date === 'yesterday' ? ' selected' : '') + '>Kemarin</option>' +
+              '<option value="7days"' + (mf.date === '7days' ? ' selected' : '') + '>7 Hari Terakhir</option>' +
+              '<option value="custom"' + (mf.date === 'custom' ? ' selected' : '') + '>Pilih Tanggal...</option>' +
+            '</select>' +
+            '<input type="date" id="makloonDateCustom" class="input-control" style="display:' + (mf.date === 'custom' ? 'inline-block' : 'none') + ';width:130px;padding:2px 8px;font-size:11px;height:28px;" onchange="handleMakloonCustomDate(this.value)">' +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:6px;">' +
+            '<span style="font-size:11px;font-weight:700;color:var(--text-muted);">👤 KLIEN:</span>' +
+            '<select id="makloonClientFilter" class="select-control" style="min-width:165px;max-width:220px;padding:3px 8px;font-size:11px;height:28px;" onchange="setMakloonClientFilter(this.value)">' +
+              '<option value="all">Semua Klien Makloon</option>' +
+            '</select>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;gap:12px;">' +
+          '<span id="makloonCounterText" style="font-size:11px;font-weight:700;color:var(--text-main);">Memuat...</span>' +
+          '<button class="btn btn-secondary btn-sm" style="font-size:10px;padding:3px 8px;" onclick="resetMakloonFloorFilters()">Reset Filter ↺</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+
+    '<div id="floorCardsContainer">' +
+      '<p style="padding:36px;text-align:center;color:var(--text-muted);"><span class="spinner"></span> Memuat antrean Makloon Print &amp; Press...</p>' +
+    '</div>' +
+    '<div id="floorPaginationBar"></div>';
+
+  if (Array.isArray(window.rawFloorOrders) && window.rawFloorOrders.length > 0) {
+    applyMakloonFloorFilters();
+  }
+  callBackend('apiGetProductionWorksheet', {}).then(function(res) {
+    if (!res) return;
+    window.rawFloorOrders = res.orders || [];
+    window.rawFloorKPI = res.kpi || res.summary;
+    if (res.syncSeq && typeof recordInitialRealtimeSeq === 'function') {
+      recordInitialRealtimeSeq('artees:ws:online', res.syncSeq);
+    }
+    if (window.productionActiveTab === 'makloon') {
+      applyMakloonFloorFilters();
+    }
+  });
+}
+
+function getMakloonOrderStage_(o) {
+  var pcs = parseInt(o.totalPcs, 10) || 1;
+  var qcPcs = (o.qc && parseInt(o.qc.siapJahit, 10)) || 0;
+  var isDone = (o.statusOrder === 'Selesai' || o.statusOrder === 'Dikirim' || (pcs > 0 && qcPcs >= pcs));
+  var isSub = !!(o.sublim && o.sublim.status === 'Selesai');
+  var isCut = !!o.cuttingDone;
+  return { isDone: isDone, isSub: isSub, isCut: isCut, pcs: pcs };
+}
+
+function renderMakloonFloorKPI_(dateMatched) {
+  var box = document.getElementById('makloonKpiFloorBox');
+  if (!box) return;
+  var activeOrd = 0, activePcs = 0;
+  var cutOrd = 0, cutPcs = 0;
+  var subOrd = 0, subPcs = 0;
+  var qcOrd = 0, qcPcs = 0;
+  var doneOrd = 0, donePcs = 0;
+
+  for (var i = 0; i < dateMatched.length; i++) {
+    var o = dateMatched[i];
+    var st = getMakloonOrderStage_(o);
+    if (st.isDone) {
+      doneOrd++; donePcs += st.pcs;
+    } else {
+      activeOrd++; activePcs += st.pcs;
+      if (!st.isCut) {
+        cutOrd++; cutPcs += st.pcs;
+      }
+      if (!st.isSub) {
+        subOrd++; subPcs += st.pcs;
+      } else {
+        qcOrd++; qcPcs += st.pcs;
+      }
+    }
+  }
+
+  var cur = (window.makloonFloorFilter && window.makloonFloorFilter.stage) ? window.makloonFloorFilter.stage : 'active';
+  box.innerHTML =
+    '<div class="kpi-floor-card kpi-blue clickable ' + (cur === 'active' ? 'active' : '') + '" onclick="setMakloonStageFilter(\'active\')">' +
+      '<div class="kpi-floor-header"><span class="kpi-floor-title">ANTREAN MAKLOON ' + (cur === 'active' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span><span class="kpi-floor-badge" style="background:#dbeafe;color:#1e40af;">AKTIF</span></div>' +
+      '<div class="kpi-floor-val">' + activeOrd + ' <small>PO / ' + activePcs + ' Pcs</small></div>' +
+      '<div class="kpi-floor-sub">Sedang Print &amp; Press • <em>Klik filter</em></div>' +
+    '</div>' +
+    '<div class="kpi-floor-card kpi-amber clickable ' + (cur === 'cutting' ? 'active' : '') + '" onclick="setMakloonStageFilter(\'cutting\')">' +
+      '<div class="kpi-floor-header"><span class="kpi-floor-title">BELUM CUTTING ' + (cur === 'cutting' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span><span class="kpi-floor-badge" style="background:#fef3c7;color:#b45309;">STEP 1</span></div>' +
+      '<div class="kpi-floor-val" style="color:#d97706;">' + cutOrd + ' <small>PO (' + cutPcs + ' Pcs)</small></div>' +
+      '<div class="kpi-floor-sub">Menunggu Potong Bahan • <em>Klik filter</em></div>' +
+    '</div>' +
+    '<div class="kpi-floor-card kpi-orange clickable ' + (cur === 'sublim' ? 'active' : '') + '" onclick="setMakloonStageFilter(\'sublim\')">' +
+      '<div class="kpi-floor-header"><span class="kpi-floor-title">PROSES PRINT / SUBLIM ' + (cur === 'sublim' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span><span class="kpi-floor-badge" style="background:#ffedd5;color:#c2410c;">STEP 2</span></div>' +
+      '<div class="kpi-floor-val" style="color:#ea580c;">' + subOrd + ' <small>PO (' + subPcs + ' Pcs)</small></div>' +
+      '<div class="kpi-floor-sub">Cetak &amp; Transfer Paper • <em>Klik filter</em></div>' +
+    '</div>' +
+    '<div class="kpi-floor-card kpi-red clickable ' + (cur === 'qc' ? 'active' : '') + '" onclick="setMakloonStageFilter(\'qc\')">' +
+      '<div class="kpi-floor-header"><span class="kpi-floor-title">BELUM QC PRESS ' + (cur === 'qc' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span><span class="kpi-floor-badge" style="background:#fee2e2;color:#b91c1c;">FINAL CHECK</span></div>' +
+      '<div class="kpi-floor-val" style="color:#dc2626;">' + qcOrd + ' <small>PO (' + qcPcs + ' Pcs)</small></div>' +
+      '<div class="kpi-floor-sub">Cek Press Sebelum Ambil • <em>Klik filter</em></div>' +
+    '</div>' +
+    '<div class="kpi-floor-card kpi-purple clickable ' + (cur === 'selesai' ? 'active' : '') + '" onclick="setMakloonStageFilter(\'selesai\')">' +
+      '<div class="kpi-floor-header"><span class="kpi-floor-title">SELESAI / SIAP AMBIL ' + (cur === 'selesai' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span><span class="kpi-floor-badge" style="background:#dcfce7;color:#15803d;">BERES 100%</span></div>' +
+      '<div class="kpi-floor-val" style="color:#16a34a;">' + doneOrd + ' <small>PO (' + donePcs + ' Pcs)</small></div>' +
+      '<div class="kpi-floor-sub">Sudah QC Press OK • <em>Klik filter</em></div>' +
+    '</div>';
+}
+
+function applyMakloonFloorFilters() {
+  if (!window.rawFloorOrders) return;
+  var f = window.makloonFloorFilter || { stage: 'active', date: 'all', customDate: '', client: 'all', search: '', page: 1, pageSize: 25 };
+  var todayStr = getYMDOffset(0);
+  var yestStr = getYMDOffset(-1);
+  var sevenDaysStr = getYMDOffset(-7);
+
+  var allMakloon = window.rawFloorOrders.filter(function(o) {
+    return o.statusOrder !== 'Dibatalkan' && (o.tipeOrder || '') === 'Makloon';
+  });
+
+  var dateMatched = allMakloon.filter(function(o) {
+    if (f.date !== 'all') {
+      var ordDate = parseDateYMD(o.tanggal || o.deadline || '');
+      if (f.date === 'today' && ordDate !== todayStr) return false;
+      if (f.date === 'yesterday' && ordDate !== yestStr) return false;
+      if (f.date === '7days' && (ordDate < sevenDaysStr || ordDate > todayStr)) return false;
+      if (f.date === 'custom' && f.customDate && ordDate !== f.customDate) return false;
+    }
+    return true;
+  });
+
+  var clSel = document.getElementById('makloonClientFilter');
+  if (clSel) {
+    var prevVal = f.client || 'all';
+    var seen = {};
+    dateMatched.forEach(function(o) { if (o.namaPelanggan) seen[o.namaPelanggan.trim()] = true; });
+    clSel.innerHTML = '<option value="all">Semua Klien Makloon</option>' + Object.keys(seen).sort().map(function(n) {
+      return '<option value="' + escExcelHtml_(n) + '"' + (n === prevVal ? ' selected' : '') + '>' + escExcelHtml_(n) + '</option>';
+    }).join('');
+  }
+
+  renderMakloonFloorKPI_(dateMatched);
+
+  var filtered = dateMatched.filter(function(o) {
+    var st = getMakloonOrderStage_(o);
+    if (f.stage === 'active' && st.isDone) return false;
+    else if (f.stage === 'cutting' && (st.isDone || st.isCut)) return false;
+    else if (f.stage === 'sublim' && (st.isDone || st.isSub)) return false;
+    else if (f.stage === 'qc' && (st.isDone || !st.isSub)) return false;
+    else if (f.stage === 'selesai' && !st.isDone) return false;
+
+    if (f.client && f.client !== 'all' && (o.namaPelanggan || '').trim() !== f.client) return false;
+    if (f.search) {
+      var term = f.search;
+      var hit = (o.nomorOrder || '').toLowerCase().indexOf(term) !== -1 ||
+        (o.namaPelanggan || '').toLowerCase().indexOf(term) !== -1 ||
+        (o.akunToko || '').toLowerCase().indexOf(term) !== -1 ||
+        ((o.itemDetail && o.itemDetail.materialKain) || '').toLowerCase().indexOf(term) !== -1;
+      if (!hit) return false;
+    }
+    return true;
+  });
+
+  var slice = getClientPageSlice(filtered, f);
+  window.makloonFloorFilter = f;
+  var cntEl = document.getElementById('makloonCounterText');
+  if (cntEl) cntEl.innerText = 'Menampilkan ' + slice.pageItems.length + ' dari ' + filtered.length + ' PO Makloon (Total: ' + allMakloon.length + ')';
+
+  renderFloorCardsGrid(slice.pageItems);
+
+  var pagEl = document.getElementById('floorPaginationBar');
+  if (pagEl) {
+    pagEl.innerHTML = buildArteesPaginationHtml({
+      key: 'floorMakloon',
+      page: slice.page,
+      pageSize: slice.pageSize,
+      totalItems: slice.totalItems,
+      totalPages: slice.totalPages,
+      floating: true,
+      onChange: function(p, sz) {
+        window.makloonFloorFilter.page = p;
+        window.makloonFloorFilter.pageSize = sz;
+        applyMakloonFloorFilters();
+      }
+    });
+  }
+}
+
+function setMakloonStageFilter(st) {
+  if (!window.makloonFloorFilter) window.makloonFloorFilter = { stage: 'active', date: 'all', client: 'all', search: '', page: 1, pageSize: 25 };
+  window.makloonFloorFilter.stage = st || 'active';
+  window.makloonFloorFilter.page = 1;
+  applyMakloonFloorFilters();
+}
+function setMakloonDateFilter(v) {
+  if (!window.makloonFloorFilter) window.makloonFloorFilter = {};
+  window.makloonFloorFilter.date = v;
+  window.makloonFloorFilter.page = 1;
+  var cEl = document.getElementById('makloonDateCustom');
+  if (cEl) cEl.style.display = (v === 'custom') ? 'inline-block' : 'none';
+  applyMakloonFloorFilters();
+}
+function handleMakloonCustomDate(v) {
+  if (!window.makloonFloorFilter) window.makloonFloorFilter = {};
+  window.makloonFloorFilter.date = 'custom';
+  window.makloonFloorFilter.customDate = v;
+  window.makloonFloorFilter.page = 1;
+  applyMakloonFloorFilters();
+}
+function setMakloonClientFilter(v) {
+  if (!window.makloonFloorFilter) window.makloonFloorFilter = {};
+  window.makloonFloorFilter.client = v;
+  window.makloonFloorFilter.page = 1;
+  applyMakloonFloorFilters();
+}
+function handleMakloonSearch() {
+  if (!window.makloonFloorFilter) window.makloonFloorFilter = {};
+  var inp = document.getElementById('makloonSearchInput');
+  window.makloonFloorFilter.search = inp ? inp.value.toLowerCase().trim() : '';
+  window.makloonFloorFilter.page = 1;
+  applyMakloonFloorFilters();
+}
+function resetMakloonFloorFilters() {
+  window.makloonFloorFilter = { stage: 'active', date: 'all', customDate: '', client: 'all', search: '', page: 1, pageSize: 25 };
+  var dEl = document.getElementById('makloonDateSelect');
+  var cEl = document.getElementById('makloonDateCustom');
+  var sEl = document.getElementById('makloonSearchInput');
+  if (dEl) dEl.value = 'all';
+  if (cEl) { cEl.value = ''; cEl.style.display = 'none'; }
+  if (sEl) sEl.value = '';
+  applyMakloonFloorFilters();
+}
+
+// ============================================================================
 // TAB 2: LEMBAR KERJA PRODUKSI OFFLINE & CUSTOM ROMBONGAN (GAMBAR REFERENSI #2)
 // ============================================================================
 
@@ -4767,14 +5062,7 @@ function loadProductionWorksheetOfflineView(container, poId) {
         '</div>' +
         '<p style="font-size:12px;color:var(--text-muted);margin:0;">Alur Kerja SPK Teknis Jahit, Galeri ACC Desain & Eksekusi Nameset Per Pemain</p>' +
       '</div>' +
-      '<div style="display:flex;align-items:center;gap:8px;">' +
-        '<button class="btn ' + (window.productionActiveTab === 'online' ? 'btn-primary' : 'btn-secondary') + ' btn-sm" onclick="switchWorksheetTab(\'online\')">' +
-          '<svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg> Tab 1: Pesanan Online' +
-        '</button>' +
-        '<button class="btn ' + (window.productionActiveTab === 'offline' ? 'btn-primary' : 'btn-secondary') + ' btn-sm" onclick="switchWorksheetTab(\'offline\')">' +
-          '<svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg> Tab 2: Pesanan Offline Custom (Aktif)' +
-        '</button>' +
-      '</div>' +
+      buildWorksheetTabsHtml_('offline') +
     '</div>' +
 
     // SUB-HEADER: INFINITE SOP RUNNING TEXT
@@ -11788,6 +12076,7 @@ function handleFloorToggleCutting(btn, orderId, nomorOrder) {
   });
   if (ord) {
     ord.cuttingDone = newActive;
+    if (window.productionActiveTab === 'makloon' && typeof applyMakloonFloorFilters === 'function') applyMakloonFloorFilters();
   }
 
   callBackend('apiToggleCuttingFlag', { orderId: orderId, cuttingDone: newActive }).then(function(res) {
@@ -11892,6 +12181,9 @@ function handleFloorToggleQC(btn, orderId, totalPcs, nomorOrder) {
     if (!ord.qc) ord.qc = {};
     ord.qc.status = newActive ? 'Lolos QC' : 'Belum QC';
     ord.qc.siapJahit = newActive ? (parseInt(totalPcs, 10) || ord.totalPcs || 0) : 0;
+    if (String(ord.tipeOrder || '').toLowerCase() === 'makloon') {
+      ord.statusOrder = newActive ? 'Selesai' : 'Siap Produksi';
+    }
     recalculateFloorKPIDynamically();
     applyFloorFilters();
   }
@@ -12430,6 +12722,7 @@ function applyOnlineWorksheetDelta(evt) {
     ord.sublim = p.sublim;
   } else if (evt.type === 'ONLINE_QC_PATCH' && p.qc) {
     ord.qc = p.qc;
+    if (p.statusOrder) ord.statusOrder = p.statusOrder;
   } else if (evt.type === 'ONLINE_SHIPPING_PATCH' && p.statusOrder) {
     ord.statusOrder = p.statusOrder;
   } else if (evt.type === 'ONLINE_ITEM_PROGRESS_PATCH') {
