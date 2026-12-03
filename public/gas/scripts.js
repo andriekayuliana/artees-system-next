@@ -14041,26 +14041,82 @@ function openCreateSuratJalanModal(modeType) {
     rowsHtml = matchingIndices.map(function(idx) {
       var ord = ready[idx];
       var custKey = String(ord.namaPelanggan || 'Tanpa Nama').trim().toLowerCase() || 'tanpa nama';
-      return '<div class="sj-ord-row" data-cust-key="' + escAttr_(custKey) + '" style="display:grid;grid-template-columns:28px 1.1fr 1.1fr 1fr 72px;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #f1f5f9;">' +
-        '<input type="checkbox" class="sj-ord-chk" data-idx="' + idx + '" id="sjChk_' + idx + '" onchange="syncSuratJalanSelectAllState()" style="width:18px;height:18px;cursor:pointer;">' +
-        '<label for="sjChk_' + idx + '" style="cursor:pointer;font-size:12px;">' +
-          '<strong>' + ord.nomorOrder + '</strong> <span style="background:#dcfce7;color:#15803d;font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;">✓ QC OK</span> ' +
-          (activeMode === 'Offline' ? '<span style="color:#dc2626;font-size:10px;font-weight:700;">DL: ' + (ord.deadline || '-') + '</span>' : '') + '<br>' +
-          '<small style="color:var(--text-muted);">' + ord.namaPelanggan + ' (Sisa: ' + ord.sisaSiapKirim + ' PCS)</small>' +
-        '</label>' +
-        '<div>' +
-          '<select id="sjModel_' + idx + '" class="select-control" style="width:100%;font-size:11px;padding:4px 6px;">' +
-            buildMasterModelOptions(ord.defaultModel) +
-          '</select>' +
+      var specLines = Array.isArray(ord.specLines) && ord.specLines.length > 0 ? ord.specLines : [{
+        specKey: 'default',
+        namaModel: ord.defaultModel || 'Jersey V-Neck Pendek',
+        material: '-',
+        lengan: ord.defaultLengan || 'Pendek',
+        ukuran: '-',
+        warnaAuto: '-',
+        jmlPcs: ord.sisaSiapKirim
+      }];
+      var partialBadge = (ord.qcReadyTotal && ord.totalPcs && ord.qcReadyTotal < ord.totalPcs)
+        ? ' <span style="background:#fef3c7;color:#b45309;font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;" title="Sebagian unit belum Sublim/QC">QC Siap ' + ord.qcReadyTotal + '/' + ord.totalPcs + '</span>'
+        : '';
+
+      if (specLines.length <= 1) {
+        var sp0 = specLines[0];
+        var specHint = [sp0.ukuran && sp0.ukuran !== '-' ? 'Size ' + sp0.ukuran : '', sp0.material && sp0.material !== '-' ? sp0.material : '', sp0.warnaAuto && sp0.warnaAuto !== '-' ? sp0.warnaAuto : ''].filter(Boolean).join(' • ');
+        return '<div class="sj-ord-row" data-display="grid" data-cust-key="' + escAttr_(custKey) + '" style="display:grid;grid-template-columns:28px 1.1fr 1.1fr 1fr 72px;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #f1f5f9;">' +
+          '<input type="checkbox" class="sj-ord-chk" data-idx="' + idx + '" id="sjChk_' + idx + '" onchange="syncSuratJalanSelectAllState()" style="width:18px;height:18px;cursor:pointer;">' +
+          '<label for="sjChk_' + idx + '" style="cursor:pointer;font-size:12px;">' +
+            '<strong>' + ord.nomorOrder + '</strong> <span style="background:#dcfce7;color:#15803d;font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;">✓ QC OK</span>' + partialBadge + ' ' +
+            (activeMode === 'Offline' ? '<span style="color:#dc2626;font-size:10px;font-weight:700;">DL: ' + (ord.deadline || '-') + '</span>' : '') + '<br>' +
+            '<small style="color:var(--text-muted);">' + ord.namaPelanggan + ' (Sisa: ' + ord.sisaSiapKirim + ' PCS)' + (specHint ? ' • ' + escAttr_(specHint) : '') + '</small>' +
+          '</label>' +
+          '<div>' +
+            '<select id="sjModel_' + idx + '" class="select-control" style="width:100%;font-size:11px;padding:4px 6px;">' +
+              buildMasterModelOptions(sp0.namaModel || ord.defaultModel) +
+            '</select>' +
+          '</div>' +
+          '<div>' +
+            '<select id="sjLengan_' + idx + '" class="select-control" style="width:100%;font-size:11px;padding:4px 6px;">' +
+              buildPricelistLenganOptions(sp0.lengan || ord.defaultLengan) +
+            '</select>' +
+          '</div>' +
+          '<div>' +
+            '<input type="number" id="sjPcs_' + idx + '" class="input-control" oninput="syncSuratJalanSelectAllState()" style="width:100%;font-size:12px;padding:4px 6px;" min="1" max="' + ord.sisaSiapKirim + '" value="' + ord.sisaSiapKirim + '">' +
+          '</div>' +
+        '</div>';
+      }
+
+      var subRowsHtml = specLines.map(function(sp, spIdx) {
+        var metaText = [
+          'Size ' + (sp.ukuran || '-'),
+          sp.material || '-',
+          sp.warnaAuto && sp.warnaAuto !== '-' ? sp.warnaAuto : ''
+        ].filter(Boolean).join(' • ');
+        return '<div style="display:grid;grid-template-columns:22px 1fr 1fr 0.9fr 66px;gap:6px;align-items:center;padding:6px 8px;background:#fff;border:1px solid #e2e8f0;border-radius:7px;margin-top:5px;">' +
+          '<input type="checkbox" class="sj-spec-chk" data-idx="' + idx + '" data-spec-idx="' + spIdx + '" id="sjSpecChk_' + idx + '_' + spIdx + '" onchange="syncSuratJalanGroupParentState(' + idx + ')" style="width:16px;height:16px;cursor:pointer;">' +
+          '<label for="sjSpecChk_' + idx + '_' + spIdx + '" style="cursor:pointer;font-size:11.5px;margin:0;line-height:1.3;">' +
+            '<strong style="color:#1e293b;">' + escAttr_(sp.ukuran || '-') + '</strong>' +
+            '<div style="font-size:10.5px;color:#64748b;">' + escAttr_(metaText) + '</div>' +
+          '</label>' +
+          '<div>' +
+            '<select id="sjModel_' + idx + '_' + spIdx + '" class="select-control" style="width:100%;font-size:11px;padding:3px 5px;">' +
+              buildMasterModelOptions(sp.namaModel || ord.defaultModel) +
+            '</select>' +
+          '</div>' +
+          '<div>' +
+            '<select id="sjLengan_' + idx + '_' + spIdx + '" class="select-control" style="width:100%;font-size:11px;padding:3px 5px;">' +
+              buildPricelistLenganOptions(sp.lengan || ord.defaultLengan) +
+            '</select>' +
+          '</div>' +
+          '<div>' +
+            '<input type="number" id="sjPcs_' + idx + '_' + spIdx + '" class="input-control" oninput="syncSuratJalanSelectAllState()" style="width:100%;font-size:11.5px;padding:3px 5px;" min="1" max="' + sp.jmlPcs + '" value="' + sp.jmlPcs + '">' +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      return '<div class="sj-ord-row" data-display="block" data-is-group="1" data-cust-key="' + escAttr_(custKey) + '" style="display:block;padding:9px 10px;border-bottom:1px solid #e2e8f0;background:#f8fafc;">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+          '<label for="sjChk_' + idx + '" style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;margin:0;">' +
+            '<input type="checkbox" class="sj-ord-chk" data-idx="' + idx + '" id="sjChk_' + idx + '" onchange="toggleSuratJalanGroupOrder(' + idx + ', this.checked)" style="width:18px;height:18px;cursor:pointer;">' +
+            '<span><strong>' + ord.nomorOrder + '</strong> <span style="background:#dcfce7;color:#15803d;font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;">✓ QC OK</span> <span style="background:#ede9fe;color:#6d28d9;font-size:9px;font-weight:800;padding:1px 6px;border-radius:4px;">GRUP: ' + specLines.length + ' Varian • ' + ord.sisaSiapKirim + ' PCS</span>' + partialBadge + ' ' +
+            (activeMode === 'Offline' ? '<span style="color:#dc2626;font-size:10px;font-weight:700;">DL: ' + (ord.deadline || '-') + '</span>' : '') + ' — <small style="color:var(--text-muted);font-weight:600;">' + ord.namaPelanggan + '</small></span>' +
+          '</label>' +
         '</div>' +
-        '<div>' +
-          '<select id="sjLengan_' + idx + '" class="select-control" style="width:100%;font-size:11px;padding:4px 6px;">' +
-            buildPricelistLenganOptions(ord.defaultLengan) +
-          '</select>' +
-        '</div>' +
-        '<div>' +
-          '<input type="number" id="sjPcs_' + idx + '" class="input-control" oninput="syncSuratJalanSelectAllState()" style="width:100%;font-size:12px;padding:4px 6px;" min="1" max="' + ord.sisaSiapKirim + '" value="' + ord.sisaSiapKirim + '">' +
-        '</div>' +
+        '<div style="padding-left:26px;margin-top:4px;">' + subRowsHtml + '</div>' +
       '</div>';
     }).join('') +
     (activeMode === 'Online'
@@ -14144,13 +14200,18 @@ function applySuratJalanCustomerFilter(val) {
     if (isOnly) show = (rowKey === targetKey);
     else if (isExclude) show = (rowKey !== targetKey);
 
-    row.style.display = show ? 'grid' : 'none';
+    row.style.display = show ? (row.getAttribute('data-display') || 'grid') : 'none';
     if (show) {
       visibleCount++;
     } else {
       // Uncheck hidden rows so filtered-out customers (e.g. Riseon) can never be accidentally sent
       var chk = row.querySelector('.sj-ord-chk');
-      if (chk) chk.checked = false;
+      if (chk) {
+        chk.checked = false;
+        chk.indeterminate = false;
+      }
+      var subChks = row.querySelectorAll('.sj-spec-chk');
+      for (var sc = 0; sc < subChks.length; sc++) subChks[sc].checked = false;
     }
   }
 
@@ -14163,12 +14224,44 @@ function applySuratJalanCustomerFilter(val) {
   syncSuratJalanSelectAllState();
 }
 
+function toggleSuratJalanGroupOrder(idx, checked) {
+  var subChks = document.querySelectorAll('.sj-spec-chk[data-idx="' + idx + '"]');
+  for (var i = 0; i < subChks.length; i++) subChks[i].checked = !!checked;
+  var parentChk = document.getElementById('sjChk_' + idx);
+  if (parentChk) {
+    parentChk.checked = !!checked;
+    parentChk.indeterminate = false;
+  }
+  syncSuratJalanSelectAllState();
+}
+
+function syncSuratJalanGroupParentState(idx) {
+  var subChks = document.querySelectorAll('.sj-spec-chk[data-idx="' + idx + '"]');
+  var total = subChks.length;
+  var checkedCount = 0;
+  for (var i = 0; i < total; i++) {
+    if (subChks[i].checked) checkedCount++;
+  }
+  var parentChk = document.getElementById('sjChk_' + idx);
+  if (parentChk) {
+    parentChk.checked = (total > 0 && checkedCount === total);
+    parentChk.indeterminate = (checkedCount > 0 && checkedCount < total);
+  }
+  syncSuratJalanSelectAllState();
+}
+
 function toggleAllSuratJalanOrders(checked) {
   var boxes = document.querySelectorAll('.sj-ord-chk');
   for (var i = 0; i < boxes.length; i++) {
     var row = boxes[i].closest ? boxes[i].closest('.sj-ord-row') : null;
     var isVisible = !row || row.style.display !== 'none';
-    boxes[i].checked = isVisible ? !!checked : false;
+    var nextVal = isVisible ? !!checked : false;
+    boxes[i].checked = nextVal;
+    boxes[i].indeterminate = false;
+    if (row) {
+      var subChks = row.querySelectorAll('.sj-spec-chk');
+      for (var sc = 0; sc < subChks.length; sc++) subChks[sc].checked = nextVal;
+    }
   }
   syncSuratJalanSelectAllState();
 }
@@ -14182,9 +14275,22 @@ function syncSuratJalanSelectAllState() {
     var row = boxes[i].closest ? boxes[i].closest('.sj-ord-row') : null;
     if (row && row.style.display === 'none') continue;
     total++;
-    if (boxes[i].checked) {
+    var idx = boxes[i].getAttribute('data-idx');
+    var subChks = document.querySelectorAll('.sj-spec-chk[data-idx="' + idx + '"]');
+    if (subChks.length > 0) {
+      var anySubChecked = false;
+      for (var sc = 0; sc < subChks.length; sc++) {
+        if (subChks[sc].checked) {
+          anySubChecked = true;
+          var spIdx = subChks[sc].getAttribute('data-spec-idx');
+          var spPcsEl = document.getElementById('sjPcs_' + idx + '_' + spIdx);
+          var spPcsVal = spPcsEl ? (parseInt(spPcsEl.value, 10) || 0) : 0;
+          if (spPcsVal > 0) totalPcs += spPcsVal;
+        }
+      }
+      if (anySubChecked) checkedCount++;
+    } else if (boxes[i].checked) {
       checkedCount++;
-      var idx = boxes[i].getAttribute('data-idx');
       var pcsEl = document.getElementById('sjPcs_' + idx);
       var pcsVal = pcsEl ? (parseInt(pcsEl.value, 10) || 0) : 0;
       if (pcsVal > 0) totalPcs += pcsVal;
@@ -14205,24 +14311,67 @@ function syncSuratJalanSelectAllState() {
 function handleSaveSuratJalanBatch(e) {
   e.preventDefault();
   var ready = (window.cachedSJData && window.cachedSJData.readyOrders) || [];
-  var chks = document.querySelectorAll('.sj-ord-chk:checked');
-  if (chks.length === 0) {
+  var boxes = document.querySelectorAll('.sj-ord-chk');
+  var lines = [];
+
+  for (var i = 0; i < boxes.length; i++) {
+    var row = boxes[i].closest ? boxes[i].closest('.sj-ord-row') : null;
+    if (row && row.style.display === 'none') continue;
+    var idx = parseInt(boxes[i].dataset.idx, 10);
+    var ord = ready[idx];
+    if (!ord) continue;
+    var specLines = Array.isArray(ord.specLines) ? ord.specLines : [];
+    var subChks = document.querySelectorAll('.sj-spec-chk[data-idx="' + idx + '"]:checked');
+
+    if (subChks.length > 0 && specLines.length > 1) {
+      subChks.forEach(function(sc) {
+        var spIdx = parseInt(sc.getAttribute('data-spec-idx'), 10);
+        var sp = specLines[spIdx] || {};
+        var mdlEl = document.getElementById('sjModel_' + idx + '_' + spIdx);
+        var lgnEl = document.getElementById('sjLengan_' + idx + '_' + spIdx);
+        var pcsEl = document.getElementById('sjPcs_' + idx + '_' + spIdx);
+        var pcs = pcsEl ? (parseInt(pcsEl.value, 10) || 0) : 0;
+        if (pcs > 0) {
+          lines.push({
+            orderId: ord.orderId,
+            nomorOrder: ord.nomorOrder,
+            namaPelanggan: ord.namaPelanggan,
+            namaModel: mdlEl ? mdlEl.value : (sp.namaModel || ord.defaultModel),
+            lengan: lgnEl ? lgnEl.value : (sp.lengan || ord.defaultLengan),
+            material: sp.material || '-',
+            ukuran: sp.ukuran || '-',
+            warna: sp.warnaAuto || '-',
+            specKey: sp.specKey || '',
+            jmlPcs: pcs
+          });
+        }
+      });
+    } else if (boxes[i].checked) {
+      var sp0 = specLines[0] || {};
+      var mdl = document.getElementById('sjModel_' + idx).value;
+      var lgn = document.getElementById('sjLengan_' + idx) ? document.getElementById('sjLengan_' + idx).value : '';
+      var pcs = parseInt(document.getElementById('sjPcs_' + idx).value, 10) || 0;
+      if (pcs > 0) {
+        lines.push({
+          orderId: ord.orderId,
+          nomorOrder: ord.nomorOrder,
+          namaPelanggan: ord.namaPelanggan,
+          namaModel: mdl,
+          lengan: lgn,
+          material: sp0.material || '-',
+          ukuran: sp0.ukuran || '-',
+          warna: sp0.warnaAuto || '-',
+          specKey: sp0.specKey || '',
+          jmlPcs: pcs
+        });
+      }
+    }
+  }
+
+  if (lines.length === 0) {
     showToast('Centang minimal 1 pesanan yang akan dikirim ke konveksi!', 'error');
     return;
   }
-
-  var lines = [];
-  chks.forEach(function(chk) {
-    var idx = parseInt(chk.dataset.idx, 10);
-    var ord = ready[idx];
-    if (!ord) return;
-    var mdl = document.getElementById('sjModel_' + idx).value;
-    var lgn = document.getElementById('sjLengan_' + idx) ? document.getElementById('sjLengan_' + idx).value : '';
-    var pcs = parseInt(document.getElementById('sjPcs_' + idx).value, 10) || 0;
-    if (pcs > 0) {
-      lines.push({ orderId: ord.orderId, nomorOrder: ord.nomorOrder, namaPelanggan: ord.namaPelanggan, namaModel: mdl, lengan: lgn, jmlPcs: pcs });
-    }
-  });
 
   var btn = document.getElementById('btnSubmitSJ');
   var sesiEl = document.getElementById('sjSesiKirim');
@@ -14548,7 +14697,24 @@ function printSuratJalan(noSJ) {
 
   var offlinePhotosHtml = '';
   if (isOffline) {
-    var specBlocks = sj.lines.map(function(ln, i) {
+    var uniqueOrderBlocks = [];
+    var seenOrderPhotoIds = {};
+    (sj.lines || []).forEach(function(ln) {
+      var oKey = ln.orderId || ln.nomorOrder || ('row-' + uniqueOrderBlocks.length);
+      if (!seenOrderPhotoIds[oKey]) {
+        seenOrderPhotoIds[oKey] = {
+          namaModel: ln.namaModel,
+          jmlKirim: Number(ln.jmlKirim) || 0,
+          deadline: ln.deadline,
+          catatanOrder: ln.catatanOrder,
+          specDetail: ln.specDetail || {}
+        };
+        uniqueOrderBlocks.push(seenOrderPhotoIds[oKey]);
+      } else {
+        seenOrderPhotoIds[oKey].jmlKirim += (Number(ln.jmlKirim) || 0);
+      }
+    });
+    var specBlocks = uniqueOrderBlocks.map(function(ln, i) {
       var sp = ln.specDetail || {};
       var ph = function(url, lbl) {
         return '<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px;text-align:center;">' +
@@ -15742,8 +15908,9 @@ function openEditSuratJalanModal(noSJ) {
   if (!sj) return;
 
   var rowsHtml = sj.lines.map(function(ln, idx) {
+    var subInfo = [ln.namaPelanggan, ln.ukuran && ln.ukuran !== '-' ? 'Size ' + ln.ukuran : '', ln.lengan && ln.lengan !== '-' ? ln.lengan : ''].filter(Boolean).join(' • ');
     return '<div style="display:grid;grid-template-columns:1.2fr 1.4fr 90px;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #f1f5f9;">' +
-      '<div style="font-size:12px;"><strong>' + ln.nomorOrder + '</strong><br><small style="color:var(--text-muted);">' + ln.namaPelanggan + '</small></div>' +
+      '<div style="font-size:12px;"><strong>' + ln.nomorOrder + '</strong><br><small style="color:var(--text-muted);">' + subInfo + '</small></div>' +
       '<div>' +
         '<select id="editSjModel_' + idx + '" class="select-control" style="width:100%;font-size:11px;padding:4px 6px;">' +
           buildMasterModelOptions(ln.namaModel) +
