@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser, SESSION_COOKIE_NAME, signSessionToken } from '@/lib/auth';
+import { GAS_ASSET_VERSION } from '@/lib/assetVersion';
 import { extractTokenAndParam, GasUser, bumpSyncDomains, SyncDomainKey } from '@/lib/gas-rpc/context';
 import { publishRealtimeEvent, ArteesRealtimeChannel } from '@/lib/realtime/ablyServer';
 import {
@@ -669,7 +670,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
       }
     }
 
-    return NextResponse.json({ result });
+    return NextResponse.json({ result }, { headers: { 'X-App-Asset-Version': GAS_ASSET_VERSION } });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     return NextResponse.json({ __rpcError: true, error: msg }, { status: 400 });

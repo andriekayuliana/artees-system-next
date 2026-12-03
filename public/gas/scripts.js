@@ -18109,7 +18109,11 @@ window._teamChatState = {
   canInitiateDmAll: false,
   messagesByRoom: {},
   unreadByRoom: {},
+  readReceipts: {},
+  lastSentReadTs: {},
   listeners: {},
+  readListeners: {},
+  readVisBound: false,
   initializedAt: 0,
   user: null,
   audioCtx: null,
@@ -18329,15 +18333,119 @@ function getVisibleTeamChatDmContacts_() {
   });
 }
 
+function getTeamChatUserKey_(user) {
+  var raw = (user && (user.userId || user.username)) || 'user';
+  return String(raw).trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function getTeamChatReadFbPath_(storeKey) {
+  var k = String(storeKey || '');
+  if (!k) return '';
+  if (k.indexOf('DM:') === 0) {
+    return 'team_chat_read/dm/' + k.slice(3);
+  }
+  return 'team_chat_read/group/' + k;
+}
+
+function getTeamChatReadInfoForMsg_(storeKey, msgTs) {
+  var st = window._teamChatState;
+  var receipts = (st.readReceipts && st.readReceipts[storeKey]) || {};
+  var myId = st.user && (st.user.userId || st.user.username);
+  var tsNum = Number(msgTs) || 0;
+  var readers = [];
+  if (tsNum > 0) {
+    Object.keys(receipts).forEach(function(uid) {
+      var rec = receipts[uid];
+      if (!rec || (rec.userId && rec.userId === myId) || uid === getTeamChatUserKey_(st.user)) return;
+      var readTs = Number(rec.ts) || 0;
+      if (readTs >= tsNum) {
+        readers.push({
+          userId: rec.userId || uid,
+          nama: rec.nama || rec.userId || uid,
+          role: rec.role || '',
+          ts: readTs
+        });
+      }
+    });
+  }
+  return readers;
+}
+
+function markTeamChatRoomRead_(storeKey) {
+  var st = window._teamChatState;
+  if (!st || !st.db || !st.user || !storeKey || !st.isOpen || st.activeRoom !== storeKey) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  var msgs = st.messagesByRoom[storeKey] || [];
+  if (msgs.length === 0) return;
+
+  var latestTs = 0;
+  for (var i = msgs.length - 1; i >= 0; i--) {
+    var t = Number(msgs[i] && msgs[i].ts) || 0;
+    if (t > latestTs) latestTs = t;
+  }
+  if (!latestTs) latestTs = Date.now();
+
+  var prevAck = Number(st.lastSentReadTs[storeKey]) || 0;
+  var myKey = getTeamChatUserKey_(st.user);
+  var existingRec = st.readReceipts[storeKey] && st.readReceipts[storeKey][myKey];
+  var existingTs = Number(existingRec && existingRec.ts) || 0;
+  if (prevAck >= latestTs || existingTs >= latestTs) return;
+
+  var readPath = getTeamChatReadFbPath_(storeKey);
+  if (!readPath) return;
+  st.lastSentReadTs[storeKey] = latestTs;
+  st.db.ref(readPath + '/' + myKey).set({
+    userId: st.user.userId || st.user.username,
+    nama: st.user.namaLengkap || st.user.username,
+    role: st.user.role || '-',
+    ts: firebase.database.ServerValue.TIMESTAMP
+  }).catch(function() {
+    st.lastSentReadTs[storeKey] = prevAck;
+  });
+}
+
+function bindTeamChatVisibilityRead_() {
+  var st = window._teamChatState;
+  if (st.readVisBound) return;
+  st.readVisBound = true;
+  var handler = function() {
+    if (document.visibilityState !== 'hidden' && st.isOpen && st.activeRoom) {
+      markTeamChatRoomRead_(st.activeRoom);
+    }
+  };
+  document.addEventListener('visibilitychange', handler);
+  window.addEventListener('focus', handler);
+}
+
+function attachTeamChatReadListener_(db, storeKey) {
+  var st = window._teamChatState;
+  var readPath = getTeamChatReadFbPath_(storeKey);
+  if (!db || !storeKey || !readPath || st.readListeners[storeKey]) return;
+  var rRef = db.ref(readPath);
+  var rHandler = rRef.on('value', function(snap) {
+    st.readReceipts[storeKey] = snap.val() || {};
+    if (st.isOpen && st.activeRoom === storeKey) {
+      renderTeamChatMessages_(true);
+    }
+  });
+  st.readListeners[storeKey] = { ref: rRef, handler: rHandler };
+}
+
 function attachTeamChatRoomListener_(db, storeKey, fbPath, toastLabel) {
   var st = window._teamChatState;
   if (!db || !storeKey || !fbPath || st.listeners[storeKey]) return;
   st.messagesByRoom[storeKey] = st.messagesByRoom[storeKey] || [];
   st.unreadByRoom[storeKey] = st.unreadByRoom[storeKey] || 0;
+  attachTeamChatReadListener_(db, storeKey);
   var ref = db.ref(fbPath).limitToLast(60);
   var initialLoadDone = false;
   var initialKeys = {};
-  ref.once('value', function() { initialLoadDone = true; });
+  ref.once('value', function() {
+    initialLoadDone = true;
+    if (st.isOpen && st.activeRoom === storeKey) {
+      markTeamChatRoomRead_(storeKey);
+    }
+  });
   var handler = ref.on('child_added', function(snap) {
     var val = snap.val();
     if (!val) return;
@@ -18366,6 +18474,7 @@ function attachTeamChatRoomListener_(db, storeKey, fbPath, toastLabel) {
       renderTeamChatShell_();
     }
     if (st.isOpen && st.activeRoom === storeKey) {
+      if (!isOwn) markTeamChatRoomRead_(storeKey);
       renderTeamChatMessages_();
     }
   });
@@ -18398,9 +18507,12 @@ function initTeamChatWidget(user) {
     st.canInitiateDmAll = (roleUp === 'OWNER' || roleUp === 'ADMIN' || roleUp === 'SUPERADMIN' || roleUp === 'ADMIN_OPERASIONAL');
     st.messagesByRoom = {};
     st.unreadByRoom = {};
+    st.readReceipts = {};
+    st.lastSentReadTs = {};
     st.initializedAt = Date.now();
     st.isOpen = false;
     bindTeamChatAudioUnlock_();
+    bindTeamChatVisibilityRead_();
 
     root.style.display = 'block';
     renderTeamChatShell_();
@@ -18438,7 +18550,18 @@ function destroyTeamChatWidget() {
       }
     });
   }
+  if (st && st.readListeners) {
+    Object.keys(st.readListeners).forEach(function(rmId) {
+      var item = st.readListeners[rmId];
+      if (item && item.ref && item.handler) {
+        try { item.ref.off('value', item.handler); } catch (e) {}
+      }
+    });
+  }
   st.listeners = {};
+  st.readListeners = {};
+  st.readReceipts = {};
+  st.lastSentReadTs = {};
   st.dmContacts = [];
   st.activeDmRoom = '';
   st.chatMode = 'group';
@@ -18572,7 +18695,10 @@ function switchTeamChatMode(mode) {
   } else {
     st.activeRoom = st.activeGroupRoom || (st.rooms[0] && st.rooms[0].id) || 'ALL';
   }
-  if (st.activeRoom) st.unreadByRoom[st.activeRoom] = 0;
+  if (st.activeRoom) {
+    st.unreadByRoom[st.activeRoom] = 0;
+    markTeamChatRoomRead_(st.activeRoom);
+  }
   renderTeamChatShell_();
   var inp = document.getElementById('teamChatInput');
   if (inp) setTimeout(function() { inp.focus(); }, 40);
@@ -18584,7 +18710,10 @@ function toggleTeamChatBox(forceState) {
   var panel = document.getElementById('teamChatPanel');
   if (panel) panel.style.display = st.isOpen ? 'flex' : 'none';
   if (st.isOpen) {
-    if (st.activeRoom) st.unreadByRoom[st.activeRoom] = 0;
+    if (st.activeRoom) {
+      st.unreadByRoom[st.activeRoom] = 0;
+      markTeamChatRoomRead_(st.activeRoom);
+    }
     updateTeamChatBadges_();
     renderTeamChatMessages_();
     var inp = document.getElementById('teamChatInput');
@@ -18603,6 +18732,7 @@ function switchTeamChatRoom(roomId) {
     st.activeGroupRoom = roomId;
   }
   st.unreadByRoom[roomId] = 0;
+  markTeamChatRoomRead_(roomId);
   renderTeamChatShell_();
 }
 
@@ -18754,10 +18884,13 @@ function openTeamChatImageModal(msgKey) {
   );
 }
 
-function renderTeamChatMessages_() {
+function renderTeamChatMessages_(preserveScroll) {
   var box = document.getElementById('teamChatMessagesBox');
   var st = window._teamChatState;
   if (!box) return;
+  var wasNearBottom = !preserveScroll || (box.scrollHeight - box.scrollTop - box.clientHeight < 48);
+  var prevScrollTop = box.scrollTop;
+
   var msgs = st.messagesByRoom[st.activeRoom] || [];
   if (msgs.length === 0) {
     if (String(st.activeRoom || '').indexOf('DM:') === 0) {
@@ -18769,24 +18902,48 @@ function renderTeamChatMessages_() {
     }
     return;
   }
+  var isDmRoom = String(st.activeRoom || '').indexOf('DM:') === 0;
   box.innerHTML = msgs.map(function(m) {
-    var isOwn = m.userId && st.user && m.userId === st.user.userId;
+    var isOwn = m.userId && st.user && (m.userId === st.user.userId || m.userId === st.user.username);
     var dt = m.ts ? new Date(m.ts) : new Date();
     var hh = String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
     var imgHtml = m.image
       ? '<img src="' + m.image + '" onclick="openTeamChatImageModal(\'' + String(m._key || '').replace(/'/g, "\\'") + '\')" title="Klik untuk perbesar" style="display:block;max-width:100%;max-height:190px;border-radius:8px;margin-bottom:' + (m.text ? '6px' : '2px') + ';cursor:pointer;object-fit:cover;">'
       : '';
+
+    var receiptHtml = '';
+    if (isOwn) {
+      var readers = getTeamChatReadInfoForMsg_(st.activeRoom, m.ts);
+      if (readers.length > 0) {
+        var readerNames = readers.map(function(r) {
+          var rDt = new Date(r.ts);
+          var rHh = String(rDt.getHours()).padStart(2, '0') + ':' + String(rDt.getMinutes()).padStart(2, '0');
+          return String(r.nama || 'Tim') + (r.role ? ' (' + r.role + ')' : '') + ' • ' + rHh;
+        }).join(', ');
+        var extraTag = isDmRoom
+          ? ''
+          : (' <span style="font-size:8.5px;color:#bae6fd;font-weight:700;">' + (readers.length === 1 ? escExcelHtml_(String(readers[0].nama || '').split(' ')[0]) : readers.length) + '</span>');
+        receiptHtml = ' <span title="Dibaca: ' + escExcelHtml_(readerNames) + '" style="color:#38bdf8;font-weight:900;font-size:10px;letter-spacing:-1px;margin-left:2px;">✓✓</span>' + extraTag;
+      } else {
+        receiptHtml = ' <span title="Terkirim (belum dibuka penerima)" style="color:rgba(255,255,255,0.65);font-weight:700;font-size:10px;letter-spacing:-1px;margin-left:2px;">✓✓</span>';
+      }
+    }
+
     return '<div style="display:flex;flex-direction:column;align-items:' + (isOwn ? 'flex-end' : 'flex-start') + ';">' +
       (!isOwn ? '<div style="font-size:10px;color:#64748b;margin:0 4px 2px;"><strong>' + String(m.nama || 'Tim').replace(/</g, '&lt;') + '</strong> • <span style="color:#4f46e5;font-weight:700;">' + String(m.role || '').replace(/</g, '&lt;') + '</span></div>' : '') +
       '<div style="max-width:84%;padding:8px 11px;border-radius:12px;font-size:12px;line-height:1.4;word-break:break-word;' +
         (isOwn ? (st.chatMode === 'dm' ? 'background:#0f766e;color:#fff;border-bottom-right-radius:4px;' : 'background:#4f46e5;color:#fff;border-bottom-right-radius:4px;') : 'background:#ffffff;color:#0f172a;border:1px solid #e2e8f0;border-bottom-left-radius:4px;') + '">' +
         imgHtml +
         (m.text ? '<div>' + formatChatMessageText_(m.text) + '</div>' : '') +
-        '<div style="font-size:9px;margin-top:3px;text-align:right;opacity:0.75;">' + hh + '</div>' +
+        '<div style="font-size:9px;margin-top:3px;text-align:right;opacity:0.95;display:flex;justify-content:flex-end;align-items:center;gap:2px;"><span style="opacity:0.75;">' + hh + '</span>' + receiptHtml + '</div>' +
       '</div>' +
     '</div>';
   }).join('');
-  box.scrollTop = box.scrollHeight;
+  if (wasNearBottom) {
+    box.scrollTop = box.scrollHeight;
+  } else {
+    box.scrollTop = prevScrollTop;
+  }
 }
 
 function sendTeamChatMessage(e) {

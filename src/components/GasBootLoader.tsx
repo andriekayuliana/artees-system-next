@@ -35,6 +35,8 @@ function loadScriptSequential(urls: string[], index = 0) {
 export default function GasBootLoader({ initialTab }: { initialTab?: string }) {
   useEffect(() => {
     window.__INITIAL_GAS_TAB__ = initialTab || '';
+    (window as unknown as { __GAS_CLIENT_VERSION__?: string }).__GAS_CLIENT_VERSION__ =
+      (window as unknown as { __GAS_CLIENT_VERSION__?: string }).__GAS_CLIENT_VERSION__ || GAS_ASSET_VERSION;
     if (window.__GAS_BOOT_STARTED__) {
       const w = window as unknown as { switchTab?: (t: string) => void; appState?: { token?: string } };
       if (initialTab && w.appState?.token && typeof w.switchTab === 'function') {

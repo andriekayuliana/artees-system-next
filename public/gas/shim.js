@@ -12,6 +12,18 @@
       body: JSON.stringify({ args: args })
     })
       .then(function (resp) {
+        var srvVer = resp.headers && resp.headers.get ? resp.headers.get('X-App-Asset-Version') : '';
+        var cliVer = window.__GAS_CLIENT_VERSION__ || '';
+        if (srvVer && cliVer && srvVer !== cliVer && !window.__GAS_UPDATE_BANNER_SHOWN__) {
+          window.__GAS_UPDATE_BANNER_SHOWN__ = true;
+          try {
+            var bar = document.createElement('div');
+            bar.id = 'arteesUpdateNoticeBar';
+            bar.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#1e293b;color:#fff;padding:8px 14px;border-radius:999px;font-size:12px;font-weight:700;display:flex;align-items:center;gap:10px;box-shadow:0 10px 25px rgba(0,0,0,0.25);';
+            bar.innerHTML = '<span>🔄 Ada update sistem terbaru</span><button type="button" onclick="window.location.reload()" style="background:#38bdf8;color:#0f172a;border:none;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:800;cursor:pointer;">Muat Ulang Sekarang</button>';
+            document.body.appendChild(bar);
+          } catch (_e2) {}
+        }
         return resp.text().then(function (txt) {
           var parsed = null;
           try {
