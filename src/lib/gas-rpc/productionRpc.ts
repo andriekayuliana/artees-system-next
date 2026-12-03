@@ -3079,12 +3079,34 @@ export async function handleGetProductionDashboard(_filters: any, token?: string
   const todayStr = formatWibDateOnly();
   const soonCutoff = formatWibDateOnly(new Date(Date.now() + 2 * 86400000));
 
-  const [wsRes, invRows, todayFloorStats, todayChecklistSummary] = await Promise.all([
+  const [wsRes, invRows, todayFloorStats, todayChecklistSummary, activeNamesetRows] = await Promise.all([
     handleGetProductionWorksheet(token, cookieUser),
     prisma.inventoryItem.findMany({ where: { NOT: { status: 'Dihapus' } }, orderBy: { stok: 'asc' } }),
     computeTodayFloorStats_(todayStr),
     getTodayDailyChecklistSummary(),
+    prisma.orderNameset.findMany({
+      where: {
+        order: {
+          isDeleted: false,
+          statusOrder: { notIn: ['Dibatalkan', 'Selesai', 'Dikirim', 'Retur'] },
+        },
+      },
+      select: { orderId: true, keterangan: true },
+    }),
   ]);
+
+  const nsStatsByOrder: Record<string, { total: number; sub: number; qc: number; pack: number }> = {};
+  for (const ns of activeNamesetRows) {
+    if (!nsStatsByOrder[ns.orderId]) {
+      nsStatsByOrder[ns.orderId] = { total: 0, sub: 0, qc: 0, pack: 0 };
+    }
+    const entry = nsStatsByOrder[ns.orderId];
+    entry.total++;
+    const ket = String(ns.keterangan || '');
+    if (ket.includes('[S:OK]')) entry.sub++;
+    if (ket.includes('[Q:OK]')) entry.qc++;
+    if (ket.includes('[P:OK]')) entry.pack++;
+  }
 
   const wsOrders: any[] = Array.isArray((wsRes as any)?.orders) ? (wsRes as any).orders : [];
   let aktifOrders = 0;
@@ -3100,10 +3122,61 @@ export async function handleGetProductionDashboard(_filters: any, token?: string
 
   const priorityQueue: any[] = [];
   for (const ord of wsOrders) {
-    const st = String(ord.statusOrder || '').toLowerCase();
-    if (st === 'selesai' || st === 'dibatalkan' || st === 'retur' || st === 'terkirim') continue;
-    aktifOrders++;
+    const st = String(ord.statusOrder || '').trim().toLowerCase();
+    if (st === 'selesai' || st === 'dibatalkan' || st === 'retur' || st === 'terkirim' || st === 'dikirim') continue;
+
     const pcs = Number(ord.totalPcs) || 0;
+    const tipeL = String(ord.tipeOrder || 'Online').toLowerCase();
+    const isOffline = tipeL === 'offline';
+    const isMakloon = tipeL === 'makloon' || String(ord.jenisPesanan || '').toLowerCase().includes('maklun');
+    const isOnline = !isOffline && !isMakloon;
+
+    const items: any[] = Array.isArray(ord.allItems)
+      ? ord.allItems
+      : Array.isArray(ord.items)
+        ? ord.items
+        : [];
+    let sublimDone = 0;
+    let qcDone = 0;
+    let packingDone = 0;
+    let desainOkCount = 0;
+
+    const nsStat = nsStatsByOrder[ord.orderId];
+    if (isOffline && nsStat && nsStat.total > 0) {
+      sublimDone = Math.min(pcs, nsStat.sub);
+      qcDone = Math.min(pcs, nsStat.qc);
+      packingDone = Math.min(pcs, nsStat.pack);
+    } else {
+      for (const it of items) {
+        const itPcs = Number(it.totalPcs) || 1;
+        const units = Array.isArray(it.unitStates) ? it.unitStates : [];
+        if (units.length > 0) {
+          for (const u of units) {
+            if (u?.desainSent) desainOkCount++;
+            if (u?.stageProgress?.sublim) sublimDone++;
+            if (u?.stageProgress?.qc) qcDone++;
+            if (u?.stageProgress?.packing) packingDone++;
+          }
+        } else {
+          if (it?.desainSent || ord.desainSent) desainOkCount += itPcs;
+          if (it?.stageProgress?.sublim) sublimDone += itPcs;
+          if (it?.stageProgress?.qc) qcDone += itPcs;
+          if (it?.stageProgress?.packing) packingDone += itPcs;
+        }
+      }
+      if (ord.sublim?.status === 'Selesai' && sublimDone < pcs) {
+        sublimDone = pcs;
+      }
+      const qcReadyCap = Math.min(pcs, Math.max(0, Number(ord.qc?.siapJahit) || 0));
+      if (qcReadyCap > qcDone) {
+        qcDone = qcReadyCap;
+      }
+    }
+
+    // Sinkron dengan Lembar Kerja: jika semua unit sudah packing selesai, tidak dihitung antrean aktif/terlambat
+    if (pcs > 0 && packingDone >= pcs) continue;
+
+    aktifOrders++;
     aktifPcs += pcs;
 
     const dlRaw = String(ord.deadline || '').trim().slice(0, 10);
@@ -3122,30 +3195,12 @@ export async function handleGetProductionDashboard(_filters: any, token?: string
       }
     }
 
-    const items: any[] = Array.isArray(ord.items) ? ord.items : [];
-    let sublimDone = 0;
-    let qcDone = 0;
-    let packingDone = 0;
-    let desainOkCount = 0;
-    for (const it of items) {
-      const itPcs = Number(it.totalPcs) || 1;
-      if (it.desainSent || ord.desainSent) desainOkCount += itPcs;
-      const units = Array.isArray(it.unitStates) ? it.unitStates : [];
-      if (units.length > 0) {
-        for (const u of units) {
-          if (u?.stageProgress?.sublim) sublimDone++;
-          if (u?.stageProgress?.qc) qcDone++;
-          if (u?.stageProgress?.packing) packingDone++;
-        }
-      } else {
-        if (it?.stageProgress?.sublim) sublimDone += itPcs;
-        if (it?.stageProgress?.qc) qcDone += itPcs;
-        if (it?.stageProgress?.packing) packingDone += itPcs;
-      }
-    }
-    const isDesainOk = Boolean(ord.desainSent || (pcs > 0 && desainOkCount >= pcs));
+    const isDesainOk = !isOnline || Boolean(ord.desainSent || (pcs > 0 && desainOkCount >= pcs));
     const isCuttingOk = Boolean(ord.cuttingDone);
-    if (!isDesainOk) belumDesainPcs += pcs;
+    if (isOnline) {
+      const remDesain = ord.desainSent ? 0 : Math.max(0, pcs - desainOkCount);
+      belumDesainPcs += remDesain;
+    }
     const remSublim = Math.max(0, pcs - sublimDone);
     const remQc = Math.max(0, pcs - qcDone);
     const remPack = Math.max(0, pcs - packingDone);
@@ -3155,9 +3210,9 @@ export async function handleGetProductionDashboard(_filters: any, token?: string
     belumPackingPcs += remPack;
 
     let currentStage = 'packing';
-    if (!isDesainOk && String(ord.tipeOrder || '').toLowerCase() !== 'offline') currentStage = 'desain';
+    if (!isDesainOk && isOnline) currentStage = 'desain';
     else if (remSublim > 0) currentStage = 'sublim';
-    else if (!isCuttingOk && String(ord.tipeOrder || '').toLowerCase() !== 'makloon') currentStage = 'cutting';
+    else if (!isCuttingOk && !isMakloon) currentStage = 'cutting';
     else if (remQc > 0) currentStage = 'qc';
     else if (remPack > 0) currentStage = 'packing';
 
@@ -3226,7 +3281,7 @@ export async function handleGetProductionDashboard(_filters: any, token?: string
     todayFloorStats,
     todayChecklistSummary,
     lowStockItems,
-    priorityQueue: priorityQueue.slice(0, 120),
+    priorityQueue: priorityQueue.slice(0, 500),
   };
 }
 
