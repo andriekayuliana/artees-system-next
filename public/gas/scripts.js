@@ -9191,32 +9191,23 @@ function renderHRTablesFromCache() {
   if (typeof updatePricelistSimulator === 'function') updatePricelistSimulator();
 }
 
-function calcAdminOvertimeHoursClient_(jamMasuk, jamPulang, status, ruleMode) {
+function calcAdminOvertimeHoursClient_(jamMasuk, jamPulang, status) {
   if (status !== 'Hadir' && status !== 'Terlambat') return 0;
   var mIn = String(jamMasuk || '').trim().match(/^(\d{1,2}):(\d{2})/);
   var mOut = String(jamPulang || '').trim().match(/^(\d{1,2}):(\d{2})/);
   if (!mIn || !mOut) return 0;
   var tIn = parseInt(mIn[1], 10) * 60 + parseInt(mIn[2], 10);
   var tOut = parseInt(mOut[1], 10) * 60 + parseInt(mOut[2], 10);
-  if (tOut <= tIn) return 0;
-  var extraMin = Math.max(0, (tOut - tIn) - 540); // > 8 jam kerja efektif + 1 jam istirahat
+  var effectiveIn = Math.max(tIn, 480); // Absen masuk < 08:00 otomatis dibaca 08:00
+  if (tOut <= effectiveIn) return 0;
+  var extraMin = Math.max(0, (tOut - effectiveIn) - 540); // > 8 jam kerja efektif + 1 jam istirahat
   if (extraMin <= 0) return 0;
-  if (ruleMode === 'plus30_1h') {
-    if (extraMin < 30) return 0;
-    return 0.5 + Math.floor(extraMin / 30) * 0.5;
-  }
-  if (ruleMode === 'half_floor') {
-    if (extraMin < 30) return 0;
-    return Math.floor(extraMin / 30) * 0.5;
-  }
   return Math.round((extraMin / 60) * 100) / 100;
 }
 
 function recalcAdminAbsensiRowLembur_(idx, forceAuto) {
   var chkEl = document.getElementById('admAbsAutoLembur');
   var isAuto = chkEl ? chkEl.checked : true;
-  var ruleEl = document.getElementById('admAbsLemburRule');
-  var ruleMode = ruleEl ? ruleEl.value : 'decimal';
   var stEl = document.getElementById('admAbsSt_' + idx);
   var jInEl = document.getElementById('admAbsIn_' + idx);
   var jOutEl = document.getElementById('admAbsOut_' + idx);
@@ -9242,8 +9233,7 @@ function recalcAdminAbsensiRowLembur_(idx, forceAuto) {
     var calcJ = calcAdminOvertimeHoursClient_(
       jInEl ? jInEl.value : '08:00',
       jOutEl ? jOutEl.value : '17:00',
-      stEl ? stEl.value : 'Hadir',
-      ruleMode
+      stEl ? stEl.value : 'Hadir'
     );
     lmbJamEl.value = String(calcJ);
   }
@@ -9323,10 +9313,8 @@ function openAdminAbsensiModal() {
     return;
   }
 
-  var savedRule = 'decimal';
   var savedTarif = 13000;
   try {
-    savedRule = localStorage.getItem('artees_hr_lmb_rule') || 'decimal';
     var tr = parseFloat(localStorage.getItem('artees_hr_def_lmb_tarif') || '13000');
     if (tr > 0) savedTarif = tr;
   } catch (e) {}
@@ -9378,11 +9366,7 @@ function openAdminAbsensiModal() {
               '<span>⏰ Auto Catat Lembur (jika &gt; 8 jam kerja efektif)</span>' +
             '</label>' +
             '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-              '<select id="admAbsLemburRule" class="select-control" style="font-size:11.5px;padding:4px 8px;" onchange="try{localStorage.setItem(\'artees_hr_lmb_rule\',this.value);}catch(e){}recalcAllAdminAbsensiLembur_(' + emps.length + ', true)">' +
-                '<option value="decimal"' + (savedRule === 'decimal' ? ' selected' : '') + '>Desimal Menit Aktual (10m = 0.17j)</option>' +
-                '<option value="plus30_1h"' + (savedRule === 'plus30_1h' ? ' selected' : '') + '>Mulai 1 Jam di +30m (17:30=1j, 18:00=1.5j)</option>' +
-                '<option value="half_floor"' + (savedRule === 'half_floor' ? ' selected' : '') + '>Kelipatan 0.5 Jam (17:30=0.5j, 18:00=1j)</option>' +
-              '</select>' +
+              '<span style="font-size:11px;font-weight:700;background:#ffedd5;color:#9a3412;border:1px solid #fdba74;border-radius:6px;padding:4px 8px;">Desimal Menit Aktual (Masuk &lt;08:00 = 08:00)</span>' +
               '<div style="display:flex;align-items:center;gap:4px;">' +
                 '<span style="font-size:11px;font-weight:700;color:#9a3412;">Tarif/Jam:</span>' +
                 '<input type="number" id="admAbsDefTarif" step="500" min="0" value="' + savedTarif + '" class="input-control" style="width:82px;font-size:12px;padding:4px 6px;font-weight:700;">' +
@@ -9423,10 +9407,9 @@ function handleSaveAdminAbsensiBatch(e, count) {
   var btn = document.getElementById('btnSaveAdminAbsensi');
   var tanggal = document.getElementById('admAbsTanggal').value;
   var autoLembur = document.getElementById('admAbsAutoLembur') ? document.getElementById('admAbsAutoLembur').checked : true;
-  var lemburRule = document.getElementById('admAbsLemburRule') ? document.getElementById('admAbsLemburRule').value : 'decimal';
+  var lemburRule = 'decimal';
   var defaultLemburTarif = document.getElementById('admAbsDefTarif') ? (parseFloat(document.getElementById('admAbsDefTarif').value) || 13000) : 13000;
   try {
-    localStorage.setItem('artees_hr_lmb_rule', lemburRule);
     localStorage.setItem('artees_hr_def_lmb_tarif', String(defaultLemburTarif));
   } catch (err) {}
 

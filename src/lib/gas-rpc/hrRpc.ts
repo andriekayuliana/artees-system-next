@@ -449,6 +449,7 @@ function parseTimeMinutes_(rawTime?: string | null): number | null {
 /**
  * Calculates overtime hours ONLY when total workshop duration exceeds
  * 8 effective work hours + 1 hour break (540 minutes total span, e.g. 08:00-17:00 = 0).
+ * Clock-ins earlier than 08:00 are clamped to 08:00 (early arrival does not inflate overtime).
  */
 function calcOvertimeHoursFromAttendance(
   jamMasuk: string,
@@ -457,9 +458,12 @@ function calcOvertimeHoursFromAttendance(
 ): number {
   const inMin = parseTimeMinutes_(jamMasuk);
   const outMin = parseTimeMinutes_(jamPulang);
-  if (inMin === null || outMin === null || outMin <= inMin) return 0;
-  const EFFECTIVE_SHIFT_SPAN_MIN = 9 * 60; // 8 jam kerja efektif + 1 jam istirahat
-  const extraMin = Math.max(0, outMin - inMin - EFFECTIVE_SHIFT_SPAN_MIN);
+  if (inMin === null || outMin === null) return 0;
+  const WORK_START_MIN = 8 * 60; // 08:00 WIB
+  const effectiveInMin = Math.max(inMin, WORK_START_MIN);
+  if (outMin <= effectiveInMin) return 0;
+  const EFFECTIVE_SHIFT_SPAN_MIN = 9 * 60; // 8 jam kerja efektif + 1 jam istirahat (540 menit)
+  const extraMin = Math.max(0, outMin - effectiveInMin - EFFECTIVE_SHIFT_SPAN_MIN);
   if (extraMin <= 0) return 0;
 
   if (ruleMode === 'plus30_1h') {
