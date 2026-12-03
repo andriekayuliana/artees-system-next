@@ -126,6 +126,7 @@ import {
   handleAbsenPulang,
   handleGetAbsensiHistory,
   handleRecordLembur,
+  handleUpdateLembur,
   handleAjukanKasbon,
   handleProsesKasbon,
   handleLunasiKasbon,
@@ -221,6 +222,7 @@ const MUTATION_DOMAIN_MAP: Record<string, SyncDomainKey[]> = {
   apiAbsenMasuk: ['hrd'],
   apiAbsenPulang: ['hrd'],
   apiRecordLembur: ['hrd'],
+  apiUpdateLembur: ['hrd'],
   apiAjukanKasbon: ['hrd', 'finance'],
   apiProsesKasbon: ['hrd', 'finance'],
   apiLunasiKasbon: ['hrd', 'finance'],
@@ -625,6 +627,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         break;
       case 'apiRecordLembur':
         result = await handleRecordLembur(param, token, cookieUser);
+        break;
+      case 'apiUpdateLembur':
+        result = await handleUpdateLembur(param, token, cookieUser);
         break;
       case 'apiAjukanKasbon':
         result = await handleAjukanKasbon(param, token, cookieUser);

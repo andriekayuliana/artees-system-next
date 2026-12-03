@@ -8789,7 +8789,6 @@ function loadHRDView(container, silent) {
           '</select>' +
           '<input type="text" class="input-control" placeholder="Cari karyawan / catatan..." value="' + (st.search || '').replace(/"/g, '&quot;') + '" oninput="onHRFilterChange(\'search\', this.value)" style="width:170px;">' +
           (isPriv ? '<button class="btn btn-primary" onclick="openAdminAbsensiModal()">📝 Input Absensi Harian</button>' : '') +
-          (isPriv ? '<button class="btn btn-secondary" onclick="openLemburModal()">⏰ Catat Lembur</button>' : '') +
           '<button class="btn btn-secondary" onclick="openKasbonModal()">💵 Ajukan Kasbon</button>' +
           (isPriv ? '<button class="btn btn-secondary" onclick="openKaryawanModal()">👥 + Karyawan</button>' : '') +
           (isPriv ? '<button class="btn btn-secondary" onclick="openCicilanModal()">🛍️ + Cicilan</button>' : '') +
@@ -9082,9 +9081,11 @@ function renderHRTablesFromCache() {
       box.innerHTML = '<p style="padding:24px;color:var(--text-muted);">Belum ada catatan lembur pada periode ini.</p>';
       return;
     }
-    var lHtml = '<table class="data-table"><thead><tr><th>Tanggal</th><th>Karyawan</th><th>Durasi</th><th>Tarif/Jam</th><th>Total Upah</th><th>Instruksi</th><th>Status</th></tr></thead><tbody>' +
+    var lHtml = '<table class="data-table"><thead><tr><th>Tanggal</th><th>Karyawan</th><th>Durasi</th><th>Tarif/Jam</th><th>Total Upah</th><th>Instruksi</th><th>Status</th>' + (res.isPrivileged ? '<th>Aksi</th>' : '') + '</tr></thead><tbody>' +
       lems.map(function(l) {
-        return '<tr><td>' + l.tanggal + '</td><td><strong>' + l.namaKaryawan + '</strong></td><td>' + l.jumlahJam + ' Jam</td><td>Rp ' + l.tarif.toLocaleString('id-ID') + '</td><td><strong>Rp ' + l.totalNominal.toLocaleString('id-ID') + '</strong></td><td style="font-size:12px;">' + l.instruksi + '</td><td><span class="status-pill ' + (l.statusBayar === 'Dibayar' ? 'success' : 'neutral') + '">' + l.statusBayar + '</span></td></tr>';
+        return '<tr><td>' + l.tanggal + '</td><td><strong>' + l.namaKaryawan + '</strong></td><td>' + l.jumlahJam + ' Jam</td><td>Rp ' + l.tarif.toLocaleString('id-ID') + '</td><td><strong>Rp ' + l.totalNominal.toLocaleString('id-ID') + '</strong></td><td style="font-size:12px;">' + l.instruksi + '</td><td><span class="status-pill ' + (l.statusBayar === 'Dibayar' ? 'success' : 'neutral') + '">' + l.statusBayar + '</span></td>' +
+          (res.isPrivileged ? '<td><button class="btn btn-secondary btn-sm" onclick="openEditLemburModal(\'' + l.lemburId + '\')">✏️ Edit</button></td>' : '') +
+          '</tr>';
       }).join('') + '</tbody></table>';
     box.innerHTML = lHtml;
     return;
@@ -9951,6 +9952,85 @@ function handleSaveLembur(e) {
     instruksiOwner: document.getElementById('lmbKet').value
   };
   callBackend('apiRecordLembur', payload, btn).then(function(res) {
+    showToast(res.message, 'success');
+    closeModal();
+    loadHRDView(document.getElementById('viewContainer'));
+  });
+}
+
+function recalcEditLemburPreview_() {
+  var jamEl = document.getElementById('editLmbJam');
+  var tarifEl = document.getElementById('editLmbTarif');
+  var previewEl = document.getElementById('editLmbTotalPreview');
+  if (!jamEl || !tarifEl || !previewEl) return;
+  var jam = parseFloat(jamEl.value) || 0;
+  var tarif = parseFloat(tarifEl.value) || 0;
+  var total = Math.round(jam * tarif);
+  previewEl.textContent = 'Rp ' + total.toLocaleString('id-ID');
+}
+
+function openEditLemburModal(lemburId) {
+  var list = (window.cachedHRDashboard && window.cachedHRDashboard.lemburList) || [];
+  var item = list.find(function(l) { return l.lemburId === lemburId; });
+  if (!item) {
+    showToast('Data lembur tidak ditemukan.', 'warning');
+    return;
+  }
+  var escKet = String(item.instruksi || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  var escNama = String(item.namaKaryawan || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  var initTotal = Math.round((parseFloat(item.jumlahJam) || 0) * (parseFloat(item.tarif) || 0));
+
+  var content =
+    '<div class="modal-card" style="max-width:460px;">' +
+      '<div class="modal-header">' +
+        '<h3>✏️ Edit Data Lembur</h3>' +
+        '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
+      '</div>' +
+      '<div class="modal-body">' +
+        '<form onsubmit="handleSaveEditLembur(event)">' +
+          '<input type="hidden" id="editLmbId" value="' + item.lemburId + '">' +
+          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;margin-bottom:12px;">' +
+            '<div style="font-weight:700;font-size:13px;">' + escNama + '</div>' +
+            '<div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">Tanggal: ' + item.tanggal + '</div>' +
+          '</div>' +
+          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Durasi Lembur (Jam) *</label>' +
+              '<input type="number" id="editLmbJam" class="input-control" style="width:100%;" step="0.01" min="0" value="' + item.jumlahJam + '" oninput="recalcEditLemburPreview_()" required>' +
+            '</div>' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Tarif / Jam (Rp) *</label>' +
+              '<input type="number" id="editLmbTarif" class="input-control" style="width:100%;" step="500" min="0" value="' + item.tarif + '" oninput="recalcEditLemburPreview_()" required>' +
+            '</div>' +
+          '</div>' +
+          '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:8px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">' +
+            '<span style="font-size:12px;font-weight:600;color:#166534;">Total Upah Lembur:</span>' +
+            '<strong id="editLmbTotalPreview" style="font-size:14px;color:#15803d;">Rp ' + initTotal.toLocaleString('id-ID') + '</strong>' +
+          '</div>' +
+          '<div style="margin-bottom:12px;">' +
+            '<label style="font-size:12px;font-weight:600;">Instruksi / Keterangan</label>' +
+            '<input type="text" id="editLmbKet" class="input-control" style="width:100%;" value="' + escKet + '">' +
+          '</div>' +
+          '<div class="modal-footer" style="padding:12px 0 0 0;background:transparent;">' +
+            '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
+            '<button type="submit" class="btn btn-primary" id="btnSaveEditLembur">Simpan Perubahan</button>' +
+          '</div>' +
+        '</form>' +
+      '</div>' +
+    '</div>';
+  openModal(content);
+}
+
+function handleSaveEditLembur(e) {
+  e.preventDefault();
+  var btn = document.getElementById('btnSaveEditLembur');
+  var payload = {
+    lemburId: document.getElementById('editLmbId').value,
+    jumlahJam: document.getElementById('editLmbJam').value,
+    tarifPerJam: document.getElementById('editLmbTarif').value,
+    instruksi: document.getElementById('editLmbKet').value
+  };
+  callBackend('apiUpdateLembur', payload, btn).then(function(res) {
     showToast(res.message, 'success');
     closeModal();
     loadHRDView(document.getElementById('viewContainer'));
@@ -13069,7 +13149,7 @@ var TAB_MUTATION_FN_MAP = {
   finance: ['apiRecordBiaya', 'apiDeleteBiaya', 'apiSavePayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiLunasiPO', 'apiBayarInvoiceJahit', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice', 'apiProsesKasbon', 'apiLunasiKasbon', 'apiMarkSlipGajiLunas', 'apiBayarCicilan', 'apiSaveOrder', 'apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO'],
   invoices: ['apiSaveOrder', 'apiSavePayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiCreateSuratJalanBatch', 'apiUpdateSuratJalanBatch', 'apiDeleteSuratJalanBatch', 'apiTerimaSuratJalan', 'apiBayarInvoiceJahit', 'apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO', 'apiLunasiPO', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice'],
   hpp: ['apiSaveHPP', 'apiDeleteHPP', 'apiSavePricelistRule', 'apiDeletePricelistRule', 'apiSaveMasterModel', 'apiDeleteMasterModel'],
-  hrd: ['apiAbsenMasuk', 'apiAbsenPulang', 'apiRecordLembur', 'apiAjukanKasbon', 'apiProsesKasbon', 'apiLunasiKasbon', 'apiSaveAdminAbsensiBatch', 'apiDeleteAbsensi', 'apiSaveKaryawan', 'apiDeleteKaryawan', 'apiSaveSlipGaji', 'apiMarkSlipGajiLunas', 'apiDeleteSlipGaji', 'apiSaveCicilan', 'apiBayarCicilan', 'apiDeleteCicilan'],
+  hrd: ['apiAbsenMasuk', 'apiAbsenPulang', 'apiRecordLembur', 'apiUpdateLembur', 'apiAjukanKasbon', 'apiProsesKasbon', 'apiLunasiKasbon', 'apiSaveAdminAbsensiBatch', 'apiDeleteAbsensi', 'apiSaveKaryawan', 'apiDeleteKaryawan', 'apiSaveSlipGaji', 'apiMarkSlipGajiLunas', 'apiDeleteSlipGaji', 'apiSaveCicilan', 'apiBayarCicilan', 'apiDeleteCicilan'],
   customers: ['apiSaveCustomer', 'apiDeleteCustomer', 'apiSaveOrder', 'apiSavePayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment'],
   pricelist: ['apiSavePricelistRule', 'apiDeletePricelistRule', 'apiSaveMasterModel', 'apiDeleteMasterModel'],
   report: ['apiSaveOrder', 'apiSavePayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiRecordBiaya', 'apiDeleteBiaya', 'apiSaveRejectReport', 'apiDeleteRejectReport', 'apiCreateSuratJalanBatch', 'apiTerimaSuratJalan', 'apiBayarInvoiceJahit', 'apiLunasiPO']

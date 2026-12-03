@@ -130,6 +130,55 @@ export async function handleRecordLembur(payload: any, token?: string | null, co
   return { success: true, message: `Catatan lembur ${jmlJam} jam (Rp ${total.toLocaleString('id-ID')}) berhasil disimpan!` };
 }
 
+export async function handleUpdateLembur(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role) && user.role !== 'HRD') {
+    throw new Error('Akses ditolak: Hanya Admin/Owner/HRD yang dapat mengedit data lembur.');
+  }
+  const lemburId = String(payload?.lemburId || '').trim();
+  if (!lemburId) throw new Error('ID data lembur tidak valid.');
+  const existing = await prisma.lembur.findUnique({ where: { id: lemburId } });
+  if (!existing) throw new Error('Data lembur tidak ditemukan.');
+
+  const parsedJam = parseFloat(payload.jumlahJam);
+  const parsedTarif = parseFloat(payload.tarifPerJam);
+  if (isNaN(parsedJam) || parsedJam < 0) throw new Error('Durasi lembur tidak valid.');
+  if (isNaN(parsedTarif) || parsedTarif < 0) throw new Error('Tarif per jam tidak valid.');
+
+  const jmlJam = Math.round(parsedJam * 100) / 100;
+  const tarif = Math.round(parsedTarif);
+  const total = Math.round(jmlJam * tarif);
+  const instruksi =
+    payload.instruksi !== undefined && String(payload.instruksi).trim() !== ''
+      ? String(payload.instruksi).trim()
+      : existing.instruksi;
+
+  await prisma.lembur.update({
+    where: { id: lemburId },
+    data: {
+      jmlJam,
+      tarifSnap: tarif,
+      totalNominal: total,
+      instruksi,
+    },
+  });
+
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Edit Lembur',
+    'HRD',
+    lemburId,
+    `${existing.jmlJam} Jam @ Rp ${existing.tarifSnap} (Rp ${Math.round(existing.totalNominal)})`,
+    `${jmlJam} Jam @ Rp ${tarif} (Rp ${total})`,
+    `Koreksi lembur (${existing.tanggal})`
+  );
+  return {
+    success: true,
+    message: `Data lembur berhasil diperbarui: ${jmlJam} jam × Rp ${tarif.toLocaleString('id-ID')} = Rp ${total.toLocaleString('id-ID')}`,
+  };
+}
+
 export async function handleAjukanKasbon(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   const todayStr = formatWibDateOnly();
