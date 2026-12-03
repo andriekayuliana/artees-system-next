@@ -3782,28 +3782,6 @@ function loadProductionWorksheetView(container) {
       '</div>' +
     '</div>' +
 
-    // BULK ACTION BAR (WORKSHEET ONLINE)
-    (function() {
-      var perms = getStagePermissions();
-      var canAnyWsBulk = perms.canSublim || perms.canQc || perms.canPacking;
-      if (!canAnyWsBulk) return '';
-      return '<div id="floorBulkActionBar" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;padding:10px 14px;background:#f8fafc;border:1px solid var(--border-color);border-radius:10px;">' +
-        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
-          '<label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer;margin:0;color:var(--text-main);">' +
-            '<input type="checkbox" id="wsFloorChkAll" onchange="toggleAllFloorCards(this.checked)" style="width:17px;height:17px;cursor:pointer;">' +
-            '<span>Centang Semua di Halaman Ini</span>' +
-          '</label>' +
-          '<span id="wsFloorSelCount" style="font-size:11.5px;font-weight:700;color:var(--primary);background:#eef2ff;padding:2px 9px;border-radius:999px;">0 dipilih</span>' +
-        '</div>' +
-        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
-          (perms.canSublim ? '<button type="button" class="btn btn-sm ws-floor-bulk-btn" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-weight:700;" disabled onclick="handleBulkFloorAction(this, \'desain\')">🎨 DESAIN OK</button>' : '') +
-          (perms.canSublim ? '<button type="button" class="btn btn-sm ws-floor-bulk-btn" style="background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-weight:700;" disabled onclick="handleBulkFloorAction(this, \'sublim\')">🖨️ SUBLIM OK</button>' : '') +
-          (perms.canQc ? '<button type="button" class="btn btn-sm ws-floor-bulk-btn" style="background:#fef2f2;color:#b91c1c;border:1px solid #fca5a5;font-weight:700;" disabled onclick="handleBulkFloorAction(this, \'qc\')">🔍 QC OK</button>' : '') +
-          (perms.canPacking ? '<button type="button" class="btn btn-sm ws-floor-bulk-btn" style="background:#eef2ff;color:#4338ca;border:1px solid #a5b4fc;font-weight:700;" disabled onclick="handleBulkFloorAction(this, \'kirim\')">📦 KIRIM OK</button>' : '') +
-        '</div>' +
-      '</div>';
-    })() +
-
     // 5-COLUMN FLOOR KANBAN CARD GRID CONTAINER
     '<div id="floorCardsContainer">' +
       '<p style="padding:36px;text-align:center;color:var(--text-muted);"><span class="spinner"></span> Memuat antrean lantai produksi berfoto...</p>' +
@@ -4259,10 +4237,6 @@ function renderFloorCardsGrid(orders) {
     }
 
     // Normal 1-Pcs / Regular Order Card
-    var canCardBulkCheck = (function() {
-      var p = getStagePermissions();
-      return (p.canSublim || p.canQc || p.canPacking);
-    })();
     html += 
       '<div class="floor-card">' +
         '<div class="floor-card-img-box">' +
@@ -4271,10 +4245,7 @@ function renderFloorCardsGrid(orders) {
           (photoUrl ? '<button class="btn-card-zoom" onclick="openLightbox(\'' + photoUrl + '\', \'Jersey ' + ord.nomorOrder + '\')">🔍 Zoom</button>' : '<button class="btn-card-zoom" onclick="openOrderDetailModal(\'' + ord.orderId + '\', \'' + ord.nomorOrder + '\')">👁 Detail</button>') +
         '</div>' +
         '<div class="floor-card-meta">' +
-          '<span style="display:flex;align-items:center;gap:6px;min-width:0;">' +
-            (canCardBulkCheck ? '<input type="checkbox" class="ws-floor-chk" data-ord-id="' + escExcelHtml_(ord.orderId) + '" onchange="syncFloorBulkBarState()" style="width:16px;height:16px;cursor:pointer;margin:0;flex-shrink:0;" title="Pilih order untuk aksi massal">' : '') +
-            '<span class="floor-card-code">' + ord.nomorOrder + '</span>' +
-          '</span>' +
+          '<span class="floor-card-code">' + ord.nomorOrder + '</span>' +
           '<span class="floor-card-badge">' + (ord.statusOrder || 'Siap Produksi') + '</span>' +
         '</div>' +
         '<div class="floor-card-cust">' + ord.namaPelanggan + '</div>' +
@@ -4393,7 +4364,6 @@ function renderFloorCardsGrid(orders) {
 
   html += '</div>';
   container.innerHTML = html;
-  if (typeof syncFloorBulkBarState === 'function') syncFloorBulkBarState();
 }
 
 function runSequentialTasks_(items, workerFn) {
@@ -4420,137 +4390,6 @@ function runSequentialTasks_(items, workerFn) {
       .then(step);
   }
   return step();
-}
-
-function toggleAllFloorCards(checked) {
-  var chks = document.querySelectorAll('.ws-floor-chk');
-  for (var i = 0; i < chks.length; i++) {
-    chks[i].checked = !!checked;
-  }
-  syncFloorBulkBarState();
-}
-
-function syncFloorBulkBarState() {
-  var chks = document.querySelectorAll('.ws-floor-chk');
-  var selCount = 0;
-  for (var i = 0; i < chks.length; i++) {
-    if (chks[i].checked) selCount++;
-  }
-  var allChk = document.getElementById('wsFloorChkAll');
-  if (allChk) {
-    allChk.disabled = chks.length === 0;
-    allChk.checked = (chks.length > 0 && selCount === chks.length);
-    allChk.indeterminate = (selCount > 0 && selCount < chks.length);
-  }
-  var cntEl = document.getElementById('wsFloorSelCount');
-  if (cntEl) cntEl.innerText = selCount + ' dipilih';
-  var btns = document.querySelectorAll('.ws-floor-bulk-btn');
-  for (var b = 0; b < btns.length; b++) {
-    btns[b].disabled = (selCount === 0);
-  }
-}
-
-function handleBulkFloorAction(btnEl, stageKey) {
-  var perms = getStagePermissions();
-  if ((stageKey === 'desain' || stageKey === 'sublim') && !perms.canSublim) {
-    showToast('Akses ditolak: Khusus Operator Sublim / Admin / Owner.', 'error');
-    return;
-  }
-  if (stageKey === 'qc' && !perms.canQc) {
-    showToast('Akses ditolak: Khusus Petugas QC / Admin / Owner.', 'error');
-    return;
-  }
-  if (stageKey === 'kirim' && !perms.canPacking) {
-    showToast('Akses ditolak: Khusus Bagian Packing / Admin / Owner.', 'error');
-    return;
-  }
-
-  var chks = document.querySelectorAll('.ws-floor-chk:checked');
-  var ordMap = {};
-  (window.rawFloorOrders || []).forEach(function(o) { ordMap[o.orderId] = o; });
-
-  var targets = [];
-  for (var i = 0; i < chks.length; i++) {
-    var oid = chks[i].getAttribute('data-ord-id');
-    var ord = ordMap[oid];
-    if (!ord) continue;
-    var lockedBySJ = isOrderLockedBySJ_(ord);
-    if (stageKey === 'desain') {
-      if (ord.tipeOrder === 'Online' && !lockedBySJ && !ord.desainSent) targets.push(ord);
-    } else if (stageKey === 'sublim') {
-      if (!lockedBySJ && !(ord.sublim && ord.sublim.status === 'Selesai')) targets.push(ord);
-    } else if (stageKey === 'qc') {
-      if (!lockedBySJ && !(ord.qc && ord.qc.siapJahit > 0)) targets.push(ord);
-    } else if (stageKey === 'kirim') {
-      if (!(ord.statusOrder === 'Dikirim' || ord.statusOrder === 'Selesai')) targets.push(ord);
-    }
-  }
-
-  if (targets.length === 0) {
-    showToast('Tidak ada pesanan tercentang yang perlu diproses pada tahap ini (atau terkunci Surat Jalan).', 'info');
-    return;
-  }
-
-  var labelMap = { desain: 'DESAIN OK', sublim: 'SUBLIM OK', qc: 'QC OK', kirim: 'TERKIRIM (PACKING)' };
-  if (!confirm('Tandai ' + targets.length + ' pesanan sekaligus sebagai ' + (labelMap[stageKey] || stageKey) + '?')) return;
-
-  var origLabel = btnEl ? btnEl.innerHTML : '';
-  var allBtns = document.querySelectorAll('.ws-floor-bulk-btn');
-  for (var k = 0; k < allBtns.length; k++) allBtns[k].disabled = true;
-
-  runSequentialTasks_(targets, function(ord, idx, total) {
-    if (btnEl) btnEl.innerText = '⏳ ' + (idx + 1) + '/' + total + '...';
-    if (stageKey === 'desain') {
-      return callBackend('apiToggleDesainSent', { orderId: ord.orderId, desainSent: true }).then(function() {
-        ord.desainSent = true;
-      });
-    }
-    if (stageKey === 'sublim') {
-      return callBackend('apiToggleSublim', { orderId: ord.orderId, nomorOrder: ord.nomorOrder, newStatus: 'Selesai' }).then(function() {
-        if (!ord.sublim) ord.sublim = {};
-        ord.sublim.status = 'Selesai';
-      });
-    }
-    if (stageKey === 'qc') {
-      var pcs = parseInt(ord.totalPcs, 10) || 1;
-      return callBackend('apiSaveQC', { orderId: ord.orderId, nomorOrder: ord.nomorOrder, jumlahDiperiksa: pcs, jumlahReject: 0, catatan: 'Bulk Action QC Floor' }).then(function() {
-        if (!ord.qc) ord.qc = {};
-        ord.qc.status = 'Lolos QC';
-        ord.qc.siapJahit = pcs;
-      });
-    }
-    var totOrdPcs = parseInt(ord.totalPcs, 10) || 1;
-    var targetItemId = (ord.itemDetail && ord.itemDetail.itemId) || (ord.allItems && ord.allItems[0] && ord.allItems[0].itemId) || '';
-    return callBackend('apiToggleItemProgress', {
-      orderId: ord.orderId,
-      nomorOrder: ord.nomorOrder,
-      itemId: targetItemId,
-      itemIndex: 0,
-      stage: 'packing',
-      unitIndex: 0,
-      active: true
-    }).then(function(res) {
-      ord.statusOrder = 'Dikirim';
-      if (ord.itemDetail) {
-        if (!ord.itemDetail.stageProgress) ord.itemDetail.stageProgress = { sublim: false, qc: false, packing: false };
-        ord.itemDetail.stageProgress.packing = true;
-      }
-      if (res && res.summary) {
-        ord.itemProgressSummary = { hasProgress: true, sublimCount: res.summary.sublimPcs, qcCount: res.summary.qcPcs, packingCount: res.summary.packingPcs };
-      } else {
-        ord.itemProgressSummary = Object.assign({}, ord.itemProgressSummary || {}, { hasProgress: true, packingCount: totOrdPcs });
-      }
-    });
-  }).then(function(summary) {
-    if (btnEl) btnEl.innerHTML = origLabel;
-    if (typeof recalculateFloorKPIDynamically === 'function') recalculateFloorKPIDynamically();
-    if (typeof applyFloorFilters === 'function') applyFloorFilters();
-    if (summary.errors.length > 0) {
-      showToast('Berhasil ' + summary.okCount + ' order, gagal ' + summary.errors.length + ' order.', 'warning');
-    } else {
-      showToast('✅ ' + summary.okCount + ' pesanan berhasil ditandai ' + (labelMap[stageKey] || stageKey) + '!', 'success');
-    }
-  });
 }
 
 // ============================================================================
