@@ -3940,6 +3940,20 @@ function renderFloorKPI(k) {
   }
 }
 
+function resolveFloorOrderStageFlags_(o, pcs) {
+  var isShipped = (o.statusOrder === 'Dikirim' || o.statusOrder === 'Selesai');
+  var isSublimOk = (o.sublim && o.sublim.status === 'Selesai');
+  var qcPcs = (o.qc && parseInt(o.qc.siapJahit, 10)) || 0;
+  var isQcOk = (qcPcs >= pcs) || (o.konveksi && o.konveksi.totalKembali >= pcs);
+
+  if (o.itemProgressSummary && o.itemProgressSummary.hasProgress) {
+    if (o.itemProgressSummary.packingCount >= pcs && pcs > 0) isShipped = true;
+    if (o.itemProgressSummary.qcCount >= pcs && pcs > 0) isQcOk = true;
+    if (o.itemProgressSummary.sublimCount >= pcs && pcs > 0) isSublimOk = true;
+  }
+  return { isShipped: isShipped, isSublimOk: isSublimOk, isQcOk: isQcOk };
+}
+
 function recalculateFloorKPIDynamically(sourceOrders) {
   var orders = sourceOrders || window.rawFloorOrders;
   if (!orders) return;
@@ -3966,16 +3980,10 @@ function recalculateFloorKPIDynamically(sourceOrders) {
     totOrd++;
     totPcs += pcs;
 
-    var isShipped = (o.statusOrder === 'Dikirim' || o.statusOrder === 'Selesai');
-    var isSublimOk = (o.sublim && o.sublim.status === 'Selesai');
-    var qcPcs = (o.qc && parseInt(o.qc.siapJahit, 10)) || 0;
-    var isQcOk = (qcPcs >= pcs) || (o.konveksi && o.konveksi.totalKembali >= pcs);
-
-    if (o.itemProgressSummary && o.itemProgressSummary.hasProgress) {
-      if (o.itemProgressSummary.packingCount >= pcs && pcs > 0) isShipped = true;
-      else if (o.itemProgressSummary.qcCount >= pcs && pcs > 0) isQcOk = true;
-      else if (o.itemProgressSummary.sublimCount >= pcs && pcs > 0) isSublimOk = true;
-    }
+    var flags = resolveFloorOrderStageFlags_(o, pcs);
+    var isShipped = flags.isShipped;
+    var isSublimOk = flags.isSublimOk;
+    var isQcOk = flags.isQcOk;
 
     if (isShipped) {
       selOrd++;
@@ -4741,16 +4749,10 @@ function applyFloorFilters() {
 
   var filtered = dateMatchedOrders.filter(function(o) {
     var pcs = parseInt(o.totalPcs, 10) || 1;
-    var isShipped = (o.statusOrder === 'Dikirim' || o.statusOrder === 'Selesai');
-    var isSublimOk = (o.sublim && o.sublim.status === 'Selesai');
-    var qcPcs = (o.qc && parseInt(o.qc.siapJahit, 10)) || 0;
-    var isQcOk = (qcPcs >= pcs) || (o.konveksi && o.konveksi.totalKembali >= pcs);
-
-    if (o.itemProgressSummary && o.itemProgressSummary.hasProgress) {
-      if (o.itemProgressSummary.packingCount >= pcs && pcs > 0) isShipped = true;
-      else if (o.itemProgressSummary.qcCount >= pcs && pcs > 0) isQcOk = true;
-      else if (o.itemProgressSummary.sublimCount >= pcs && pcs > 0) isSublimOk = true;
-    }
+    var flags = resolveFloorOrderStageFlags_(o, pcs);
+    var isShipped = flags.isShipped;
+    var isSublimOk = flags.isSublimOk;
+    var isQcOk = flags.isQcOk;
 
     // 1. STAGE FILTER
     if (f.stage === 'sublim') {

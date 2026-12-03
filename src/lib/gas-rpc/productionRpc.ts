@@ -332,6 +332,48 @@ export async function handleToggleMakloonPartFlag(payload: any, token?: string |
   };
 }
 
+/**
+ * Summarizes stage completion tags ([S:OK], [Q:OK], [P:OK]) stored on Offline
+ * OrderNameset rows, deduplicating identical rows on 1-pcs orders just like
+ * the Offline worksheet does.
+ */
+function summarizeOfflineNamesetProgress(
+  namesets: Array<{ namaPemain?: string | null; nomorPunggung?: string | null; ukuran?: string | null; keterangan?: string | null }> | undefined | null,
+  ordPcs: number
+) {
+  const rows = Array.isArray(namesets) ? namesets : [];
+  if (rows.length === 0) {
+    return { hasNamesetProgress: false, sublimCount: 0, qcCount: 0, packingCount: 0 };
+  }
+  let sublimCount = 0;
+  let qcCount = 0;
+  let packingCount = 0;
+  const seen = new Set<string>();
+  let uniqueRows = 0;
+  for (const ns of rows) {
+    if (ordPcs === 1) {
+      const k = `${String(ns.namaPemain || '-').trim()}|${String(ns.nomorPunggung || '-').trim()}|${String(ns.ukuran || '-').trim()}`.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+    }
+    uniqueRows++;
+    const ket = String(ns.keterangan || '');
+    if (ket.includes('[S:OK]')) sublimCount++;
+    if (ket.includes('[Q:OK]')) qcCount++;
+    if (ket.includes('[P:OK]')) packingCount++;
+  }
+  const cap = ordPcs > 0 ? ordPcs : uniqueRows;
+  sublimCount = Math.min(cap, sublimCount);
+  qcCount = Math.min(cap, qcCount);
+  packingCount = Math.min(cap, packingCount);
+  return {
+    hasNamesetProgress: sublimCount > 0 || qcCount > 0 || packingCount > 0,
+    sublimCount,
+    qcCount,
+    packingCount,
+  };
+}
+
 function formatWorksheetOrderRecord(
   ord: any,
   opts: {
@@ -443,6 +485,24 @@ function formatWorksheetOrderRecord(
     }
   }
 
+  const namesetRows = Array.isArray(ord.namesets) ? ord.namesets : [];
+  const isOfflineOrder = String(ord.tipeOrder || '').toLowerCase() === 'offline';
+  if (isOfflineOrder && namesetRows.length > 0) {
+    const offProg = summarizeOfflineNamesetProgress(namesetRows, ordPcs);
+    itemSublimCount = Math.max(itemSublimCount, offProg.sublimCount);
+    itemQcCount = Math.max(itemQcCount, offProg.qcCount);
+    itemPackingCount = Math.max(itemPackingCount, offProg.packingCount);
+    if (offProg.hasNamesetProgress) hasItemProgress = true;
+    if (ordPcs > 0 && offProg.sublimCount >= ordPcs && subInfo.status !== 'Selesai') {
+      subInfo.status = 'Selesai';
+    } else if (offProg.sublimCount > 0 && subInfo.status === 'Belum Mulai') {
+      subInfo.status = 'Proses';
+    }
+    if (offProg.qcCount > (Number(qcInfo.siapJahit) || 0)) {
+      qcInfo.siapJahit = offProg.qcCount;
+    }
+  }
+
   const statusOrd = ord.statusOrder;
   const isSelesai =
     statusOrd === 'Selesai' ||
@@ -460,8 +520,6 @@ function formatWorksheetOrderRecord(
       mp = JSON.parse(ord.makloonPartsJson);
     } catch { }
   }
-
-  const namesetRows = Array.isArray(ord.namesets) ? ord.namesets : [];
 
   return {
     classification: isSelesai ? 'selesai' : isQcOk ? 'siapKirim' : isSublimOk ? 'belumQc' : 'belumSublim',
@@ -649,10 +707,12 @@ export async function getWorksheetKpiSummary() {
       select: {
         totalPcs: true,
         statusOrder: true,
+        tipeOrder: true,
         sublim: { select: { status: true } },
         qc: { select: { jmlSiapJahit: true } },
         konveksiKembali: { select: { jmlKembali: true } },
         items: { select: { totalPcs: true, stageProgress: true } },
+        namesets: { select: { namaPemain: true, nomorPunggung: true, ukuran: true, keterangan: true } },
       },
     });
 
@@ -679,6 +739,14 @@ export async function getWorksheetKpiSummary() {
         itemQcCount += parsed.counts.qc;
         itemPackingCount += parsed.counts.packing;
         if (parsed.counts.any) hasItemProgress = true;
+      }
+
+      if (String(ord.tipeOrder || '').toLowerCase() === 'offline' && Array.isArray(ord.namesets) && ord.namesets.length > 0) {
+        const offProg = summarizeOfflineNamesetProgress(ord.namesets, ordPcs);
+        itemSublimCount = Math.max(itemSublimCount, offProg.sublimCount);
+        itemQcCount = Math.max(itemQcCount, offProg.qcCount);
+        itemPackingCount = Math.max(itemPackingCount, offProg.packingCount);
+        if (offProg.hasNamesetProgress) hasItemProgress = true;
       }
 
       const totalKembali = (ord.konveksiKembali || []).reduce((s, k) => s + (k.jmlKembali || 0), 0);
@@ -1525,6 +1593,7 @@ export async function handleTogglePlayerStep(payload: any, token?: string | null
     poCompleted = true;
   }
 
+  await bumpStageRev();
   await publishRealtimeEvent({
     channel: 'artees:ws:offline',
     type: 'OFFLINE_PLAYER_STEP',
@@ -1539,7 +1608,17 @@ export async function handleTogglePlayerStep(payload: any, token?: string | null
       poCompleted,
     },
   });
-  if (poCompleted) {
+  const updatedSnapshot = await buildSafeWorksheetOrderSnapshot(ns.orderId);
+  if (updatedSnapshot) {
+    await publishRealtimeEvent({
+      channel: 'artees:ws:online',
+      type: 'ORDER_UPSERT',
+      orderId: ns.orderId,
+      actorUserId: user.userId,
+      actorName: user.namaLengkap,
+      payload: { orderId: ns.orderId, orderSnapshot: updatedSnapshot },
+    });
+  } else if (poCompleted) {
     await publishRealtimeEvent({
       channel: 'artees:ws:online',
       type: 'ONLINE_SHIPPING_PATCH',
