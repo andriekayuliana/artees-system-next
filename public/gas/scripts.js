@@ -7069,6 +7069,7 @@ function loadFinanceView(container, silent) {
           '<button id="finTabBtnKas" class="btn btn-sm" onclick="switchFinanceSubTab(\'kas\')">📒 Buku Kas Operasional</button>' +
           '<button id="finTabBtnPiutang" class="btn btn-sm" onclick="switchFinanceSubTab(\'piutang\')">🧾 Daftar Piutang Pelanggan</button>' +
           '<button id="finTabBtnPoSupplier" class="btn btn-sm" onclick="switchFinanceSubTab(\'poSupplier\')">💳 Tagihan &amp; PO Supplier</button>' +
+          '<button type="button" class="btn btn-sm btn-secondary" style="background:#f5f3ff;color:#5b21b6;border-color:#c4b5fd;font-weight:700;" onclick="openOpeningReceivableModal()">+ Input Piutang Awal</button>' +
         '</div>' +
         '<span id="financeTableCountInfo" style="font-size:11px;color:var(--text-muted);"></span>' +
       '</div>' +
@@ -7362,36 +7363,54 @@ function renderFinanceTablesFromCache() {
     if (countInfo) countInfo.textContent = pList.length + ' order belum lunas';
 
     if (pList.length === 0) {
-      arusBox.innerHTML = '<p style="padding:24px;color:#16a34a;font-weight:600;">✅ Tidak ada piutang pelanggan tertunggak.</p>';
+      arusBox.innerHTML = '<div style="padding:24px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">' +
+        '<span style="color:#16a34a;font-weight:600;">✅ Tidak ada piutang pelanggan tertunggak.</span>' +
+        '<button type="button" class="btn btn-sm btn-primary" style="background:#7c3aed;border-color:#7c3aed;" onclick="openOpeningReceivableModal()">+ Input Piutang Awal (Konsumen Lama)</button>' +
+      '</div>';
       return;
     }
 
     var finPSlice = getClientPageSlice(pList, st);
-    var pHtml = '<table class="data-table"><thead><tr>' +
-      '<th>No. Order</th>' +
+    var pHtml = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 14px;background:#faf5ff;border-bottom:1px solid #e9d5ff;font-size:12px;">' +
+      '<span style="color:#5b21b6;">Punya piutang konsumen lama sebelum pakai sistem ini? Catat saldonya tanpa perlu input Pcs atau masuk produksi.</span>' +
+      '<button type="button" class="btn btn-sm btn-primary" style="background:#7c3aed;border-color:#7c3aed;" onclick="openOpeningReceivableModal()">+ Input Piutang Awal</button>' +
+    '</div>' +
+    '<table class="data-table"><thead><tr>' +
+      '<th>No. Order / Nota</th>' +
       '<th>Tanggal</th>' +
       '<th>Pelanggan</th>' +
       '<th>Total Tagihan</th>' +
       '<th>Sudah Bayar</th>' +
       '<th>Sisa Piutang</th>' +
-      '<th>Deadline</th>' +
+      '<th>Jatuh Tempo</th>' +
       '<th>Aksi</th>' +
       '</tr></thead><tbody>';
 
     for (var i = 0; i < finPSlice.pageItems.length; i++) {
       var p = finPSlice.pageItems[i];
+      var isOpRec = !!p.isOpeningReceivable || p.jenisPesanan === 'Piutang Awal' || String(p.nomorOrder || '').indexOf('PTG-') === 0;
+      var safeNo = String(p.nomorOrder || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      var rowBadge = isOpRec
+        ? '<span style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:4px;background:#ede9fe;color:#5b21b6;font-size:10px;font-weight:700;">Piutang Awal</span>'
+        : '';
+      var noteSub = (isOpRec && p.catatan && p.catatan !== '-')
+        ? '<div style="font-size:10.5px;color:var(--text-muted);margin-top:2px;">' + escExcelHtml_(p.catatan) + '</div>'
+        : '';
       pHtml += '<tr>' +
-        '<td class="cell-highlight">' + p.nomorOrder + ' <small style="color:var(--text-muted);">(' + p.tipeOrder + ')</small></td>' +
-        '<td>' + p.tanggalOrder + '</td>' +
-        '<td><strong>' + p.pelanggan + '</strong></td>' +
+        '<td class="cell-highlight"><strong>' + escExcelHtml_(p.nomorOrder) + '</strong> <small style="color:var(--text-muted);">(' + escExcelHtml_(p.tipeOrder) + ')</small>' + rowBadge + noteSub + '</td>' +
+        '<td>' + escExcelHtml_(p.tanggalOrder) + '</td>' +
+        '<td><strong>' + escExcelHtml_(p.pelanggan) + '</strong>' + (p.nomorWa && p.nomorWa !== '-' ? '<div style="font-size:10.5px;color:var(--text-muted);">' + escExcelHtml_(p.nomorWa) + '</div>' : '') + '</td>' +
         '<td>Rp ' + (p.totalTagihan || 0).toLocaleString('id-ID') + '</td>' +
         '<td style="color:#16a34a;">Rp ' + (p.totalBayar || 0).toLocaleString('id-ID') + '</td>' +
         '<td><strong style="color:#dc2626;">Rp ' + (p.sisaTagihan || 0).toLocaleString('id-ID') + '</strong></td>' +
-        '<td>' + p.deadline + '</td>' +
+        '<td>' + escExcelHtml_(p.deadline) + '</td>' +
         '<td>' +
-          '<div style="display:flex;gap:4px;">' +
-            '<button class="btn btn-secondary btn-sm" onclick="openOrderDetailModal(\'' + p.orderId + '\', \'' + String(p.nomorOrder || '').replace(/'/g, "\\'") + '\')">Detail</button>' +
-            '<button class="btn btn-primary btn-sm" onclick="openPaymentModal(\'' + p.orderId + '\', \'' + String(p.nomorOrder || '').replace(/'/g, "\\'") + '\', ' + p.sisaTagihan + ')">Bayar / Cicil</button>' +
+          '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
+            '<button class="btn btn-primary btn-sm" onclick="openPaymentModal(\'' + p.orderId + '\', \'' + safeNo + '\', ' + p.sisaTagihan + ')">Bayar / Cicil</button>' +
+            (isOpRec
+              ? '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openOpeningReceivableModal(\'' + p.orderId + '\')">Edit</button>' +
+                '<button class="btn btn-secondary btn-sm" style="color:#dc2626;" onclick="handleDeleteOpeningReceivable(\'' + p.orderId + '\', \'' + safeNo + '\')">Hapus</button>'
+              : '<button class="btn btn-secondary btn-sm" onclick="openOrderDetailModal(\'' + p.orderId + '\', \'' + safeNo + '\')">Detail</button>') +
           '</div>' +
         '</td>' +
       '</tr>';
@@ -7465,6 +7484,135 @@ function renderFinanceTablesFromCache() {
       }
     });
   arusBox.innerHTML = tHtml;
+}
+
+function openOpeningReceivableModal(editOrderId) {
+  var list = (window.cachedFinanceDashboard && window.cachedFinanceDashboard.piutangList) || [];
+  var existing = editOrderId ? list.find(function(x) { return x.orderId === editOrderId; }) : null;
+  var todayStr = getYMDOffset(0);
+
+  var custList = Array.isArray(window.cachedCustomerList) ? window.cachedCustomerList : [];
+  var datalistHtml = custList.map(function(c) {
+    return '<option value="' + escExcelHtml_(c.namaPelanggan || '') + '"></option>';
+  }).join('');
+
+  var content =
+    '<div class="modal-card" style="max-width:540px;width:96vw;">' +
+      '<div class="modal-header">' +
+        '<div>' +
+          '<h3 style="margin:0;">' + (existing ? 'Edit Piutang Awal Konsumen' : 'Input Piutang Awal (Tanpa Pcs)') + '</h3>' +
+          '<small style="color:var(--text-muted);">Catat saldo piutang lama sebelum menggunakan sistem web app.</small>' +
+        '</div>' +
+        '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
+      '</div>' +
+      '<div class="modal-body">' +
+        '<div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;padding:10px 12px;margin-bottom:14px;font-size:11.5px;color:#5b21b6;line-height:1.5;">' +
+          'ℹ️ Otomatis berstatus <strong>Selesai &amp; Tanpa Pcs</strong> — tidak masuk antrean Lembar Kerja / produksi dan tidak menambah angka omzet/Pcs baru. Pelunasan nanti tinggal klik <strong>Bayar / Cicil</strong>.' +
+        '</div>' +
+        '<form id="formOpeningReceivable" onsubmit="handleSaveOpeningReceivable(event, \'' + (existing ? escExcelHtml_(existing.orderId) : '') + '\')">' +
+          '<div style="display:grid;grid-template-columns:1.3fr 1fr;gap:10px;margin-bottom:10px;">' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Nama Konsumen / Tim *</label>' +
+              '<input type="text" id="ptgNamaPelanggan" list="ptgCustomerDatalist" class="input-control" style="width:100%;" placeholder="Ketik / pilih konsumen..." required oninput="onOpeningRecCustomerInput(this.value)" value="' + (existing ? escExcelHtml_(existing.pelanggan || '') : '') + '">' +
+              '<datalist id="ptgCustomerDatalist">' + datalistHtml + '</datalist>' +
+            '</div>' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Nomor WhatsApp</label>' +
+              '<input type="text" id="ptgNomorWa" class="input-control" style="width:100%;" placeholder="Opsional (08...)" value="' + (existing && existing.nomorWa && existing.nomorWa !== '-' ? escExcelHtml_(existing.nomorWa) : '') + '">' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:grid;grid-template-columns:1.2fr 1fr;gap:10px;margin-bottom:10px;">' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Total Piutang Awal (Rp) *</label>' +
+              '<input type="number" id="ptgNominal" class="input-control" style="width:100%;" min="1" required placeholder="Contoh: 1500000" value="' + (existing ? (existing.totalTagihan || existing.sisaTagihan || '') : '') + '">' +
+              (existing && (existing.totalBayar || 0) > 0 ? '<div style="font-size:10.5px;color:#16a34a;margin-top:3px;">Sudah dibayar di sistem: Rp ' + (existing.totalBayar || 0).toLocaleString('id-ID') + '</div>' : '') +
+            '</div>' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Buku Pembukuan</label>' +
+              '<select id="ptgTipeOrder" class="select-control" style="width:100%;">' +
+                '<option value="Offline"' + (!existing || existing.tipeOrder === 'Offline' ? ' selected' : '') + '>Offline (Non-Pajak)</option>' +
+                '<option value="Makloon"' + (existing && existing.tipeOrder === 'Makloon' ? ' selected' : '') + '>Makloon (Non-Pajak)</option>' +
+                '<option value="Online"' + (existing && existing.tipeOrder === 'Online' ? ' selected' : '') + '>Online (Buku Pajak)</option>' +
+              '</select>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Tanggal Nota / Pencatatan</label>' +
+              '<input type="date" id="ptgTanggal" class="input-control" style="width:100%;" value="' + (existing && existing.tanggalOrder && existing.tanggalOrder !== '-' ? escExcelHtml_(existing.tanggalOrder) : todayStr) + '">' +
+            '</div>' +
+            '<div>' +
+              '<label style="font-size:12px;font-weight:600;">Jatuh Tempo (Opsional)</label>' +
+              '<input type="date" id="ptgDeadline" class="input-control" style="width:100%;" value="' + (existing && existing.deadline && existing.deadline !== '-' ? escExcelHtml_(existing.deadline) : '') + '">' +
+            '</div>' +
+          '</div>' +
+          '<div style="margin-bottom:14px;">' +
+            '<label style="font-size:12px;font-weight:600;">Keterangan / No. Nota Lama</label>' +
+            '<textarea id="ptgCatatan" class="input-control" style="width:100%;min-height:60px;" placeholder="Contoh: Sisa pelunasan nota lama Oktober / rincian disimpan terpisah">' + (existing && existing.catatan && existing.catatan !== '-' ? escExcelHtml_(existing.catatan) : '') + '</textarea>' +
+          '</div>' +
+          '<div class="modal-footer" style="padding:10px 0 0 0;background:transparent;">' +
+            '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
+            '<button type="submit" id="btnSaveOpeningRec" class="btn btn-primary" style="background:#7c3aed;border-color:#7c3aed;">' + (existing ? 'Simpan Perubahan' : 'Simpan Piutang Awal') + '</button>' +
+          '</div>' +
+        '</form>' +
+      '</div>' +
+    '</div>';
+
+  openModal(content);
+  if (custList.length === 0) {
+    callBackend('apiGetCustomers', '').then(function(res) {
+      var rows = (res && res.customers) ? res.customers : [];
+      window.cachedCustomerList = rows;
+      var dl = document.getElementById('ptgCustomerDatalist');
+      if (dl) {
+        dl.innerHTML = rows.map(function(c) {
+          return '<option value="' + escExcelHtml_(c.namaPelanggan || '') + '"></option>';
+        }).join('');
+      }
+    }).catch(function() {});
+  }
+}
+
+function onOpeningRecCustomerInput(val) {
+  var nameLow = String(val || '').trim().toLowerCase();
+  if (!nameLow) return;
+  var waEl = document.getElementById('ptgNomorWa');
+  if (!waEl || waEl.value.trim()) return;
+  var list = Array.isArray(window.cachedCustomerList) ? window.cachedCustomerList : [];
+  var hit = list.find(function(c) { return String(c.namaPelanggan || '').trim().toLowerCase() === nameLow; });
+  if (hit && hit.nomorWa && hit.nomorWa !== '-') {
+    waEl.value = hit.nomorWa;
+  }
+}
+
+function handleSaveOpeningReceivable(e, editOrderId) {
+  e.preventDefault();
+  var btn = document.getElementById('btnSaveOpeningRec');
+  var payload = {
+    orderId: editOrderId || '',
+    namaPelanggan: document.getElementById('ptgNamaPelanggan').value.trim(),
+    nomorWa: document.getElementById('ptgNomorWa').value.trim(),
+    nominalPiutang: parseFloat(document.getElementById('ptgNominal').value) || 0,
+    tipeOrder: document.getElementById('ptgTipeOrder').value,
+    tanggalOrder: document.getElementById('ptgTanggal').value,
+    deadline: document.getElementById('ptgDeadline').value || '-',
+    catatan: document.getElementById('ptgCatatan').value.trim()
+  };
+  callBackend('apiSaveOpeningReceivable', payload, btn).then(function(res) {
+    showToast(res.message || 'Piutang awal tersimpan.', 'success');
+    closeModal();
+    if (!window.financeFilterState) window.financeFilterState = { periode: 'all', buku: 'all', jenis: 'all', kategori: 'all', search: '', tab: 'piutang' };
+    else window.financeFilterState.tab = 'piutang';
+    renderActiveView(appState.currentTab);
+  });
+}
+
+function handleDeleteOpeningReceivable(orderId, noOrder) {
+  if (!confirm('Hapus data Piutang Awal ' + noOrder + '?')) return;
+  callBackend('apiDeleteOpeningReceivable', orderId).then(function(res) {
+    showToast(res.message || 'Piutang awal dihapus.', 'success');
+    renderActiveView(appState.currentTab);
+  });
 }
 
 function loadHPPView(container, silent) {
@@ -17628,7 +17776,7 @@ function loadInvoicesHubView(container, silent) {
   }
 
   return Promise.all([
-    callBackend('apiGetOrders', { pageSize: 100 }),
+    callBackend('apiGetOrders', { pageSize: 500, includeOpeningReceivables: true }),
     callBackend('apiGetSuratJalanData', { summaryOnly: true }),
     callBackend('apiGetPurchasing', {}),
     callBackend('apiGetMakloonInvoices', '')
@@ -18274,7 +18422,9 @@ function openCustomerInvoicePDF(orderId) {
               '<div style="font-size:15px;font-weight:800;color:#0f172a;">' + (ord.namaPelanggan || '-') + '</div>' +
               '<div style="font-size:11px;color:#475569;margin-top:4px;line-height:1.6;">' +
                 'WhatsApp: ' + (ord.nomorWa || '-') + '<br>' +
-                'Order: ' + (ord.tipeOrder || 'Offline') + ' (' + (ord.totalPcs || 0) + ' PCS) • Deadline: <strong style="color:#dc2626;">' + (ord.deadline || '-') + '</strong>' +
+                ((ord.jenisPesanan === 'Piutang Awal' || String(ord.nomorOrder || '').indexOf('PTG-') === 0)
+                  ? ('Saldo Piutang Awal (' + (ord.tipeOrder || 'Offline') + ') • Jatuh Tempo: <strong style="color:#dc2626;">' + (ord.deadline || '-') + '</strong>')
+                  : ('Order: ' + (ord.tipeOrder || 'Offline') + ' (' + (ord.totalPcs || 0) + ' PCS) • Deadline: <strong style="color:#dc2626;">' + (ord.deadline || '-') + '</strong>')) +
               '</div>' +
             '</div>' +
           '</div>' +
@@ -18292,20 +18442,31 @@ function openCustomerInvoicePDF(orderId) {
                 '</tr>' +
               '</thead>' +
               '<tbody>' +
-                grouped.map(function(g, idx) {
-                  var bg = (idx % 2 === 0) ? '#ffffff' : '#f1f5f9';
-                  var sl = (idx + 1 < 10 ? '0' : '') + (idx + 1) + '.';
-                  return '<tr style="background:' + bg + ';border-bottom:1px solid #e2e8f0;">' +
-                    '<td style="padding:10px;text-align:center;font-weight:700;color:#475569;">' + sl + '</td>' +
-                    '<td style="padding:10px 12px;">' +
-                      '<div style="font-weight:800;color:#0f172a;">' + g.namaModel + '</div>' +
-                      '<div style="font-size:10.5px;color:#64748b;margin-top:2px;">Bahan: ' + g.material + ' • Size: ' + g.ukuran + '</div>' +
-                    '</td>' +
-                    '<td style="padding:10px 12px;text-align:right;">Rp ' + g.harga.toLocaleString('id-ID') + '</td>' +
-                    '<td style="padding:10px 10px;text-align:center;font-weight:700;">' + g.qty + '</td>' +
-                    '<td style="padding:10px 12px;text-align:right;font-weight:800;color:#0f172a;">Rp ' + (g.qty * g.harga).toLocaleString('id-ID') + '</td>' +
-                  '</tr>';
-                }).join('') +
+                (grouped.length > 0
+                  ? grouped.map(function(g, idx) {
+                      var bg = (idx % 2 === 0) ? '#ffffff' : '#f1f5f9';
+                      var sl = (idx + 1 < 10 ? '0' : '') + (idx + 1) + '.';
+                      return '<tr style="background:' + bg + ';border-bottom:1px solid #e2e8f0;">' +
+                        '<td style="padding:10px;text-align:center;font-weight:700;color:#475569;">' + sl + '</td>' +
+                        '<td style="padding:10px 12px;">' +
+                          '<div style="font-weight:800;color:#0f172a;">' + g.namaModel + '</div>' +
+                          '<div style="font-size:10.5px;color:#64748b;margin-top:2px;">Bahan: ' + g.material + ' • Size: ' + g.ukuran + '</div>' +
+                        '</td>' +
+                        '<td style="padding:10px 12px;text-align:right;">Rp ' + g.harga.toLocaleString('id-ID') + '</td>' +
+                        '<td style="padding:10px 10px;text-align:center;font-weight:700;">' + g.qty + '</td>' +
+                        '<td style="padding:10px 12px;text-align:right;font-weight:800;color:#0f172a;">Rp ' + (g.qty * g.harga).toLocaleString('id-ID') + '</td>' +
+                      '</tr>';
+                    }).join('')
+                  : '<tr style="background:#ffffff;border-bottom:1px solid #e2e8f0;">' +
+                      '<td style="padding:10px;text-align:center;font-weight:700;color:#475569;">01.</td>' +
+                      '<td style="padding:10px 12px;">' +
+                        '<div style="font-weight:800;color:#0f172a;">Saldo Piutang Awal Konsumen</div>' +
+                        '<div style="font-size:10.5px;color:#64748b;margin-top:2px;">' + escExcelHtml_(ord.catatan && ord.catatan !== '-' ? ord.catatan : 'Tagihan sebelum penggunaan sistem web app') + '</div>' +
+                      '</td>' +
+                      '<td style="padding:10px 12px;text-align:right;">Rp ' + totalTagihanVal.toLocaleString('id-ID') + '</td>' +
+                      '<td style="padding:10px 10px;text-align:center;font-weight:700;">-</td>' +
+                      '<td style="padding:10px 12px;text-align:right;font-weight:800;color:#0f172a;">Rp ' + totalTagihanVal.toLocaleString('id-ID') + '</td>' +
+                    '</tr>') +
               '</tbody>' +
             '</table>' +
           '</div>' +

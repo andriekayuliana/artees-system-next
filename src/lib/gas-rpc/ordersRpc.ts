@@ -3,6 +3,7 @@ import {
   GasUser,
   requireGasUser,
   isOwnerOrAdminRole,
+  isOpeningReceivableOrder,
   formatWibDateTime,
   formatWibDateOnly,
   formatWibCompactDate,
@@ -63,8 +64,9 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
   const dateFrom = filters?.dateFrom ? String(filters.dateFrom).trim().slice(0, 10) : '';
   const dateTo = filters?.dateTo ? String(filters.dateTo).trim().slice(0, 10) : '';
   const groupByDate = !!filters?.groupByDate;
+  const includeOpening = !!filters?.includeOpeningReceivables;
 
-  const cacheKey = `orders:${canSeeFinance ? 'fin' : 'nofin'}:${groupByDate ? 'grp' : 'flat'}:${tipeFilter}:${statusFilter}:${statusBayarFilter}:${pelangganFilter}:${platformFilter}:${dateFrom}:${dateTo}:${search}:${filters?.page || 1}:${filters?.pageSize || 25}`;
+  const cacheKey = `orders:${canSeeFinance ? 'fin' : 'nofin'}:${groupByDate ? 'grp' : 'flat'}:${includeOpening ? 'opn' : 'reg'}:${tipeFilter}:${statusFilter}:${statusBayarFilter}:${pelangganFilter}:${platformFilter}:${dateFrom}:${dateTo}:${search}:${filters?.page || 1}:${filters?.pageSize || 25}`;
   return withServerMicroCache(cacheKey, ['order', 'finance'], 45000, async () => {
     const allOrders = await prisma.order.findMany({
       where: { isDeleted: false },
@@ -94,83 +96,84 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
       orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }, { nomorOrder: 'desc' }],
     });
 
-  const customerSet = new Set<string>();
-  const platformSet = new Set<string>();
-  const statusSet = new Set<string>();
-  const filtered: any[] = [];
-  let sumOrders = 0;
-  let sumPcs = 0;
-  let sumTagihan = 0;
-  let sumSisa = 0;
+    const customerSet = new Set<string>();
+    const platformSet = new Set<string>();
+    const statusSet = new Set<string>();
+    const filtered: any[] = [];
+    let sumOrders = 0;
+    let sumPcs = 0;
+    let sumTagihan = 0;
+    let sumSisa = 0;
 
-  for (const r of allOrders) {
-    const tipeOrder = (r.tipeOrder || '').toLowerCase();
-    if (tipeFilter && tipeOrder !== tipeFilter) continue;
+    for (const r of allOrders) {
+      if (!includeOpening && isOpeningReceivableOrder(r)) continue;
+      const tipeOrder = (r.tipeOrder || '').toLowerCase();
+      if (tipeFilter && tipeOrder !== tipeFilter) continue;
 
-    const rawPelanggan = (r.namaPelanggan || '').trim();
-    const rawPlatform = (r.platform || '').trim();
-    const rawStatus = (r.statusOrder || '').trim();
-    if (rawPelanggan) customerSet.add(rawPelanggan);
-    if (rawPlatform) platformSet.add(rawPlatform);
-    if (rawStatus) statusSet.add(rawStatus);
+      const rawPelanggan = (r.namaPelanggan || '').trim();
+      const rawPlatform = (r.platform || '').trim();
+      const rawStatus = (r.statusOrder || '').trim();
+      if (rawPelanggan) customerSet.add(rawPelanggan);
+      if (rawPlatform) platformSet.add(rawPlatform);
+      if (rawStatus) statusSet.add(rawStatus);
 
-    const statusOrder = rawStatus.toLowerCase();
-    const statusBayarLow = (r.statusBayar || '').trim().toLowerCase();
-    const noOrder = (r.nomorOrder || '').toLowerCase();
-    const pelanggan = rawPelanggan.toLowerCase();
-    const platformLow = rawPlatform.toLowerCase();
-    const akun = (r.akunToko || '').toLowerCase();
-    const noMp = (r.nomorMarketplace || '').toLowerCase();
-    const tglOrd = (r.tanggalOrder || '').trim().slice(0, 10);
+      const statusOrder = rawStatus.toLowerCase();
+      const statusBayarLow = (r.statusBayar || '').trim().toLowerCase();
+      const noOrder = (r.nomorOrder || '').toLowerCase();
+      const pelanggan = rawPelanggan.toLowerCase();
+      const platformLow = rawPlatform.toLowerCase();
+      const akun = (r.akunToko || '').toLowerCase();
+      const noMp = (r.nomorMarketplace || '').toLowerCase();
+      const tglOrd = (r.tanggalOrder || '').trim().slice(0, 10);
 
-    if (statusFilter && statusOrder !== statusFilter) continue;
-    if (statusBayarFilter && statusBayarLow !== statusBayarFilter) continue;
-    if (pelangganFilter && pelanggan !== pelangganFilter) continue;
-    if (platformFilter && platformLow !== platformFilter) continue;
-    if (dateFrom && (!tglOrd || tglOrd < dateFrom)) continue;
-    if (dateTo && (!tglOrd || tglOrd > dateTo)) continue;
+      if (statusFilter && statusOrder !== statusFilter) continue;
+      if (statusBayarFilter && statusBayarLow !== statusBayarFilter) continue;
+      if (pelangganFilter && pelanggan !== pelangganFilter) continue;
+      if (platformFilter && platformLow !== platformFilter) continue;
+      if (dateFrom && (!tglOrd || tglOrd < dateFrom)) continue;
+      if (dateTo && (!tglOrd || tglOrd > dateTo)) continue;
 
-    if (search) {
-      const match =
-        noOrder.includes(search) ||
-        pelanggan.includes(search) ||
-        akun.includes(search) ||
-        noMp.includes(search);
-      if (!match) continue;
+      if (search) {
+        const match =
+          noOrder.includes(search) ||
+          pelanggan.includes(search) ||
+          akun.includes(search) ||
+          noMp.includes(search);
+        if (!match) continue;
+      }
+
+      const rowPcs = r.totalPcs || 0;
+      const rowTag = canSeeFinance ? (r.totalTagihan || 0) : 0;
+      const rowSisa = canSeeFinance ? (r.sisaTagihan || 0) : 0;
+      sumOrders++;
+      sumPcs += rowPcs;
+      sumTagihan += rowTag;
+      sumSisa += rowSisa;
+
+      filtered.push({
+        orderId: r.id,
+        nomorOrder: r.nomorOrder,
+        tipeOrder: r.tipeOrder,
+        tanggalOrder: r.tanggalOrder,
+        namaPelanggan: r.namaPelanggan,
+        nomorWa: r.nomorWa || '-',
+        platform: r.platform || 'Direct',
+        akunToko: r.akunToko || '-',
+        nomorMarketplace: r.nomorMarketplace || '-',
+        sumberPesanan: r.sumberPesanan || '-',
+        jenisPesanan: r.jenisPesanan || 'Full Order',
+        totalPcs: rowPcs,
+        totalTagihan: rowTag,
+        totalBayar: canSeeFinance ? (r.totalBayar || 0) : 0,
+        sisaTagihan: rowSisa,
+        statusBayar: canSeeFinance ? r.statusBayar : '-',
+        statusOrder: r.statusOrder,
+        deadline: r.deadline || '-',
+        catatan: r.catatan || '-',
+        createdAt: r.createdAt || '-',
+        createdBy: r.createdBy || '-',
+      });
     }
-
-    const rowPcs = r.totalPcs || 0;
-    const rowTag = canSeeFinance ? (r.totalTagihan || 0) : 0;
-    const rowSisa = canSeeFinance ? (r.sisaTagihan || 0) : 0;
-    sumOrders++;
-    sumPcs += rowPcs;
-    sumTagihan += rowTag;
-    sumSisa += rowSisa;
-
-    filtered.push({
-      orderId: r.id,
-      nomorOrder: r.nomorOrder,
-      tipeOrder: r.tipeOrder,
-      tanggalOrder: r.tanggalOrder,
-      namaPelanggan: r.namaPelanggan,
-      nomorWa: r.nomorWa || '-',
-      platform: r.platform || 'Direct',
-      akunToko: r.akunToko || '-',
-      nomorMarketplace: r.nomorMarketplace || '-',
-      sumberPesanan: r.sumberPesanan || '-',
-      jenisPesanan: r.jenisPesanan || 'Full Order',
-      totalPcs: rowPcs,
-      totalTagihan: rowTag,
-      totalBayar: canSeeFinance ? (r.totalBayar || 0) : 0,
-      sisaTagihan: rowSisa,
-      statusBayar: canSeeFinance ? r.statusBayar : '-',
-      statusOrder: r.statusOrder,
-      deadline: r.deadline || '-',
-      catatan: r.catatan || '-',
-      createdAt: r.createdAt || '-',
-      createdBy: r.createdBy || '-',
-    });
-  }
 
   let page = Math.max(1, filters?.page ? parseInt(filters.page, 10) : 1);
   const pageSize = Math.min(200, Math.max(5, filters?.pageSize ? parseInt(filters.pageSize, 10) : 25));
@@ -253,14 +256,14 @@ export async function handleGetOrders(filters: any, token?: string | null, cooki
   if (page > totalPages) page = totalPages;
   const startIndex = (page - 1) * pageSize;
 
-  return {
-    items: filtered.slice(startIndex, startIndex + pageSize),
-    pagination: { page, pageSize, totalItems, totalPages },
-    summary: { totalOrders: sumOrders, totalPcs: sumPcs, totalTagihan: sumTagihan, totalSisa: sumSisa },
-    customers: Array.from(customerSet).sort(),
-    platforms: Array.from(platformSet).sort(),
-    statuses: Array.from(statusSet).sort(),
-  };
+    return {
+      items: filtered.slice(startIndex, startIndex + pageSize),
+      pagination: { page, pageSize, totalItems, totalPages },
+      summary: { totalOrders: sumOrders, totalPcs: sumPcs, totalTagihan: sumTagihan, totalSisa: sumSisa },
+      customers: Array.from(customerSet).sort(),
+      platforms: Array.from(platformSet).sort(),
+      statuses: Array.from(statusSet).sort(),
+    };
   });
 }
 
@@ -371,16 +374,16 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
 
   const payments = canSeeFinance
     ? ord.payments.map((p) => ({
-        paymentId: p.id,
-        nomorPayment: p.noPayment,
-        tanggal: p.tanggal,
-        tahap: p.tahap,
-        metode: p.metode,
-        nominal: p.nominal,
-        buktiUrl: buktiMetaMap[p.id] || '-',
-        catatan: p.catatan || '-',
-        createdBy: p.createdBy || '-',
-      }))
+      paymentId: p.id,
+      nomorPayment: p.noPayment,
+      tanggal: p.tanggal,
+      tahap: p.tahap,
+      metode: p.metode,
+      nominal: p.nominal,
+      buktiUrl: buktiMetaMap[p.id] || '-',
+      catatan: p.catatan || '-',
+      createdBy: p.createdBy || '-',
+    }))
     : [];
 
   const resData: any = {
@@ -734,7 +737,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
         });
       }
     }
-  } catch {}
+  } catch { }
 
   await setSettingJson('WS_REV_ORDER', String(Date.now()));
   try {
@@ -1268,6 +1271,7 @@ export async function handleGetCustomers(query: string | undefined, token?: stri
       nomorOrder: true,
       tanggalOrder: true,
       tipeOrder: true,
+      jenisPesanan: true,
       totalPcs: true,
       totalTagihan: true,
       sisaTagihan: true,
@@ -1301,11 +1305,14 @@ export async function handleGetCustomers(query: string | undefined, token?: stri
       statsByName[key] = { orderCount: 0, totalPcs: 0, totalOmzet: 0, totalPiutang: 0, lastDate: '', orders: [] };
     }
     const stN = statsByName[key];
-    stN.orderCount++;
-    stN.totalPcs += oRec.totalPcs;
-    stN.totalOmzet += oRec.totalTagihan;
+    const isOpeningRec = isOpeningReceivableOrder(ord);
+    if (!isOpeningRec) {
+      stN.orderCount++;
+      stN.totalPcs += oRec.totalPcs;
+      stN.totalOmzet += oRec.totalTagihan;
+      if (oTglYmd && oTglYmd > stN.lastDate) stN.lastDate = oTglYmd;
+    }
     stN.totalPiutang += oRec.sisaTagihan;
-    if (oTglYmd && oTglYmd > stN.lastDate) stN.lastDate = oTglYmd;
     stN.orders.push(oRec);
     if (oWa.length >= 8) {
       const waKey = oWa.replace(/^62|^0/, '');
@@ -1329,7 +1336,7 @@ export async function handleGetCustomers(query: string | undefined, token?: stri
       statsByName[r.namaPelanggan.trim().toLowerCase()] ||
       (waClean ? statsByWa[waClean] : null) ||
       { orderCount: 0, totalPcs: 0, totalOmzet: 0, totalPiutang: 0, lastDate: '', orders: [] };
-    const finalTotalOrder = Math.max(r.totalOrder || 1, stat.orderCount);
+    const finalTotalOrder = Math.max(r.totalOrder || 0, stat.orderCount);
     let daysSince: number | null = null;
     if (stat.lastDate && /^\d{4}-\d{2}-\d{2}$/.test(stat.lastDate)) {
       const [y, m, d] = stat.lastDate.split('-').map(Number);

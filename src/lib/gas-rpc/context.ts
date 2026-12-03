@@ -134,6 +134,19 @@ export function isProductionSupervisorOrAdminRole(role?: string): boolean {
   return isOwnerOrAdminRole(role) || isKepalaProduksiRole(role);
 }
 
+/**
+ * Returns true if an Order row represents a pre-app Opening Receivable ("Piutang Awal")
+ * rather than an active/historical production order.
+ */
+export function isOpeningReceivableOrder(
+  ord: { jenisPesanan?: string | null; nomorOrder?: string | null } | null | undefined
+): boolean {
+  if (!ord) return false;
+  const jp = String(ord.jenisPesanan || '').trim().toLowerCase();
+  const no = String(ord.nomorOrder || '').trim().toUpperCase();
+  return jp === 'piutang awal' || no.startsWith('PTG-');
+}
+
 export function canEditInventoryMutasiRole(role?: string): boolean {
   return isOwnerRole(role) || isKepalaProduksiRole(role);
 }

@@ -6,6 +6,7 @@ import {
   isOwnerOrAdminRole,
   isKepalaProduksiRole,
   isProductionSupervisorOrAdminRole,
+  isOpeningReceivableOrder,
   formatWibDateTime,
   formatWibDateOnly,
   formatWibCompactDate,
@@ -642,7 +643,9 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
       let countSelesaiOrders = 0;
       let countSelesaiPcs = 0;
 
-      const itemsList = orders.map((ord) => {
+      const itemsList = orders
+        .filter((ord) => !isOpeningReceivableOrder(ord))
+        .map((ord) => {
         const formatted = formatWorksheetOrderRecord(ord, {
           canSeeFinance,
           desainMap,
@@ -705,9 +708,11 @@ export async function getWorksheetKpiSummary() {
     const orders = await prisma.order.findMany({
       where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
       select: {
+        nomorOrder: true,
         totalPcs: true,
         statusOrder: true,
         tipeOrder: true,
+        jenisPesanan: true,
         sublim: { select: { status: true } },
         qc: { select: { jmlSiapJahit: true } },
         konveksiKembali: { select: { jmlKembali: true } },
@@ -724,6 +729,7 @@ export async function getWorksheetKpiSummary() {
     let selesaiPcs = 0;
 
     for (const ord of orders) {
+      if (isOpeningReceivableOrder(ord)) continue;
       const ordPcs = ord.totalPcs || 0;
       totalOrders++;
       totalPcs += ordPcs;
@@ -2086,6 +2092,7 @@ export async function handleGetSuratJalanData(
   const readyOrders: any[] = [];
 
   for (const ord of orders) {
+    if (isOpeningReceivableOrder(ord)) continue;
     const oItems = ord.items.map((it) => {
       const namaModel = it.namaModel || 'Jersey Custom';
       const material = it.materialKain || 'Dryfit Milano 160gsm';

@@ -4,6 +4,8 @@ import {
   requireGasUser,
   isOwnerRole,
   isOwnerOrAdminRole,
+  isOpeningReceivableOrder,
+  formatWibDateTime,
   formatWibDateOnly,
   formatWibCompactDate,
   makeRand3,
@@ -42,15 +44,18 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
         id: true,
         nomorOrder: true,
         tipeOrder: true,
+        jenisPesanan: true,
         statusOrder: true,
         isDeleted: true,
         tanggalOrder: true,
         namaPelanggan: true,
+        nomorWa: true,
         totalPcs: true,
         totalTagihan: true,
         totalBayar: true,
         sisaTagihan: true,
         deadline: true,
+        catatan: true,
       },
       orderBy: { id: 'desc' },
     }),
@@ -137,20 +142,27 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
     if (buku === 'pajak' && !isOrdOnline) continue;
     if (buku === 'nonpajak' && isOrdOnline) continue;
 
-    totalOmzet += ord.totalTagihan || 0;
-    totalPcsTerjual += ord.totalPcs || 0;
+    const isOpeningRec = isOpeningReceivableOrder(ord);
+    if (!isOpeningRec) {
+      totalOmzet += ord.totalTagihan || 0;
+      totalPcsTerjual += ord.totalPcs || 0;
+    }
     if ((ord.sisaTagihan || 0) > 0) {
       piutangPelanggan += ord.sisaTagihan;
       piutangList.push({
         orderId: ord.id,
         nomorOrder: ord.nomorOrder,
         tipeOrder: ord.tipeOrder || 'Online',
+        jenisPesanan: ord.jenisPesanan || 'Full Order',
+        isOpeningReceivable: isOpeningRec,
         tanggalOrder: (ord.tanggalOrder || '-').slice(0, 10),
         pelanggan: ord.namaPelanggan || '-',
+        nomorWa: ord.nomorWa || '-',
         totalTagihan: Math.round(ord.totalTagihan || 0),
         totalBayar: Math.round(ord.totalBayar || 0),
         sisaTagihan: Math.round(ord.sisaTagihan || 0),
         deadline: (ord.deadline || '-').slice(0, 10),
+        catatan: ord.catatan || '-',
       });
     }
   }
@@ -622,6 +634,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
         id: true,
         nomorOrder: true,
         tipeOrder: true,
+        jenisPesanan: true,
         tanggalOrder: true,
         deadline: true,
         namaPelanggan: true,
@@ -690,9 +703,10 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
   const deadlineAlerts: any[] = [];
 
   for (const o of orderRows) {
+    const isOpeningRec = isOpeningReceivableOrder(o);
     const oDate = (o.tanggalOrder || '').slice(0, 10);
     const oDeadline = (o.deadline || '').slice(0, 10);
-    const oPcs = o.totalPcs || 1;
+    const oPcs = isOpeningRec ? 0 : (o.totalPcs || 1);
     const oTagihan = o.totalTagihan || 0;
     const oBayar = o.totalBayar || 0;
     const oSisa = o.sisaTagihan || 0;
@@ -724,7 +738,13 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
       const isRecLate = !!(oDeadline && oDeadline < todayStr);
       if (isRecLate) rec.hasLate = true;
       if (oDeadline && (!rec.nearestDeadline || oDeadline < rec.nearestDeadline)) rec.nearestDeadline = oDeadline;
-      rec.orders.push({ orderId: o.id, nomorOrder: o.nomorOrder, tipe: o.tipeOrder, tanggal: oDate, deadline: oDeadline, sisa: oSisa, isLate: isRecLate });
+      rec.orders.push({ orderId: o.id, nomorOrder: o.nomorOrder, tipe: isOpeningRec ? 'Piutang Awal' : o.tipeOrder, tanggal: oDate, deadline: oDeadline, sisa: oSisa, isLate: isRecLate });
+    }
+
+    if (isOpeningRec) {
+      // Opening receivables represent pre-app balances: count toward totalPiutang only, not new sales omzet/Pcs/HPP.
+      if (canSeeFinance && oSisa > 0) totalPiutang += oSisa;
+      continue;
     }
 
     if (o.statusOrder !== 'Selesai' && o.statusOrder !== 'Dikirim' && oDeadline && /^\d{4}-\d{2}-\d{2}$/.test(oDeadline) && oDeadline <= todayStr) {
@@ -896,6 +916,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     };
 
     for (const o of orderRows) {
+      if (isOpeningReceivableOrder(o)) continue;
       const moDate = (o.tanggalOrder || '').slice(0, 10);
       const moPref = moDate.slice(0, 7);
       if (moPref !== curMonthPrefix && moPref !== prevMonthPrefix) continue;
@@ -1035,4 +1056,191 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
   };
     }
   );
+}
+
+/**
+ * Creates or updates a pre-app Opening Receivable ("Piutang Awal") without Pcs or production items.
+ */
+export async function handleSaveOpeningReceivable(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role) && user.role !== 'FINANCE') {
+    throw new Error('Akses ditolak: Hanya Owner, Admin, atau Finance yang berhak mencatat piutang awal.');
+  }
+
+  const namaPelanggan = String(payload?.namaPelanggan || '').trim();
+  if (!namaPelanggan) throw new Error('Nama konsumen wajib diisi.');
+  const nominalPiutang = parseFloat(payload?.nominalPiutang);
+  if (!Number.isFinite(nominalPiutang) || nominalPiutang <= 0) {
+    throw new Error('Nominal piutang harus lebih dari Rp 0.');
+  }
+
+  const tipeRaw = String(payload?.tipeOrder || 'Offline').trim();
+  const tipeOrder = tipeRaw === 'Online' || tipeRaw === 'Makloon' ? tipeRaw : 'Offline';
+  const nomorWa = String(payload?.nomorWa || '').trim() || '-';
+  const todayStr = formatWibDateOnly();
+  const tanggalOrder = String(payload?.tanggalOrder || '').trim().slice(0, 10) || todayStr;
+  const deadline = String(payload?.deadline || '').trim().slice(0, 10) || '-';
+  const catatan = String(payload?.catatan || '').trim() || 'Piutang awal sebelum penggunaan web app';
+  const now = formatWibDateTime();
+  const compactDate = formatWibCompactDate();
+
+  const editOrderId = String(payload?.orderId || '').trim();
+  let orderId = editOrderId;
+  let nomorOrder = '';
+
+  if (editOrderId) {
+    const existing = await prisma.order.findFirst({
+      where: { OR: [{ id: editOrderId }, { nomorOrder: editOrderId }] },
+    });
+    if (!existing || existing.isDeleted) throw new Error('Data piutang awal tidak ditemukan.');
+    if (!isOpeningReceivableOrder(existing)) {
+      throw new Error('Order produksi reguler tidak dapat diedit melalui form Piutang Awal.');
+    }
+    const alreadyPaid = Number(existing.totalBayar) || 0;
+    if (nominalPiutang < alreadyPaid) {
+      throw new Error(`Nominal piutang (Rp ${nominalPiutang.toLocaleString('id-ID')}) tidak boleh lebih kecil dari pembayaran yang sudah tercatat (Rp ${alreadyPaid.toLocaleString('id-ID')}).`);
+    }
+    const sisaTagihan = nominalPiutang - alreadyPaid;
+    const statusBayar = sisaTagihan <= 0 ? 'Lunas' : alreadyPaid > 0 ? 'DP / Sebagian' : 'Belum Bayar';
+    orderId = existing.id;
+    nomorOrder = existing.nomorOrder;
+
+    await prisma.order.update({
+      where: { id: existing.id },
+      data: {
+        tipeOrder,
+        tanggalOrder,
+        namaPelanggan,
+        nomorWa,
+        hargaKotor: nominalPiutang,
+        totalTagihan: nominalPiutang,
+        sisaTagihan,
+        statusBayar,
+        deadline,
+        catatan,
+      },
+    });
+    await logGasActivity(
+      user.userId,
+      user.username,
+      'Edit Piutang Awal',
+      'Finance',
+      existing.id,
+      String(existing.totalTagihan || 0),
+      String(nominalPiutang),
+      `${namaPelanggan} (${nomorOrder})`
+    );
+  } else {
+    orderId = `ORD-ID-${compactDate}-${Date.now().toString().slice(-6)}-${makeRand3()}`;
+    nomorOrder = `PTG-${compactDate}-${makeRand3()}`;
+    await prisma.order.create({
+      data: {
+        id: orderId,
+        nomorOrder,
+        tipeOrder,
+        tanggalOrder,
+        namaPelanggan,
+        nomorWa,
+        platform: 'Piutang Awal',
+        akunToko: '-',
+        nomorMarketplace: '-',
+        sumberPesanan: 'Saldo Piutang Lama',
+        jenisPesanan: 'Piutang Awal',
+        totalPcs: 0,
+        hargaKotor: nominalPiutang,
+        diskon: 0,
+        biayaTambahan: 0,
+        biayaAdminMarketplace: 0,
+        totalTagihan: nominalPiutang,
+        totalBayar: 0,
+        sisaTagihan: nominalPiutang,
+        statusBayar: 'Belum Bayar',
+        statusOrder: 'Selesai',
+        deadline,
+        catatan,
+        createdAt: now,
+        createdBy: user.namaLengkap,
+        isDeleted: false,
+      },
+    });
+    await logGasActivity(
+      user.userId,
+      user.username,
+      'Input Piutang Awal',
+      'Finance',
+      orderId,
+      '-',
+      `Rp ${nominalPiutang.toLocaleString('id-ID')}`,
+      `${namaPelanggan} (${nomorOrder})`
+    );
+  }
+
+  // Sinkronisasi ringan ke CRM Pelanggan agar konsumen juga muncul di tab Data Pelanggan
+  try {
+    const existingCust = await prisma.customer.findFirst({
+      where: { namaPelanggan: { equals: namaPelanggan, mode: 'insensitive' } },
+    });
+    if (existingCust) {
+      if (nomorWa && nomorWa !== '-' && (!existingCust.nomorWa || existingCust.nomorWa === '-')) {
+        await prisma.customer.update({ where: { id: existingCust.id }, data: { nomorWa } });
+      }
+    } else {
+      await prisma.customer.create({
+        data: {
+          id: `CUST-${compactDate}-${Math.floor(Math.random() * 10000)}`,
+          namaPelanggan,
+          nomorWa,
+          platformUtama: tipeOrder,
+          akunToko: '-',
+          alamat: '-',
+          catatan: 'Auto dari Piutang Awal ' + nomorOrder,
+          totalOrder: 0,
+          createdAt: now,
+          createdBy: user.namaLengkap,
+        },
+      });
+    }
+  } catch { }
+
+  return {
+    success: true,
+    orderId,
+    nomorOrder,
+    message: editOrderId
+      ? `Piutang awal ${nomorOrder} (${namaPelanggan}) berhasil diperbarui.`
+      : `Piutang awal ${nomorOrder} (${namaPelanggan}) sebesar Rp ${nominalPiutang.toLocaleString('id-ID')} berhasil dicatat.`,
+  };
+}
+
+/**
+ * Soft-deletes an Opening Receivable if no payments have been recorded against it yet.
+ */
+export async function handleDeleteOpeningReceivable(orderId: string, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role) && user.role !== 'FINANCE') {
+    throw new Error('Akses ditolak: Hanya Owner, Admin, atau Finance yang berhak menghapus piutang awal.');
+  }
+  const existing = await prisma.order.findFirst({
+    where: { OR: [{ id: orderId }, { nomorOrder: orderId }] },
+    include: { payments: { select: { id: true } } },
+  });
+  if (!existing || existing.isDeleted) throw new Error('Data piutang awal tidak ditemukan.');
+  if (!isOpeningReceivableOrder(existing)) {
+    throw new Error('Data ini bukan Piutang Awal dan tidak dapat dihapus dari modul Piutang.');
+  }
+  if ((existing.payments && existing.payments.length > 0) || (Number(existing.totalBayar) || 0) > 0) {
+    throw new Error('Piutang awal ini sudah memiliki riwayat pembayaran. Hapus riwayat pembayaran di tombol Bayar / Cicil terlebih dahulu.');
+  }
+  await prisma.order.update({ where: { id: existing.id }, data: { isDeleted: true } });
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Hapus Piutang Awal',
+    'Finance',
+    existing.id,
+    `Rp ${(existing.sisaTagihan || 0).toLocaleString('id-ID')}`,
+    'Dihapus',
+    `${existing.namaPelanggan} (${existing.nomorOrder})`
+  );
+  return { success: true, message: `Piutang awal ${existing.nomorOrder} berhasil dihapus.` };
 }
