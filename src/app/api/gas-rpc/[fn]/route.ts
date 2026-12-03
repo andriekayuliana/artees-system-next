@@ -97,6 +97,10 @@ import {
   handleDeleteOpeningReceivable,
 } from '@/lib/gas-rpc/financeRpc';
 import {
+  handlePreviewMarketplaceReconcile,
+  handleApplyMarketplaceReconcile,
+} from '@/lib/gas-rpc/marketplaceRpc';
+import {
   handleGetInventory,
   handleGetCuttingDashboard,
   handleGetInventoryDashboard,
@@ -195,6 +199,8 @@ const MUTATION_DOMAIN_MAP: Record<string, SyncDomainKey[]> = {
   apiDeleteMakloonInvoice: ['finance', 'dashboard'],
   apiSaveOpeningReceivable: ['finance', 'dashboard', 'customers'],
   apiDeleteOpeningReceivable: ['finance', 'dashboard', 'customers'],
+  apiPreviewMarketplaceReconcile: ['finance'],
+  apiApplyMarketplaceReconcile: ['finance', 'order', 'dashboard', 'customers'],
   apiAdjustInventoryStock: ['inventory', 'dashboard'],
   apiUpdateInventoryMutasi: ['inventory', 'dashboard'],
   apiDeleteInventoryMutasi: ['inventory', 'dashboard'],
@@ -538,6 +544,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         break;
       case 'apiDeleteOpeningReceivable':
         result = await handleDeleteOpeningReceivable(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiPreviewMarketplaceReconcile':
+        result = await handlePreviewMarketplaceReconcile(param, token, cookieUser);
+        break;
+      case 'apiApplyMarketplaceReconcile':
+        result = await handleApplyMarketplaceReconcile(param, token, cookieUser);
         break;
 
       // Inventory, Cutting & Purchasing

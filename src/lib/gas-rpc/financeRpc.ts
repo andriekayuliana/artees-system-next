@@ -5,6 +5,8 @@ import {
   isOwnerRole,
   isOwnerOrAdminRole,
   isOpeningReceivableOrder,
+  resolvePrivateMarketplaceShop,
+  normalizeMarketplaceOrderNo,
   formatWibDateTime,
   formatWibDateOnly,
   formatWibCompactDate,
@@ -12,6 +14,7 @@ import {
   logGasActivity,
 } from './context';
 import { getWorksheetKpiSummary, getTodayDailyChecklistSummary } from './productionRpc';
+import { buildMarketplaceShopBreakdown } from './marketplaceRpc';
 import { withServerMicroCache } from './mediaCache';
 
 export async function handleGetFinanceSummary(filters: any, token?: string | null, cookieUser?: GasUser | null) {
@@ -45,6 +48,9 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
         nomorOrder: true,
         tipeOrder: true,
         jenisPesanan: true,
+        platform: true,
+        nomorMarketplace: true,
+        biayaAdminMarketplace: true,
         statusOrder: true,
         isDeleted: true,
         tanggalOrder: true,
@@ -143,6 +149,8 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
     if (buku === 'nonpajak' && isOrdOnline) continue;
 
     const isOpeningRec = isOpeningReceivableOrder(ord);
+    const mpShop = resolvePrivateMarketplaceShop(ord);
+    const mpNo = normalizeMarketplaceOrderNo(ord.nomorMarketplace);
     if (!isOpeningRec) {
       totalOmzet += ord.totalTagihan || 0;
       totalPcsTerjual += ord.totalPcs || 0;
@@ -155,6 +163,11 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
         tipeOrder: ord.tipeOrder || 'Online',
         jenisPesanan: ord.jenisPesanan || 'Full Order',
         isOpeningReceivable: isOpeningRec,
+        isPrivateMarketplace: !!mpShop,
+        hasMarketplaceNo: !!mpNo,
+        shopLabel: mpShop ? mpShop.shortLabel : '',
+        nomorMarketplace: ord.nomorMarketplace || '-',
+        biayaAdminMarketplace: Math.round(ord.biayaAdminMarketplace || 0),
         tanggalOrder: (ord.tanggalOrder || '-').slice(0, 10),
         pelanggan: ord.namaPelanggan || '-',
         nomorWa: ord.nomorWa || '-',
@@ -235,6 +248,20 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
       })
       .sort((a, b) => b.nominal - a.nominal);
 
+  const marketplaceBreakdown = buildMarketplaceShopBreakdown(orderRows);
+  const marketplacePayoutHistory = biayaRows
+    .filter((b) => String(b.kategori || '') === 'Pencairan Marketplace')
+    .slice(0, 40)
+    .map((b) => ({
+      biayaId: b.id,
+      noTransaksi: b.noTransaksi,
+      tanggal: (b.tanggal || '').slice(0, 10) || '-',
+      shopKey: b.refId || '-',
+      nominal: Math.round(b.nominal || 0),
+      keterangan: b.keterangan || '-',
+      createdBy: b.createdBy || '-',
+    }));
+
   const res: any = {
     totalPemasukan: Math.round(totalPemasukan),
     totalPengeluaran: Math.round(totalPengeluaran),
@@ -244,6 +271,8 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
     piutangPelanggan: Math.round(piutangPelanggan),
     piutangCount: piutangList.length,
     piutangList,
+    marketplaceBreakdown,
+    marketplacePayoutHistory,
     utangSupplier: Math.round(utangSupplier),
     utangSupplierCount,
     menungguHargaPoCount,
@@ -640,6 +669,8 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
         namaPelanggan: true,
         nomorWa: true,
         platform: true,
+        nomorMarketplace: true,
+        biayaAdminMarketplace: true,
         statusOrder: true,
         totalPcs: true,
         totalTagihan: true,
@@ -712,9 +743,12 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     const oSisa = o.sisaTagihan || 0;
     const oCust = (o.namaPelanggan || 'Umum').trim();
     const oWa = (o.nomorWa || '').trim();
-    const oPlat = o.tipeOrder === 'Offline' ? 'Offline / Tim' : (o.platform || 'Shopee').trim();
+    const mpShop = resolvePrivateMarketplaceShop(o);
+    const oPlat = mpShop
+      ? mpShop.shortLabel
+      : (o.tipeOrder === 'Offline' ? 'Offline / Tim' : (o.platform || 'Reseller').trim());
 
-    if (canSeeFinance && oSisa > 0) {
+    if (canSeeFinance && oSisa > 0 && !mpShop) {
       const rKey = oCust.toLowerCase();
       if (!receivableMap[rKey]) {
         receivableMap[rKey] = {
@@ -868,8 +902,11 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
       if (startStr && bDate < startStr) continue;
       if (endStr && bDate > endStr) continue;
     }
-    if (br.jenisArus === 'Pemasukan') kasMasuk += br.nominal;
-    else kasKeluar += br.nominal;
+    if (br.jenisArus === 'Pemasukan') {
+      const bKat = String(br.kategori || '');
+      if (bKat === 'Pencairan Marketplace' || bKat === 'Pemasukan Order Pelanggan') continue;
+      kasMasuk += br.nominal;
+    } else kasKeluar += br.nominal;
   }
 
   const jerseyOmzet = totalOmzet;
@@ -1009,6 +1046,9 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     };
   }
 
+  const marketplaceBreakdown = buildMarketplaceShopBreakdown(orderRows);
+  const resellerOfflinePiutang = Object.values(receivableMap).reduce((s: number, r: any) => s + (Number(r.sisaPiutang) || 0), 0);
+
   return {
     isOwner,
     canSeeFinance,
@@ -1019,7 +1059,13 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
       totalOrders,
       totalPcs,
       totalOmzet: canSeeFinance ? totalOmzet : null,
-      totalPiutang: canSeeFinance ? totalPiutang : null,
+      totalPiutang: canSeeFinance ? resellerOfflinePiutang : null,
+      marketplaceEscrowNew: canSeeFinance ? marketplaceBreakdown.totals.escrowPendingAmount : null,
+      marketplaceEscrowCount: marketplaceBreakdown.totals.escrowPendingCount,
+      marketplaceLegacyAmount: canSeeFinance ? marketplaceBreakdown.totals.legacyUnreconciledAmount : null,
+      marketplaceLegacyCount: marketplaceBreakdown.totals.legacyUnreconciledCount,
+      marketplaceFeeTotal: canSeeFinance ? marketplaceBreakdown.totals.feeTotal : null,
+      marketplaceSettledNet: canSeeFinance ? marketplaceBreakdown.totals.settledNet : null,
       onlineOrders,
       onlinePcs,
       onlineOmzet: canSeeFinance ? onlineOmzet : null,
@@ -1046,6 +1092,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     customerReceivables: canSeeFinance
       ? Object.values(receivableMap).sort((a: any, b: any) => b.sisaPiutang - a.sisaPiutang)
       : [],
+    marketplaceBreakdown: canSeeFinance ? marketplaceBreakdown : null,
     deadlineAlerts: deadlineAlerts.sort((a, b) => a.deadline.localeCompare(b.deadline)),
     lowStockItems: invRows
       .filter((r) => r.status !== 'Dihapus' && r.stok <= 5)

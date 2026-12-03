@@ -1959,14 +1959,19 @@ function renderDashboardAnalytics(data) {
         '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Online: ' + (k.onlinePcs || 0) + ' Pcs • Offline: ' + (k.offlinePcs || 0) + ' Pcs' + ((k.makloonOmzet || 0) > 0 ? (' • Makloon: Rp ' + k.makloonOmzet.toLocaleString('id-ID')) : '') + '</div>' +
       '</div>' +
 
-      '<div class="metric-card">' +
+      '<div class="metric-card" onclick="openMarketplaceReconcileShortcut()" style="cursor:pointer;" title="Klik untuk kelola piutang &amp; rekonsiliasi 4 toko marketplace">' +
         '<div class="metric-card-header">' +
           '<div class="metric-icon-box orange"><svg width="20" height="20" fill="currentColor" viewBox="0 0 24 24"><path d="M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z"/></svg></div>' +
-          '<span class="badge-trend" style="background:#fee2e2;color:#dc2626;">Tagihan</span>' +
+          '<span class="badge-trend" style="background:#fee2e2;color:#dc2626;">Reseller &amp; Offline</span>' +
         '</div>' +
-        '<div class="metric-title">Piutang / Belum Lunas</div>' +
+        '<div class="metric-title">Piutang Konsumen &amp; Reseller</div>' +
         '<div class="metric-value" style="color:' + ((k.totalPiutang || 0) > 0 ? '#dc2626' : '#16a34a') + ';">Rp ' + ((k.totalPiutang || 0).toLocaleString('id-ID')) + '</div>' +
-        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Sisa tagihan order periode ini</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">' +
+          ((k.marketplaceEscrowNew || 0) > 0
+            ? ('Escrow 4 Toko MP: <strong style="color:#4338ca;">Rp ' + Number(k.marketplaceEscrowNew).toLocaleString('id-ID') + '</strong> (' + (k.marketplaceEscrowCount || 0) + ' order) • ')
+            : '4 Toko MP terpisah • ') +
+          '<em style="color:var(--primary);font-style:normal;font-weight:600;">Rekon 4 Toko →</em>' +
+        '</div>' +
       '</div>' +
 
       '<div class="metric-card">' +
@@ -2148,17 +2153,19 @@ function renderDashboardAnalytics(data) {
         areaChartHtml +
       '</div>' +
 
+      (data.marketplaceBreakdown ? renderMarketplaceShopCardsPanel_(data.marketplaceBreakdown, true) : '') +
+
       (k.totalPiutang !== null ?
         '<div class="content-card" style="padding:18px;border-top:3px solid #dc2626;">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">' +
             '<div>' +
               '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-                '<h4 style="margin:0;font-size:15px;font-weight:800;">💳 Laporan Piutang Tiap Konsumen</h4>' +
+                '<h4 style="margin:0;font-size:15px;font-weight:800;">💳 Laporan Piutang Konsumen &amp; Reseller (Harga Fix)</h4>' +
                 '<span class="status-pill" style="background:#fef2f2;color:#dc2626;font-weight:700;">' +
                   window._dashReceivablesList.length + ' Konsumen • Total Rp ' + Math.round(totalPiutangAll).toLocaleString('id-ID') +
                 '</span>' +
               '</div>' +
-              '<small style="color:var(--text-muted);">Klik nama konsumen atau tombol aksi di dalam box untuk langsung kelola tagihan</small>' +
+              '<small style="color:var(--text-muted);">Khusus Reseller, Offline, &amp; Piutang Awal (4 Toko MP dipisahkan ke panel di atas)</small>' +
             '</div>' +
             '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
               '<input type="text" id="dashReceivablesSearch" class="input-control search-input" style="min-width:190px;padding:6px 10px;font-size:12px;" placeholder="Cari nama konsumen..." oninput="renderDashReceivablesTable()">' +
@@ -2277,6 +2284,69 @@ function resolveDashChecklistUrgent(dateStr) {
     showToast((res && res.message) || 'Kendala ditandai sudah ditangani.', 'success');
     fetchDashboardAnalytics(window.currentDashPeriod || '30days');
   });
+}
+
+function openMarketplaceReconcileShortcut() {
+  if (!window.financeFilterState) {
+    window.financeFilterState = { periode: 'all', buku: 'all', jenis: 'all', kategori: 'all', search: '', tab: 'marketplace', chartMode: 'out' };
+  } else {
+    window.financeFilterState.tab = 'marketplace';
+  }
+  switchTab('finance');
+}
+
+function renderMarketplaceShopCardsPanel_(mb, withActionBtn) {
+  if (!mb || !Array.isArray(mb.shops)) return '';
+  var resBucket = mb.reseller || {};
+  var totals = mb.totals || {};
+
+  var cardsHtml = mb.shops.map(function(s) {
+    var isTikTok = (s.platform || '').toLowerCase().indexOf('tiktok') !== -1;
+    var accent = isTikTok ? '#0f172a' : '#ea580c';
+    var badgeBg = isTikTok ? '#e2e8f0' : '#ffedd5';
+    var badgeClr = isTikTok ? '#0f172a' : '#c2410c';
+    return '<div style="border:1px solid #e2e8f0;border-top:3px solid ' + accent + ';border-radius:10px;padding:12px;background:#fff;display:flex;flex-direction:column;gap:6px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
+        '<strong style="font-size:12.5px;color:#0f172a;">' + escExcelHtml_(s.namaPelanggan) + '</strong>' +
+        '<span style="background:' + badgeBg + ';color:' + badgeClr + ';padding:2px 6px;border-radius:999px;font-size:10px;font-weight:800;white-space:nowrap;">' + escExcelHtml_(s.platform) + '</span>' +
+      '</div>' +
+      '<div style="font-size:11px;color:var(--text-muted);">' + s.totalOrders + ' Order • Potongan: <strong>' + (s.avgFeePct || 0) + '%</strong></div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px;padding-top:6px;border-top:1px dashed #e2e8f0;font-size:11px;">' +
+        '<div><div style="font-size:10px;color:var(--text-muted);">Sudah Cair</div><strong style="color:#16a34a;">Rp ' + Number(s.settledNet || 0).toLocaleString('id-ID') + '</strong></div>' +
+        '<div><div style="font-size:10px;color:var(--text-muted);">Escrow Baru</div><strong style="color:#4338ca;">Rp ' + Number(s.escrowPendingAmount || 0).toLocaleString('id-ID') + '</strong></div>' +
+      '</div>' +
+      '<div style="font-size:10.5px;color:var(--text-muted);">Potongan MP: <strong style="color:#dc2626;">Rp ' + Number(s.feeTotal || 0).toLocaleString('id-ID') + '</strong>' +
+        (s.legacyUnreconciledCount > 0 ? (' • Lama: ' + s.legacyUnreconciledCount + ' ord') : '') +
+      '</div>' +
+    '</div>';
+  }).join('');
+
+  cardsHtml += '<div style="border:1px solid #cbd5e1;border-top:3px solid #7c3aed;border-radius:10px;padding:12px;background:#faf5ff;display:flex;flex-direction:column;gap:6px;">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
+      '<strong style="font-size:12.5px;color:#4c1d95;">Reseller Online</strong>' +
+      '<span style="background:#ede9fe;color:#6d28d9;padding:2px 6px;border-radius:999px;font-size:10px;font-weight:800;">Harga Fix</span>' +
+    '</div>' +
+    '<div style="font-size:11px;color:#5b21b6;">' + (resBucket.totalOrders || 0) + ' Order • Tanpa Potongan MP</div>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px;padding-top:6px;border-top:1px dashed #ddd6fe;font-size:11px;">' +
+      '<div><div style="font-size:10px;color:#6d28d9;">Terbayar</div><strong style="color:#16a34a;">Rp ' + Number(resBucket.settledNet || 0).toLocaleString('id-ID') + '</strong></div>' +
+      '<div><div style="font-size:10px;color:#6d28d9;">Piutang Fix</div><strong style="color:#dc2626;">Rp ' + Number(resBucket.escrowPendingAmount || 0).toLocaleString('id-ID') + '</strong></div>' +
+    '</div>' +
+    '<div style="font-size:10.5px;color:#5b21b6;">Total Tagihan: <strong>Rp ' + Number(resBucket.grossTotal || 0).toLocaleString('id-ID') + '</strong></div>' +
+  '</div>';
+
+  return '<div class="content-card" style="padding:16px;margin-bottom:16px;border-top:3px solid #4338ca;">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">' +
+      '<div>' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+          '<h4 style="margin:0;font-size:15px;font-weight:800;">🏪 Monitoring 4 Toko Pribadi vs Reseller (Harga Fix)</h4>' +
+          '<span class="status-pill" style="background:#eef2ff;color:#4338ca;font-weight:700;">Cair: Rp ' + Number(totals.settledNet || 0).toLocaleString('id-ID') + ' • Potongan MP: Rp ' + Number(totals.feeTotal || 0).toLocaleString('id-ID') + '</span>' +
+        '</div>' +
+        '<small style="color:var(--text-muted);">Order baru ber-ID Pesanan Marketplace dihitung di Escrow Baru hingga laporan dana Shopee/TikTok di-upload</small>' +
+      '</div>' +
+      (withActionBtn ? '<button type="button" class="btn btn-primary btn-sm" style="background:#4338ca;border-color:#4338ca;" onclick="openMarketplaceReconcileShortcut()">📥 Upload &amp; Rekon 4 Toko</button>' : '') +
+    '</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;">' + cardsHtml + '</div>' +
+  '</div>';
 }
 
 function openInvoicesForCustomer(customerQuery, statusVal) {
@@ -3409,8 +3479,11 @@ function renderCustomersTableContent() {
       : (c.tier === 'REPEAT'
         ? '<span style="background:#ede9fe;color:#6d28d9;padding:2px 6px;border-radius:999px;font-size:10px;font-weight:800;margin-left:6px;">🔁 Repeat</span>'
         : '<span style="background:#f1f5f9;color:#475569;padding:2px 6px;border-radius:999px;font-size:10px;font-weight:700;margin-left:6px;">🆕 Baru</span>');
+    var privShopBadge = c.isPrivateMarketplace
+      ? '<span style="background:#eef2ff;color:#4338ca;padding:2px 6px;border-radius:999px;font-size:10px;font-weight:800;margin-left:6px;">🏪 Toko Pribadi</span>'
+      : '';
     var piutangBadge = (c.totalPiutang > 0 && canFin)
-      ? '<div style="margin-top:3px;"><span style="background:#fee2e2;color:#dc2626;padding:2px 6px;border-radius:6px;font-size:10.5px;font-weight:700;">💳 Piutang: Rp ' + Number(c.totalPiutang).toLocaleString('id-ID') + '</span></div>'
+      ? '<div style="margin-top:3px;"><span style="background:' + (c.isPrivateMarketplace ? '#eef2ff;color:#4338ca;' : '#fee2e2;color:#dc2626;') + 'padding:2px 6px;border-radius:6px;font-size:10.5px;font-weight:700;">' + (c.isPrivateMarketplace ? '⏳ Belum Cair MP: Rp ' : '💳 Piutang: Rp ') + Number(c.totalPiutang).toLocaleString('id-ID') + '</span></div>'
       : '';
     var waUrl = buildCrmWaUrl(c.nomorWa, c.namaPelanggan);
     var followBadge = (typeof c.daysSinceLastOrder === 'number' && c.daysSinceLastOrder > 30)
@@ -3418,7 +3491,7 @@ function renderCustomersTableContent() {
       : (typeof c.daysSinceLastOrder === 'number' ? '<div style="font-size:11px;color:var(--text-muted);">(' + (c.daysSinceLastOrder === 0 ? 'Hari ini' : c.daysSinceLastOrder + ' hari lalu') + ')</div>' : '');
 
     html += '<tr>' +
-      '<td><strong>' + c.namaPelanggan + '</strong>' + tierBadge + piutangBadge + '</td>' +
+      '<td><strong>' + c.namaPelanggan + '</strong>' + tierBadge + privShopBadge + piutangBadge + '</td>' +
       '<td>' +
         '<div>' + (c.nomorWa || '-') + '</div>' +
         (waUrl ? '<a href="' + waUrl + '" target="_blank" rel="noopener" class="btn btn-secondary btn-sm" style="margin-top:3px;padding:2px 8px;font-size:10.5px;color:#15803d;border-color:#86efac;background:#f0fdf4;text-decoration:none;display:inline-block;">💬 Chat WA</a>' : '') +
@@ -7069,6 +7142,7 @@ function loadFinanceView(container, silent) {
           '<button id="finTabBtnKas" class="btn btn-sm" onclick="switchFinanceSubTab(\'kas\')">📒 Buku Kas Operasional</button>' +
           '<button id="finTabBtnPiutang" class="btn btn-sm" onclick="switchFinanceSubTab(\'piutang\')">🧾 Daftar Piutang Pelanggan</button>' +
           '<button id="finTabBtnPoSupplier" class="btn btn-sm" onclick="switchFinanceSubTab(\'poSupplier\')">💳 Tagihan &amp; PO Supplier</button>' +
+          '<button id="finTabBtnMarketplace" class="btn btn-sm" onclick="switchFinanceSubTab(\'marketplace\')">🏪 Rekonsiliasi 4 Toko MP</button>' +
           '<button type="button" class="btn btn-sm btn-secondary" style="background:#f5f3ff;color:#5b21b6;border-color:#c4b5fd;font-weight:700;" onclick="openOpeningReceivableModal()">+ Input Piutang Awal</button>' +
         '</div>' +
         '<span id="financeTableCountInfo" style="font-size:11px;color:var(--text-muted);"></span>' +
@@ -7267,6 +7341,7 @@ function renderFinanceTablesFromCache() {
   var btnKas = document.getElementById('finTabBtnKas');
   var btnPiutang = document.getElementById('finTabBtnPiutang');
   var btnPoSup = document.getElementById('finTabBtnPoSupplier');
+  var btnMp = document.getElementById('finTabBtnMarketplace');
   if (btnKas) btnKas.className = 'btn btn-sm ' + (st.tab === 'kas' ? 'btn-primary' : 'btn-secondary');
   if (btnPiutang) {
     btnPiutang.className = 'btn btn-sm ' + (st.tab === 'piutang' ? 'btn-primary' : 'btn-secondary');
@@ -7278,6 +7353,18 @@ function renderFinanceTablesFromCache() {
       ? (' <span style="background:#dc2626;color:#fff;padding:1px 6px;border-radius:999px;font-size:10px;margin-left:4px;">' + res.menungguHargaPoCount + ' Tunggu Harga</span>')
       : (' (' + (res.utangSupplierCount || 0) + ' Belum Lunas)');
     btnPoSup.innerHTML = '💳 Tagihan &amp; PO Supplier' + poBadge;
+  }
+  if (btnMp) {
+    var mpEscrowCnt = (res.marketplaceBreakdown && res.marketplaceBreakdown.totals) ? (res.marketplaceBreakdown.totals.escrowPendingCount || 0) : 0;
+    btnMp.className = 'btn btn-sm ' + (st.tab === 'marketplace' ? 'btn-primary' : 'btn-secondary');
+    if (st.tab !== 'marketplace') btnMp.style.cssText = 'color:#4338ca;border-color:#c7d2fe;background:#eef2ff;font-weight:700;';
+    else btnMp.style.cssText = 'background:#4338ca;border-color:#4338ca;';
+    btnMp.innerHTML = '🏪 Rekonsiliasi 4 Toko MP' + (mpEscrowCnt > 0 ? (' (' + mpEscrowCnt + ' Escrow)') : '');
+  }
+
+  if (st.tab === 'marketplace') {
+    renderFinanceMarketplaceTab_(res, arusBox, countInfo);
+    return;
   }
 
   if (st.tab === 'poSupplier') {
@@ -7355,26 +7442,38 @@ function renderFinanceTablesFromCache() {
 
   if (st.tab === 'piutang') {
     var q = (st.search || '').toLowerCase().trim();
-    var pList = (res.piutangList || []).filter(function(p) {
+    var pSeg = st.piutangSegment || 'reseller_offline';
+    var allPiutang = res.piutangList || [];
+    var cntNonMp = allPiutang.filter(function(x) { return !x.isPrivateMarketplace; }).length;
+    var cntMp = allPiutang.length - cntNonMp;
+    var pList = allPiutang.filter(function(p) {
+      if (pSeg === 'reseller_offline' && p.isPrivateMarketplace) return false;
+      if (pSeg === 'marketplace' && !p.isPrivateMarketplace) return false;
       if (!q) return true;
-      var hay = ((p.nomorOrder || '') + ' ' + (p.pelanggan || '') + ' ' + (p.tipeOrder || '')).toLowerCase();
+      var hay = ((p.nomorOrder || '') + ' ' + (p.pelanggan || '') + ' ' + (p.tipeOrder || '') + ' ' + (p.nomorMarketplace || '')).toLowerCase();
       return hay.indexOf(q) !== -1;
     });
-    if (countInfo) countInfo.textContent = pList.length + ' order belum lunas';
+    if (countInfo) countInfo.textContent = pList.length + ' tagihan ditampilkan';
+
+    var segBarHtml = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:12px;">' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
+        '<button type="button" class="floor-filter-pill ' + (pSeg === 'reseller_offline' ? 'active' : '') + '" onclick="setFinancePiutangSegment(\'reseller_offline\')">🤝 Reseller, Offline &amp; Piutang Awal (' + cntNonMp + ')</button>' +
+        '<button type="button" class="floor-filter-pill ' + (pSeg === 'marketplace' ? 'active' : '') + '" onclick="setFinancePiutangSegment(\'marketplace\')">🏪 4 Toko Marketplace (' + cntMp + ')</button>' +
+        '<button type="button" class="floor-filter-pill ' + (pSeg === 'all' ? 'active' : '') + '" onclick="setFinancePiutangSegment(\'all\')">Semua (' + allPiutang.length + ')</button>' +
+      '</div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+        '<button type="button" class="btn btn-sm btn-primary" style="background:#7c3aed;border-color:#7c3aed;" onclick="openOpeningReceivableModal()">+ Input Piutang Awal</button>' +
+        '<button type="button" class="btn btn-sm btn-secondary" style="color:#4338ca;border-color:#c7d2fe;background:#eef2ff;font-weight:700;" onclick="switchFinanceSubTab(\'marketplace\')">📥 Rekon 4 Toko MP</button>' +
+      '</div>' +
+    '</div>';
 
     if (pList.length === 0) {
-      arusBox.innerHTML = '<div style="padding:24px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">' +
-        '<span style="color:#16a34a;font-weight:600;">✅ Tidak ada piutang pelanggan tertunggak.</span>' +
-        '<button type="button" class="btn btn-sm btn-primary" style="background:#7c3aed;border-color:#7c3aed;" onclick="openOpeningReceivableModal()">+ Input Piutang Awal (Konsumen Lama)</button>' +
-      '</div>';
+      arusBox.innerHTML = segBarHtml + '<p style="padding:24px;color:#16a34a;font-weight:600;text-align:center;">✅ Tidak ada tagihan belum lunas pada kategori ini.</p>';
       return;
     }
 
     var finPSlice = getClientPageSlice(pList, st);
-    var pHtml = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 14px;background:#faf5ff;border-bottom:1px solid #e9d5ff;font-size:12px;">' +
-      '<span style="color:#5b21b6;">Punya piutang konsumen lama sebelum pakai sistem ini? Catat saldonya tanpa perlu input Pcs atau masuk produksi.</span>' +
-      '<button type="button" class="btn btn-sm btn-primary" style="background:#7c3aed;border-color:#7c3aed;" onclick="openOpeningReceivableModal()">+ Input Piutang Awal</button>' +
-    '</div>' +
+    var pHtml = segBarHtml +
     '<table class="data-table"><thead><tr>' +
       '<th>No. Order / Nota</th>' +
       '<th>Tanggal</th>' +
@@ -7392,10 +7491,10 @@ function renderFinanceTablesFromCache() {
       var safeNo = String(p.nomorOrder || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
       var rowBadge = isOpRec
         ? '<span style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:4px;background:#ede9fe;color:#5b21b6;font-size:10px;font-weight:700;">Piutang Awal</span>'
-        : '';
+        : (p.isPrivateMarketplace ? '<span style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:4px;background:#eef2ff;color:#4338ca;font-size:10px;font-weight:700;">Toko MP</span>' : '');
       var noteSub = (isOpRec && p.catatan && p.catatan !== '-')
         ? '<div style="font-size:10.5px;color:var(--text-muted);margin-top:2px;">' + escExcelHtml_(p.catatan) + '</div>'
-        : '';
+        : ((p.nomorMarketplace && p.nomorMarketplace !== '-') ? '<div style="font-size:10.5px;color:#4338ca;margin-top:2px;">MP: ' + escExcelHtml_(p.nomorMarketplace) + '</div>' : '');
       pHtml += '<tr>' +
         '<td class="cell-highlight"><strong>' + escExcelHtml_(p.nomorOrder) + '</strong> <small style="color:var(--text-muted);">(' + escExcelHtml_(p.tipeOrder) + ')</small>' + rowBadge + noteSub + '</td>' +
         '<td>' + escExcelHtml_(p.tanggalOrder) + '</td>' +
@@ -7612,6 +7711,207 @@ function handleDeleteOpeningReceivable(orderId, noOrder) {
   callBackend('apiDeleteOpeningReceivable', orderId).then(function(res) {
     showToast(res.message || 'Piutang awal dihapus.', 'success');
     renderActiveView(appState.currentTab);
+  });
+}
+
+function setFinancePiutangSegment(seg) {
+  if (!window.financeFilterState) window.financeFilterState = { periode: 'all', buku: 'all', jenis: 'all', kategori: 'all', search: '', tab: 'piutang' };
+  window.financeFilterState.piutangSegment = seg || 'reseller_offline';
+  window.financeFilterState.page = 1;
+  renderFinanceTablesFromCache();
+}
+
+function renderFinanceMarketplaceTab_(res, arusBox, countInfo) {
+  if (countInfo) countInfo.textContent = 'Rekonsiliasi Dana Shopee & TikTok (Tanpa API)';
+  var mb = res.marketplaceBreakdown || null;
+  var prev = window._mpReconcilePreview || null;
+  var hist = Array.isArray(res.marketplacePayoutHistory) ? res.marketplacePayoutHistory : [];
+
+  var html = '<div style="padding:14px;">' +
+    (mb ? renderMarketplaceShopCardsPanel_(mb, false) : '') +
+    '<div style="background:#f8fafc;border:1.5px dashed #818cf8;border-radius:12px;padding:16px;margin-bottom:16px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;">' +
+        '<div>' +
+          '<h4 style="margin:0;font-size:14.5px;color:#1e1b4b;">📥 Upload Laporan Penghasilan Shopee / TikTok (.xlsx)</h4>' +
+          '<div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;line-height:1.5;">' +
+            '• <strong>Shopee:</strong> Keuangan → Penghasilan Saya → Sudah Dilepas → Export (<code>arteesprintingsublim</code>, <code>artees</code>, <code>riseonsportswear</code> otomatis dikenali)<br>' +
+            '• <strong>TikTok:</strong> Finance → Pendapatan / Detail Pesanan → Export (otomatis masuk ke <strong>RISEON SPORTSWEAR [TikTok Shop]</strong>)' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
+          '<select id="mpUploadShopOverride" class="select-control" style="min-width:210px;font-size:12px;">' +
+            '<option value="">🔍 Auto-Deteksi Toko dari File Excel</option>' +
+            '<option value="SHOPEE_ARTEES_STUDIO">ARTEES STUDIO (Shopee • arteesprintingsublim)</option>' +
+            '<option value="SHOPEE_ARTEES">ARTEES (Shopee • artees)</option>' +
+            '<option value="SHOPEE_RISHEON">RISEON SPORTSWEAR Shopee (riseonsportswear)</option>' +
+            '<option value="TIKTOK_RISEON">RISEON SPORTSWEAR (TikTok Shop)</option>' +
+          '</select>' +
+          '<label class="btn btn-primary btn-sm" style="background:#4338ca;border-color:#4338ca;cursor:pointer;margin:0;">' +
+            '📂 Pilih File Excel (.xlsx)' +
+            '<input type="file" accept=".xlsx,.xls" style="display:none;" onchange="handleMarketplaceExcelFilePick(this)">' +
+          '</label>' +
+        '</div>' +
+      '</div>' +
+      '<div id="mpReconcileUploadStatus" style="margin-top:10px;font-size:12px;color:#4338ca;font-weight:600;"></div>' +
+    '</div>' +
+    '<div id="mpReconcilePreviewBox">' + (prev ? buildMpReconcilePreviewHtml_(prev) : '') + '</div>' +
+    '<div style="margin-top:18px;">' +
+      '<h4 style="margin:0 0 8px;font-size:14px;">📜 Riwayat Batch Pencairan Marketplace Tercatat (' + hist.length + ')</h4>' +
+      (hist.length === 0
+        ? '<p style="font-size:12px;color:var(--text-muted);padding:12px 0;">Belum ada batch rekonsiliasi marketplace tercatat.</p>'
+        : '<table class="data-table"><thead><tr><th>No. Transaksi</th><th>Tanggal Cair</th><th>Nominal Bersih</th><th>Keterangan</th><th>Oleh</th></tr></thead><tbody>' +
+            hist.map(function(h) {
+              return '<tr>' +
+                '<td class="cell-highlight">' + escExcelHtml_(h.noTransaksi) + '</td>' +
+                '<td>' + escExcelHtml_(h.tanggal) + '</td>' +
+                '<td><strong style="color:#16a34a;">+Rp ' + Number(h.nominal || 0).toLocaleString('id-ID') + '</strong></td>' +
+                '<td>' + escExcelHtml_(h.keterangan) + '</td>' +
+                '<td>' + escExcelHtml_(h.createdBy) + '</td>' +
+              '</tr>';
+            }).join('') +
+          '</tbody></table>') +
+    '</div>' +
+  '</div>';
+
+  arusBox.innerHTML = html;
+}
+
+function handleMarketplaceExcelFilePick(inputEl) {
+  var file = inputEl && inputEl.files && inputEl.files[0];
+  if (!file) return;
+  var statusEl = document.getElementById('mpReconcileUploadStatus');
+  if (statusEl) statusEl.textContent = '⏳ Membaca & mencocokkan ' + file.name + ' dengan database...';
+  var overrideKey = document.getElementById('mpUploadShopOverride') ? document.getElementById('mpUploadShopOverride').value : '';
+  var reader = new FileReader();
+  reader.onload = function(ev) {
+    var b64 = String(ev && ev.target ? ev.target.result : '');
+    callBackend('apiPreviewMarketplaceReconcile', { fileName: file.name, fileBase64: b64, overrideShopKey: overrideKey }).then(function(res) {
+      window._mpReconcilePreview = res;
+      window._mpPreviewFilter = 'matched_ready';
+      if (statusEl) statusEl.textContent = '✅ File terbaca: ' + file.name + ' → ' + (res.detectedShop ? res.detectedShop.label : '-');
+      var prevBox = document.getElementById('mpReconcilePreviewBox');
+      if (prevBox) prevBox.innerHTML = buildMpReconcilePreviewHtml_(res);
+    }).catch(function(err) {
+      if (statusEl) statusEl.textContent = '❌ ' + (err && err.message ? err.message : String(err));
+    });
+  };
+  reader.readAsDataURL(file);
+  inputEl.value = '';
+}
+
+function setMpPreviewTabFilter(tabKey) {
+  window._mpPreviewFilter = tabKey;
+  var prevBox = document.getElementById('mpReconcilePreviewBox');
+  if (prevBox && window._mpReconcilePreview) {
+    prevBox.innerHTML = buildMpReconcilePreviewHtml_(window._mpReconcilePreview);
+  }
+}
+
+function buildMpReconcilePreviewHtml_(prev) {
+  if (!prev) return '';
+  var s = prev.summary || {};
+  var shop = prev.detectedShop || {};
+  var tab = window._mpPreviewFilter || 'matched_ready';
+  var rows = Array.isArray(prev.rows) ? prev.rows : [];
+  var pendingEscrow = Array.isArray(prev.pendingEscrow) ? prev.pendingEscrow : [];
+  var byDate = Array.isArray(prev.byReleaseDate) ? prev.byReleaseDate : [];
+  var wds = Array.isArray(prev.withdrawals) ? prev.withdrawals : [];
+
+  var html = '<div style="border:1px solid #c7d2fe;border-radius:12px;padding:14px;background:#fff;margin-bottom:16px;">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">' +
+      '<div>' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+          '<strong style="font-size:14px;color:#1e1b4b;">' + escExcelHtml_(shop.label || '-') + '</strong>' +
+          '<span class="status-pill" style="background:#e0e7ff;color:#4338ca;font-weight:700;">' + String(prev.format || '').toUpperCase() + '</span>' +
+          (prev.period && (prev.period.from || prev.period.to) ? '<span style="font-size:11.5px;color:var(--text-muted);">Periode: <strong>' + escExcelHtml_(prev.period.from || '-') + ' s/d ' + escExcelHtml_(prev.period.to || '-') + '</strong></span>' : '') +
+        '</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:2px;">Total ' + (s.fileOrderCount || 0) + ' pesanan di file • PPh 22: Rp ' + Number(s.pph22Total || 0).toLocaleString('id-ID') + ' • Komisi AMS/Afiliasi: Rp ' + Number(s.amsTotal || 0).toLocaleString('id-ID') + '</div>' +
+      '</div>' +
+      ((s.matchedReadyCount || 0) > 0
+        ? '<button type="button" id="btnApplyMpReconcile" class="btn btn-primary" style="background:#16a34a;border-color:#16a34a;" onclick="applyMarketplaceReconcileBatch(this)">✔ Sinkronkan ' + s.matchedReadyCount + ' Order Cair (Rp ' + Number(s.matchedReadyNet || 0).toLocaleString('id-ID') + ')</button>'
+        : '<span class="status-pill success">Tidak ada order baru yang perlu disinkronkan</span>') +
+    '</div>' +
+
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:12px;">' +
+      '<div style="background:#f8fafc;padding:10px;border-radius:8px;border:1px solid #e2e8f0;"><div style="font-size:10.5px;color:var(--text-muted);">Omzet Kotor File</div><strong style="font-size:15px;">Rp ' + Number(s.grossTotal || 0).toLocaleString('id-ID') + '</strong></div>' +
+      '<div style="background:#fef2f2;padding:10px;border-radius:8px;border:1px solid #fecaca;"><div style="font-size:10.5px;color:#991b1b;">Total Potongan (' + (s.avgFeePct || 0) + '%)</div><strong style="font-size:15px;color:#dc2626;">-Rp ' + Number(s.feeTotal || 0).toLocaleString('id-ID') + '</strong></div>' +
+      '<div style="background:#f0fdf4;padding:10px;border-radius:8px;border:1px solid #bbf7d0;"><div style="font-size:10.5px;color:#166534;">Dana Bersih Cair (File)</div><strong style="font-size:15px;color:#16a34a;">Rp ' + Number(s.netTotal || 0).toLocaleString('id-ID') + '</strong></div>' +
+      '<div style="background:#eef2ff;padding:10px;border-radius:8px;border:1px solid #c7d2fe;"><div style="font-size:10.5px;color:#3730a3;">Siap Masuk Buku Kas</div><strong style="font-size:15px;color:#4338ca;">Rp ' + Number(s.matchedReadyNet || 0).toLocaleString('id-ID') + ' (' + (s.matchedReadyCount || 0) + ')</strong></div>' +
+    '</div>' +
+
+    (byDate.length > 0
+      ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;font-size:11px;align-items:center;"><strong>📅 Cair Per Tanggal:</strong>' +
+          byDate.map(function(bd) {
+            return '<span style="background:#f1f5f9;padding:3px 8px;border-radius:6px;border:1px solid #cbd5e1;"><strong>' + escExcelHtml_(bd.date) + '</strong>: Rp ' + Number(bd.net || 0).toLocaleString('id-ID') + ' (' + bd.count + ' ord)</span>';
+          }).join('') +
+        '</div>'
+      : '') +
+
+    (wds.length > 0
+      ? '<div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:11.5px;">' +
+          '<strong>🏦 Riwayat Penarikan / Mutasi Bank di File:</strong> ' +
+          wds.map(function(w) {
+            return '<span style="display:inline-block;margin-left:8px;">[' + escExcelHtml_(w.requestTime) + '] <strong>' + escExcelHtml_(w.type) + '</strong>: Rp ' + Math.abs(Number(w.amount || 0)).toLocaleString('id-ID') + (w.bankAccount && w.bankAccount !== '/' ? (' → Rek ' + escExcelHtml_(w.bankAccount)) : '') + ' (' + escExcelHtml_(w.status) + ')</span>';
+          }).join(' • ') +
+        '</div>'
+      : '') +
+
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">' +
+      '<button type="button" class="floor-filter-pill ' + (tab === 'matched_ready' ? 'active' : '') + '" onclick="setMpPreviewTabFilter(\'matched_ready\')">🟢 Siap Sinkron (' + (s.matchedReadyCount || 0) + ')</button>' +
+      '<button type="button" class="floor-filter-pill ' + (tab === 'already_synced' ? 'active' : '') + '" onclick="setMpPreviewTabFilter(\'already_synced\')">✅ Sudah Sinkron (' + (s.alreadySyncedCount || 0) + ')</button>' +
+      '<button type="button" class="floor-filter-pill ' + (tab === 'missing_in_app' ? 'active' : '') + '" onclick="setMpPreviewTabFilter(\'missing_in_app\')">🔴 Belum Terinput di Web App (' + (s.missingInAppCount || 0) + ')</button>' +
+      '<button type="button" class="floor-filter-pill ' + (tab === 'pending_escrow' ? 'active' : '') + '" onclick="setMpPreviewTabFilter(\'pending_escrow\')">⏳ Order Terkirim Belum Cair (' + (s.pendingEscrowCount || 0) + ')</button>' +
+    '</div>';
+
+  if (tab === 'pending_escrow') {
+    if (pendingEscrow.length === 0) {
+      html += '<p style="font-size:12px;color:var(--text-muted);padding:12px 0;">Tidak ada order baru ber-ID Marketplace yang tertahan di luar file ini.</p>';
+    } else {
+      html += '<div style="max-height:320px;overflow:auto;"><table class="data-table"><thead><tr><th>No. Order</th><th>No. Pesanan MP</th><th>Tanggal</th><th>Penerima</th><th>Tagihan</th><th>Status</th></tr></thead><tbody>' +
+        pendingEscrow.map(function(pe) {
+          return '<tr><td class="cell-highlight">' + escExcelHtml_(pe.nomorOrder) + '</td><td><strong>' + escExcelHtml_(pe.nomorMarketplace) + '</strong></td><td>' + escExcelHtml_(pe.tanggalOrder) + '</td><td>' + escExcelHtml_(pe.akunToko) + '</td><td><strong style="color:#d97706;">Rp ' + Number(pe.sisaTagihan || 0).toLocaleString('id-ID') + '</strong></td><td>' + escExcelHtml_(pe.statusOrder) + '</td></tr>';
+        }).join('') +
+      '</tbody></table></div>';
+    }
+  } else {
+    var shown = rows.filter(function(r) { return r.status === tab; });
+    if (shown.length === 0) {
+      html += '<p style="font-size:12px;color:var(--text-muted);padding:12px 0;">Tidak ada baris pada kategori ini.</p>';
+    } else {
+      html += '<div style="max-height:360px;overflow:auto;"><table class="data-table"><thead><tr><th>No. Pesanan MP</th><th>Tgl Order / Cair</th><th>Order Web App</th><th>Harga Kotor</th><th>Potongan MP</th><th>Dana Bersih Cair</th><th>Selisih vs Input Awal</th></tr></thead><tbody>' +
+        shown.slice(0, 100).map(function(r) {
+          var diffHtml = typeof r.diffVsWebApp === 'number'
+            ? ('<span style="color:' + (r.diffVsWebApp >= 0 ? '#16a34a' : '#dc2626') + ';font-weight:700;">' + (r.diffVsWebApp >= 0 ? '+' : '') + 'Rp ' + r.diffVsWebApp.toLocaleString('id-ID') + '</span><div style="font-size:10px;color:var(--text-muted);">Awal: Rp ' + Number(r.webAppTagihan || 0).toLocaleString('id-ID') + '</div>')
+            : '<span style="color:#dc2626;font-size:11px;">Belum di Web App</span>';
+          return '<tr>' +
+            '<td class="cell-highlight"><strong>' + escExcelHtml_(r.externalOrderId) + '</strong>' + (r.productSummary && r.productSummary !== '-' ? '<div style="font-size:10px;color:var(--text-muted);max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + escExcelHtml_(r.productSummary) + '">' + escExcelHtml_(r.productSummary) + '</div>' : '') + '</td>' +
+            '<td>' + escExcelHtml_(r.orderDate || '-') + '<div style="font-size:10px;color:#16a34a;">Cair: ' + escExcelHtml_(r.releaseDate || '-') + '</div></td>' +
+            '<td>' + (r.nomorOrder ? ('<strong>' + escExcelHtml_(r.nomorOrder) + '</strong><div style="font-size:10px;color:var(--text-muted);">' + escExcelHtml_(r.akunToko || '-') + '</div>') : '<span style="color:#dc2626;">-</span>') + '</td>' +
+            '<td>Rp ' + Number(r.grossAmount || 0).toLocaleString('id-ID') + '</td>' +
+            '<td style="color:#dc2626;">-Rp ' + Number(r.feeAmount || 0).toLocaleString('id-ID') + ' <small>(' + (r.feePct || 0) + '%)</small></td>' +
+            '<td><strong style="color:#16a34a;">Rp ' + Number(r.netAmount || 0).toLocaleString('id-ID') + '</strong></td>' +
+            '<td>' + diffHtml + '</td>' +
+          '</tr>';
+        }).join('') +
+      '</tbody></table></div>';
+    }
+  }
+
+  html += '</div>';
+  return html;
+}
+
+function applyMarketplaceReconcileBatch(btn) {
+  var prev = window._mpReconcilePreview;
+  if (!prev || !prev.detectedShop) return;
+  var readyRows = (prev.rows || []).filter(function(r) { return r.status === 'matched_ready'; });
+  if (readyRows.length === 0) return;
+  if (!confirm('Sinkronkan ' + readyRows.length + ' order ' + prev.detectedShop.shortLabel + ' senilai Rp ' + Number(prev.summary.matchedReadyNet || 0).toLocaleString('id-ID') + ' ke Buku Kas Operasional?')) return;
+
+  callBackend('apiApplyMarketplaceReconcile', { shopKey: prev.detectedShop.key, rows: readyRows }, btn).then(function(res) {
+    showToast(res.message || 'Rekonsiliasi berhasil diterapkan!', 'success');
+    window._mpReconcilePreview = null;
+    loadFinanceView(document.getElementById('viewContainer'));
   });
 }
 
@@ -9536,10 +9836,22 @@ function openOrderModal(tipeOrder, editData) {
           // 1. INFORMASI RESI & PELANGGAN
           '<div style="background:#f8fafc;padding:12px;border-radius:10px;border:1px solid var(--border-color);margin-bottom:14px;">' +
             '<div style="font-size:11px;font-weight:700;color:var(--primary);text-transform:uppercase;margin-bottom:8px;">1. Informasi Resi & Data Pelanggan</div>' +
+            (isOnline ?
+              '<div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:8px;padding:8px 10px;margin-bottom:10px;">' +
+                '<div style="font-size:11px;font-weight:700;color:#3730a3;margin-bottom:6px;">Pilih Jalur Order: 4 Toko Pribadi (Rekon Marketplace) atau Reseller (Harga Fix)</div>' +
+                '<div id="ordOnlinePresetBar" style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                  '<button type="button" class="floor-filter-pill" data-preset="SHOPEE_ARTEES_STUDIO" onclick="selectOnlineOrderPreset_(\'SHOPEE_ARTEES_STUDIO\')">🏪 ARTEES STUDIO (Shopee)</button>' +
+                  '<button type="button" class="floor-filter-pill" data-preset="SHOPEE_ARTEES" onclick="selectOnlineOrderPreset_(\'SHOPEE_ARTEES\')">🏪 ARTEES (Shopee)</button>' +
+                  '<button type="button" class="floor-filter-pill" data-preset="SHOPEE_RISHEON" onclick="selectOnlineOrderPreset_(\'SHOPEE_RISHEON\')">🏪 RISEON (Shopee)</button>' +
+                  '<button type="button" class="floor-filter-pill" data-preset="TIKTOK_RISEON" onclick="selectOnlineOrderPreset_(\'TIKTOK_RISEON\')">🎵 RISEON (TikTok)</button>' +
+                  '<button type="button" class="floor-filter-pill" data-preset="RESELLER" onclick="selectOnlineOrderPreset_(\'RESELLER\')">🤝 Reseller (Harga Fix)</button>' +
+                '</div>' +
+                '<input type="hidden" id="ordSumber" value="Direct">' +
+              '</div>' : '') +
             '<div style="display:grid;grid-template-columns:1.5fr 1fr;gap:12px;margin-bottom:10px;">' +
               '<div>' +
                 '<label style="font-size:12px;font-weight:600;display:flex;justify-content:space-between;">' +
-                  '<span>Nama Pelanggan / Tim *</span>' +
+                  '<span>' + (isOnline ? 'Nama Toko / Reseller *' : 'Nama Pelanggan / Tim *') + '</span>' +
                   '<span style="color:#7c3aed;font-size:11px;cursor:pointer;" onclick="openCustomerModal()">+ Kelola CRM</span>' +
                 '</label>' +
                 '<div style="display:flex;gap:6px;">' +
@@ -9559,9 +9871,21 @@ function openOrderModal(tipeOrder, editData) {
               '</div>' +
             '</div>' +
 
-            (isOnline ? 
-              '<input type="hidden" id="ordPlatform" value="Shopee">' +
-              '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:4px;">' +
+            (isOnline ?
+              '<div style="display:grid;grid-template-columns:1fr 1.2fr 1fr 0.9fr;gap:10px;margin-bottom:4px;">' +
+                '<div>' +
+                  '<label style="font-size:12px;font-weight:600;">Platform / Jalur *</label>' +
+                  '<select id="ordPlatform" class="select-control" style="width:100%;" onchange="syncOnlinePresetHighlight_()">' +
+                    '<option value="Shopee">Shopee</option>' +
+                    '<option value="TikTok Shop">TikTok Shop</option>' +
+                    '<option value="Reseller Direct">Reseller Direct</option>' +
+                    '<option value="Direct">Direct</option>' +
+                  '</select>' +
+                '</div>' +
+                '<div>' +
+                  '<label style="font-size:12px;font-weight:600;">No. Pesanan Marketplace <span id="ordNoMpReqTag" style="color:#dc2626;font-size:10px;">(Kunci Rekon)</span></label>' +
+                  '<input type="text" id="ordNoMp" class="input-control" style="width:100%;" placeholder="Contoh: 261130MMCJ2BW7 / 58741757...">' +
+                '</div>' +
                 '<div>' +
                   '<label style="font-size:12px;font-weight:600;">Nama Penerima *</label>' +
                   '<input type="text" id="ordAkunToko" class="input-control" style="width:100%;" placeholder="Contoh: Budi Santoso" required>' +
@@ -9690,6 +10014,7 @@ function openOrderModal(tipeOrder, editData) {
     if (document.getElementById('ordDeadline') && editOrd.deadline && editOrd.deadline !== '-') document.getElementById('ordDeadline').value = String(editOrd.deadline).substring(0, 10);
     if (document.getElementById('ordBiayaAdminMp')) document.getElementById('ordBiayaAdminMp').value = editOrd.biayaAdminMarketplace || 0;
   }
+  if (isOnline && typeof syncOnlinePresetHighlight_ === 'function') syncOnlinePresetHighlight_();
 
   // Ambil data pelanggan dari memori jika sudah ada (< 5 menit) agar modal terbuka instan tanpa lag
   var nowMs = Date.now();
@@ -10480,6 +10805,69 @@ function hideCustomerDropdown() {
   if (dd) dd.style.display = 'none';
 }
 
+var ONLINE_PRIVATE_SHOP_PRESETS_ = {
+  SHOPEE_ARTEES_STUDIO: { nama: 'ARTEES STUDIO', platform: 'Shopee', sumber: 'Marketplace Toko Pribadi' },
+  SHOPEE_ARTEES: { nama: 'ARTEES', platform: 'Shopee', sumber: 'Marketplace Toko Pribadi' },
+  SHOPEE_RISHEON: { nama: 'RISEON SPORTSWEAR Shopee', platform: 'Shopee', sumber: 'Marketplace Toko Pribadi' },
+  TIKTOK_RISEON: { nama: 'RISEON SPORTSWEAR', platform: 'TikTok Shop', sumber: 'Marketplace Toko Pribadi' }
+};
+
+function detectOnlinePrivateShopKey_(nama, platform) {
+  var n = String(nama || '').trim().toLowerCase();
+  var p = String(platform || '').trim().toLowerCase();
+  if (n === 'artees studio') return 'SHOPEE_ARTEES_STUDIO';
+  if (n === 'artees') return 'SHOPEE_ARTEES';
+  if (n === 'riseon sportswear shopee') return 'SHOPEE_RISHEON';
+  if (n === 'riseon sportswear') return p.indexOf('shopee') !== -1 ? 'SHOPEE_RISHEON' : 'TIKTOK_RISEON';
+  return '';
+}
+
+function syncOnlinePresetHighlight_() {
+  var bar = document.getElementById('ordOnlinePresetBar');
+  if (!bar) return;
+  var nama = document.getElementById('ordPelanggan') ? document.getElementById('ordPelanggan').value : '';
+  var plat = document.getElementById('ordPlatform') ? document.getElementById('ordPlatform').value : '';
+  var hitKey = detectOnlinePrivateShopKey_(nama, plat);
+  var reqTag = document.getElementById('ordNoMpReqTag');
+  if (reqTag) {
+    reqTag.textContent = hitKey ? '* Wajib (Kunci Rekon)' : '(Opsional Reseller)';
+    reqTag.style.color = hitKey ? '#dc2626' : '#64748b';
+  }
+  var btns = bar.querySelectorAll('button[data-preset]');
+  for (var i = 0; i < btns.length; i++) {
+    var pk = btns[i].getAttribute('data-preset');
+    var active = hitKey ? (pk === hitKey) : (pk === 'RESELLER' && nama.trim().length > 0);
+    if (active) btns[i].classList.add('active');
+    else btns[i].classList.remove('active');
+  }
+}
+
+function selectOnlineOrderPreset_(presetKey) {
+  var elPel = document.getElementById('ordPelanggan');
+  var elPlat = document.getElementById('ordPlatform');
+  var elWa = document.getElementById('ordNoWa');
+  var elSumber = document.getElementById('ordSumber');
+  var elNoMp = document.getElementById('ordNoMp');
+  if (presetKey === 'RESELLER') {
+    if (elPel) { elPel.value = ''; elPel.focus(); }
+    if (elPlat) elPlat.value = 'Reseller Direct';
+    if (elSumber) elSumber.value = 'Reseller Harga Fix';
+    if (elWa && elWa.value === '81902200744') elWa.value = '';
+    syncOnlinePresetHighlight_();
+    return;
+  }
+  var cfg = ONLINE_PRIVATE_SHOP_PRESETS_[presetKey];
+  if (!cfg) return;
+  if (elPel) elPel.value = cfg.nama;
+  if (elPlat) elPlat.value = cfg.platform;
+  if (elSumber) elSumber.value = cfg.sumber;
+  var crmList = Array.isArray(window.customerMasterList) ? window.customerMasterList : [];
+  var custHit = crmList.find(function(c) { return String(c.namaPelanggan || '').trim().toLowerCase() === cfg.nama.toLowerCase(); });
+  if (elWa) elWa.value = (custHit && custHit.nomorWa && custHit.nomorWa !== '-') ? custHit.nomorWa : '81902200744';
+  syncOnlinePresetHighlight_();
+  if (elNoMp && !elNoMp.value.trim()) elNoMp.focus();
+}
+
 function handleCustomerSelect(val) {
   if (!window.customerMasterList || !val) return;
   var cust = window.customerMasterList.find(function(c) {
@@ -10488,9 +10876,16 @@ function handleCustomerSelect(val) {
   if (cust) {
     var elWa = document.getElementById('ordNoWa');
     var elPlat = document.getElementById('ordPlatform');
+    var elSumber = document.getElementById('ordSumber');
     if (elWa) elWa.value = cust.nomorWa;
     if (elPlat && cust.platformUtama) elPlat.value = cust.platformUtama;
+    if (elSumber) {
+      elSumber.value = detectOnlinePrivateShopKey_(cust.namaPelanggan, cust.platformUtama) ? 'Marketplace Toko Pribadi' : 'Reseller Harga Fix';
+    }
+    syncOnlinePresetHighlight_();
     showToast('Data pelanggan langganan otomatis terisi!', 'success');
+  } else {
+    syncOnlinePresetHighlight_();
   }
 }
 
@@ -10525,6 +10920,17 @@ function recalcOrderTotals() {
 function handleSaveOrder(e, tipeOrder, editOrderId) {
   e.preventDefault();
   var btn = document.getElementById('btnSaveOrderSubmit');
+
+  if (tipeOrder === 'Online' && !editOrderId) {
+    var chkNama = document.getElementById('ordPelanggan') ? document.getElementById('ordPelanggan').value : '';
+    var chkPlat = document.getElementById('ordPlatform') ? document.getElementById('ordPlatform').value : '';
+    var chkMpEl = document.getElementById('ordNoMp');
+    if (detectOnlinePrivateShopKey_(chkNama, chkPlat) && chkMpEl && !String(chkMpEl.value || '').trim()) {
+      showToast('Isi No. Pesanan Marketplace untuk order 4 toko pribadi agar nanti sinkron otomatis dengan Excel Shopee/TikTok!', 'warning');
+      chkMpEl.focus();
+      return;
+    }
+  }
 
   var defMaterial = document.getElementById('ordMaterialKain') ? document.getElementById('ordMaterialKain').value : 'Milano';
   var mpFee = parseFloat(document.getElementById('ordBiayaAdminMp') ? document.getElementById('ordBiayaAdminMp').value : 0) || 0;
@@ -17896,12 +18302,19 @@ function renderInvoicesHubContent(resetPage) {
 
     cSlice.pageItems.forEach(function(o) {
       var sisa = parseFloat(o.sisaTagihan) || 0;
+      var mpNoTag = (o.nomorMarketplace && o.nomorMarketplace !== '-') ? ('<div style="font-size:10px;color:#4338ca;">MP: ' + escExcelHtml_(o.nomorMarketplace) + '</div>') : '';
+      var shopPill = o.shopLabel
+        ? '<span class="status-pill" style="background:#eef2ff;color:#4338ca;font-weight:700;">' + escExcelHtml_(o.shopLabel) + '</span>'
+        : '<span class="status-pill neutral">' + escExcelHtml_(o.tipeOrder || 'Online') + '</span>';
+      var feeTag = (o.biayaAdminMarketplace && o.biayaAdminMarketplace > 0)
+        ? '<div style="font-size:10px;color:#dc2626;">Pot. MP: Rp ' + Number(o.biayaAdminMarketplace).toLocaleString('id-ID') + '</div>'
+        : '';
       html += '<tr>' +
-        '<td class="cell-highlight">' + o.nomorOrder + '</td>' +
+        '<td class="cell-highlight">' + o.nomorOrder + mpNoTag + '</td>' +
         '<td>' + (o.tanggalOrder || '-') + '<br><small style="color:#dc2626;">DL: ' + (o.deadline || '-') + '</small></td>' +
         '<td><strong>' + o.namaPelanggan + '</strong><br><small>' + (o.nomorWa || '-') + '</small></td>' +
-        '<td><span class="status-pill neutral">' + (o.tipeOrder || 'Online') + '</span></td>' +
-        '<td>Rp ' + (parseFloat(o.totalTagihan) || 0).toLocaleString('id-ID') + '</td>' +
+        '<td>' + shopPill + '</td>' +
+        '<td>Rp ' + (parseFloat(o.totalTagihan) || 0).toLocaleString('id-ID') + feeTag + '</td>' +
         '<td style="font-weight:700;color:' + (sisa > 0 ? '#dc2626' : '#16a34a') + ';">Rp ' + sisa.toLocaleString('id-ID') + '</td>' +
         '<td><span class="status-pill ' + (o.statusBayar === 'Lunas' ? 'success' : 'neutral') + '">' + o.statusBayar + '</span></td>' +
         '<td><div style="display:flex;gap:4px;flex-wrap:wrap;">' +

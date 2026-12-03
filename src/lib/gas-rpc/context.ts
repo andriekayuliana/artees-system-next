@@ -147,6 +147,88 @@ export function isOpeningReceivableOrder(
   return jp === 'piutang awal' || no.startsWith('PTG-');
 }
 
+export interface PrivateMarketplaceShopDef {
+  key: 'SHOPEE_ARTEES_STUDIO' | 'SHOPEE_ARTEES' | 'SHOPEE_RISHEON' | 'TIKTOK_RISEON';
+  label: string;
+  shortLabel: string;
+  namaPelanggan: string;
+  platform: 'Shopee' | 'TikTok Shop';
+  shopeeUsername?: string;
+}
+
+export const PRIVATE_MARKETPLACE_SHOPS: PrivateMarketplaceShopDef[] = [
+  {
+    key: 'SHOPEE_ARTEES_STUDIO',
+    label: 'ARTEES STUDIO (Shopee)',
+    shortLabel: 'Shopee • ARTEES STUDIO',
+    namaPelanggan: 'ARTEES STUDIO',
+    platform: 'Shopee',
+    shopeeUsername: 'arteesprintingsublim',
+  },
+  {
+    key: 'SHOPEE_ARTEES',
+    label: 'ARTEES (Shopee)',
+    shortLabel: 'Shopee • ARTEES',
+    namaPelanggan: 'ARTEES',
+    platform: 'Shopee',
+    shopeeUsername: 'artees',
+  },
+  {
+    key: 'SHOPEE_RISHEON',
+    label: 'RISEON SPORTSWEAR Shopee (Shopee)',
+    shortLabel: 'Shopee • RISEON',
+    namaPelanggan: 'RISEON SPORTSWEAR Shopee',
+    platform: 'Shopee',
+    shopeeUsername: 'riseonsportswear',
+  },
+  {
+    key: 'TIKTOK_RISEON',
+    label: 'RISEON SPORTSWEAR (TikTok Shop)',
+    shortLabel: 'TikTok • RISEON',
+    namaPelanggan: 'RISEON SPORTSWEAR',
+    platform: 'TikTok Shop',
+  },
+];
+
+export function normalizeMarketplaceOrderNo(val?: string | null): string {
+  const s = String(val || '').trim();
+  if (!s || s === '-') return '';
+  return s.toUpperCase();
+}
+
+/**
+ * Matches an Order or Customer record to one of the 4 official private marketplace shops.
+ */
+export function resolvePrivateMarketplaceShop(
+  rec: { namaPelanggan?: string | null; platform?: string | null; platformUtama?: string | null; tipeOrder?: string | null } | null | undefined
+): PrivateMarketplaceShopDef | null {
+  if (!rec) return null;
+  if (rec.tipeOrder && String(rec.tipeOrder).toLowerCase() !== 'online') return null;
+  const custLow = String(rec.namaPelanggan || '').trim().toLowerCase();
+  const platLow = String(rec.platform || rec.platformUtama || '').trim().toLowerCase();
+  if (!custLow) return null;
+  if (custLow === 'artees studio') return PRIVATE_MARKETPLACE_SHOPS[0];
+  if (custLow === 'artees') return PRIVATE_MARKETPLACE_SHOPS[1];
+  if (custLow === 'riseon sportswear shopee') return PRIVATE_MARKETPLACE_SHOPS[2];
+  if (custLow === 'riseon sportswear') {
+    return platLow.includes('shopee') ? PRIVATE_MARKETPLACE_SHOPS[2] : PRIVATE_MARKETPLACE_SHOPS[3];
+  }
+  return null;
+}
+
+export function findPrivateShopByKeyOrUsername(keyOrUser?: string | null): PrivateMarketplaceShopDef | null {
+  const s = String(keyOrUser || '').trim().toLowerCase();
+  if (!s) return null;
+  return (
+    PRIVATE_MARKETPLACE_SHOPS.find(
+      (sh) =>
+        sh.key.toLowerCase() === s ||
+        sh.namaPelanggan.toLowerCase() === s ||
+        (sh.shopeeUsername && sh.shopeeUsername.toLowerCase() === s)
+    ) || null
+  );
+}
+
 export function canEditInventoryMutasiRole(role?: string): boolean {
   return isOwnerRole(role) || isKepalaProduksiRole(role);
 }
