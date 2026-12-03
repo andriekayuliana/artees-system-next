@@ -1451,6 +1451,60 @@ export async function handlePackingPengiriman(payload: any, token?: string | nul
   return { success: true, message: 'Pesanan telah 100% lengkap dan berhasil diproses untuk pengiriman pelanggan!' };
 }
 
+function summarizeOfflineOrderCardMetrics(ord: {
+  totalPcs?: number | null;
+  statusOrder?: string | null;
+  sublim?: { status?: string | null } | null;
+  qc?: { jmlSiapJahit?: number | null } | null;
+  namesets: { namaPemain?: string | null; nomorPunggung?: string | null; ukuran?: string | null; keterangan?: string | null }[];
+}) {
+  const totalPcsPO = Number(ord.totalPcs) || 0;
+  const seenOfflineNs = new Set<string>();
+  let totalNamesets = 0;
+  let sublimDone = 0;
+  let qcDone = 0;
+  let packingDone = 0;
+
+  for (const ns of ord.namesets) {
+    const ket = ns.keterangan || '';
+    const pNama = ns.namaPemain || '-';
+    const pNo = ns.nomorPunggung || '-';
+    const pUk = ns.ukuran || '-';
+    if (totalPcsPO === 1) {
+      const k = `${pNama.trim()}|${pNo.trim()}|${pUk.trim()}`.toLowerCase();
+      if (seenOfflineNs.has(k)) continue;
+      seenOfflineNs.add(k);
+    }
+    totalNamesets++;
+    if (ket.includes('[S:OK]')) sublimDone++;
+    if (ket.includes('[Q:OK]')) qcDone++;
+    if (ket.includes('[P:OK]')) packingDone++;
+  }
+
+  const unitTotal = totalNamesets > 0 ? totalNamesets : totalPcsPO;
+  if (totalNamesets === 0) {
+    if (ord.sublim?.status === 'Selesai') sublimDone = unitTotal;
+    qcDone = Math.min(unitTotal, Math.max(0, Number(ord.qc?.jmlSiapJahit) || 0));
+    if (ord.statusOrder === 'Dikirim' || ord.statusOrder === 'Selesai') {
+      sublimDone = unitTotal;
+      qcDone = unitTotal;
+      packingDone = unitTotal;
+    }
+  }
+
+  const pct = (done: number, total: number) => (total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0);
+  return {
+    unitTotal,
+    sublimDone,
+    qcDone,
+    packingDone,
+    sublimPct: pct(sublimDone, unitTotal),
+    qcPct: pct(qcDone, unitTotal),
+    packingPct: pct(packingDone, unitTotal),
+    sisaJahit: Math.max(0, unitTotal - qcDone),
+  };
+}
+
 export async function handleGetProductionWorksheetOffline(poId: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   const canSeeFinance = isOwnerOrAdminRole(user.role);
@@ -1468,13 +1522,12 @@ export async function handleGetProductionWorksheetOffline(poId: any, token?: str
           NOT: { statusOrder: { in: ['Dibatalkan', 'Selesai', 'Dikirim'] } },
         },
         orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }],
-        include: { items: { select: ORDER_ITEM_LIGHT_SELECT }, namesets: true, sublim: true },
+        include: { items: { select: ORDER_ITEM_LIGHT_SELECT }, namesets: true, sublim: true, qc: true },
       });
 
       const offlineOrders = orders.filter((ord) => {
-        const total = ord.namesets.length;
-        const packDone = ord.namesets.filter((n) => (n.keterangan || '').includes('[P:OK]')).length;
-        return !(total > 0 && packDone >= total);
+        const stats = summarizeOfflineOrderCardMetrics(ord);
+        return !(stats.unitTotal > 0 && stats.packingDone >= stats.unitTotal);
       });
 
       if (offlineOrders.length === 0) {
@@ -1487,17 +1540,20 @@ export async function handleGetProductionWorksheetOffline(poId: any, token?: str
       if (!targetOrder) targetOrder = offlineOrders[0];
 
       const poCards = offlineOrders.map((o) => {
-        const nsTotal = o.namesets.length;
-        const nsSublim = o.namesets.filter((n) => (n.keterangan || '').includes('[S:OK]')).length;
-        let subPct = 0;
-        if (nsTotal > 0) subPct = Math.min(100, Math.round((nsSublim / nsTotal) * 100));
-        else if (o.sublim?.status === 'Selesai') subPct = 100;
+        const stats = summarizeOfflineOrderCardMetrics(o);
         return {
           orderId: o.id,
           nomorOrder: o.nomorOrder,
           namaPelanggan: o.namaPelanggan || '-',
-          totalPcs: o.totalPcs || 0,
-          sublimPct: subPct,
+          totalPcs: o.totalPcs || stats.unitTotal || 0,
+          unitTotal: stats.unitTotal,
+          sublimDone: stats.sublimDone,
+          qcDone: stats.qcDone,
+          packingDone: stats.packingDone,
+          sublimPct: stats.sublimPct,
+          qcPct: stats.qcPct,
+          packingPct: stats.packingPct,
+          sisaJahit: stats.sisaJahit,
           statusBadge: o.statusOrder || 'Siap Produksi',
           deadline: o.deadline || '-',
           isSelected: o.id === targetOrder!.id,
@@ -3336,6 +3392,34 @@ export async function handleGetProductionDashboard(_filters: any, token?: string
   }
 
   const wsOrders: any[] = Array.isArray((wsRes as any)?.orders) ? (wsRes as any).orders : [];
+  type ChannelBucket = {
+    aktifOrders: number;
+    aktifPcs: number;
+    terlambatCount: number;
+    hariIniDeadlineCount: number;
+    besokH2DeadlineCount: number;
+    belumDesainPcs: number;
+    belumSublimPcs: number;
+    belumQcPcs: number;
+    belumPackingPcs: number;
+  };
+  const makeBucket = (): ChannelBucket => ({
+    aktifOrders: 0,
+    aktifPcs: 0,
+    terlambatCount: 0,
+    hariIniDeadlineCount: 0,
+    besokH2DeadlineCount: 0,
+    belumDesainPcs: 0,
+    belumSublimPcs: 0,
+    belumQcPcs: 0,
+    belumPackingPcs: 0,
+  });
+  const channelKpi: Record<'online' | 'offline' | 'makloon', ChannelBucket> = {
+    online: makeBucket(),
+    offline: makeBucket(),
+    makloon: makeBucket(),
+  };
+
   let aktifOrders = 0;
   let aktifPcs = 0;
   let terlambatCount = 0;
@@ -3357,6 +3441,7 @@ export async function handleGetProductionDashboard(_filters: any, token?: string
     const isOffline = tipeL === 'offline';
     const isMakloon = tipeL === 'makloon' || String(ord.jenisPesanan || '').toLowerCase().includes('maklun');
     const isOnline = !isOffline && !isMakloon;
+    const chKey: 'online' | 'offline' | 'makloon' = isOffline ? 'offline' : isMakloon ? 'makloon' : 'online';
 
     const items: any[] = Array.isArray(ord.allItems)
       ? ord.allItems
@@ -3400,11 +3485,14 @@ export async function handleGetProductionDashboard(_filters: any, token?: string
       }
     }
 
-    // Sinkron dengan Lembar Kerja: jika semua unit sudah packing selesai, tidak dihitung antrean aktif/terlambat
-    if (pcs > 0 && packingDone >= pcs) continue;
+    // Sinkron dengan Lembar Kerja: jika semua unit sudah packing selesai (atau Makloon sudah QC OK), tidak dihitung antrean aktif/terlambat
+    if (pcs > 0 && (packingDone >= pcs || (isMakloon && qcDone >= pcs))) continue;
 
+    const cb = channelKpi[chKey];
     aktifOrders++;
     aktifPcs += pcs;
+    cb.aktifOrders++;
+    cb.aktifPcs += pcs;
 
     const dlRaw = String(ord.deadline || '').trim().slice(0, 10);
     const hasDl = /^\d{4}-\d{2}-\d{2}$/.test(dlRaw);
@@ -3413,12 +3501,15 @@ export async function handleGetProductionDashboard(_filters: any, token?: string
       if (dlRaw < todayStr) {
         dlStatus = 'late';
         terlambatCount++;
+        cb.terlambatCount++;
       } else if (dlRaw === todayStr) {
         dlStatus = 'today';
         hariIniDeadlineCount++;
+        cb.hariIniDeadlineCount++;
       } else if (dlRaw <= soonCutoff) {
         dlStatus = 'soon';
         besokH2DeadlineCount++;
+        cb.besokH2DeadlineCount++;
       }
     }
 
@@ -3427,16 +3518,21 @@ export async function handleGetProductionDashboard(_filters: any, token?: string
     if (isOnline) {
       const remDesain = ord.desainSent ? 0 : Math.max(0, pcs - desainOkCount);
       belumDesainPcs += remDesain;
+      cb.belumDesainPcs += remDesain;
     }
     const remSublim = Math.max(0, pcs - sublimDone);
     const remQc = Math.max(0, pcs - qcDone);
-    const remPack = Math.max(0, pcs - packingDone);
+    const remPack = isMakloon ? 0 : Math.max(0, pcs - packingDone);
     belumSublimPcs += remSublim;
     if (!isCuttingOk) belumCuttingOrderCount++;
     belumQcPcs += remQc;
     belumPackingPcs += remPack;
 
-    let currentStage = 'packing';
+    cb.belumSublimPcs += remSublim;
+    cb.belumQcPcs += remQc;
+    cb.belumPackingPcs += remPack;
+
+    let currentStage = isMakloon ? 'qc' : 'packing';
     if (!isDesainOk && isOnline) currentStage = 'desain';
     else if (remSublim > 0) currentStage = 'sublim';
     else if (!isCuttingOk && !isMakloon) currentStage = 'cutting';
@@ -3447,6 +3543,7 @@ export async function handleGetProductionDashboard(_filters: any, token?: string
       orderId: ord.orderId,
       nomorOrder: ord.nomorOrder,
       tipeOrder: ord.tipeOrder || 'Online',
+      channelKey: chKey,
       namaPelanggan: ord.namaPelanggan || '-',
       akunToko: ord.akunToko || '-',
       totalPcs: pcs,
@@ -3505,6 +3602,7 @@ export async function handleGetProductionDashboard(_filters: any, token?: string
       belumPackingPcs,
       lowStockCount: lowStockItems.length,
     },
+    channelKpi,
     todayFloorStats,
     todayChecklistSummary,
     lowStockItems,

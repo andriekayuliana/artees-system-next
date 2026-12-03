@@ -3693,10 +3693,56 @@ function switchWorksheetTab(tabName, poId) {
   loadProductionWorksheetView(document.getElementById('viewContainer'));
 }
 
+function getWorksheetRoleFocusStage_() {
+  var r = (appState.user && appState.user.role ? appState.user.role : '').toUpperCase();
+  if (r === 'SUBLIM' || r === 'OPERATOR_SUBLIM') return 'sublim';
+  if (r === 'QC' || r === 'PETUGAS_QC' || r === 'PRESS') return 'qc';
+  if (r === 'PACKING' || r === 'PETUGAS_PACKING' || r === 'PENGIRIMAN') return 'packing';
+  return '';
+}
+
+function buildWorksheetRoleFocusBadge_(stageKey) {
+  return getWorksheetRoleFocusStage_() === stageKey ? '<span class="kpi-role-focus-pill">⭐ FOKUS ANDA</span>' : '';
+}
+
+function resolveOnlineOrderChannelKey_(o) {
+  if (!o) return 'RESELLER';
+  var custLow = String(o.namaPelanggan || '').trim().toLowerCase();
+  var platLow = String(o.platform || '').trim().toLowerCase();
+  if (custLow === 'artees studio') return 'SHOPEE_ARTEES_STUDIO';
+  if (custLow === 'artees') return 'SHOPEE_ARTEES';
+  if (custLow === 'riseon sportswear shopee') return 'SHOPEE_RISHEON';
+  if (custLow === 'riseon sportswear') return platLow.indexOf('shopee') !== -1 ? 'SHOPEE_RISHEON' : 'TIKTOK_RISEON';
+  return 'RESELLER';
+}
+
+function getOnlineChannelFilterLabel_(channelKey) {
+  var map = {
+    all: 'ORDER ONLINE',
+    SHOPEE_ARTEES_STUDIO: 'SHOPEE ARTEES STUDIO',
+    SHOPEE_ARTEES: 'SHOPEE ARTEES',
+    SHOPEE_RISHEON: 'SHOPEE RISEON',
+    TIKTOK_RISEON: 'TIKTOK RISEON',
+    RESELLER: 'RESELLER ONLINE'
+  };
+  return map[channelKey] || 'ORDER ONLINE';
+}
+
 function loadProductionWorksheetView(container) {
-  if (window.pendingFloorFilter && window.pendingFloorFilter.type === 'Makloon') {
-    window.pendingFloorFilter = null;
-    window.productionActiveTab = 'makloon';
+  if (window.pendingFloorFilter) {
+    var reqPf = window.pendingFloorFilter;
+    if (reqPf.type === 'Makloon') {
+      window.pendingFloorFilter = null;
+      window.productionActiveTab = 'makloon';
+    } else if (reqPf.type === 'Offline') {
+      window.offlineFloorFilter = {
+        stage: reqPf.stage || 'all',
+        deadlineSub: 'all_urgent',
+        search: ''
+      };
+      window.pendingFloorFilter = null;
+      window.productionActiveTab = 'offline';
+    }
   }
   if (window.productionActiveTab === 'offline') {
     loadProductionWorksheetOfflineView(container, window.currentOfflinePO);
@@ -3707,17 +3753,17 @@ function loadProductionWorksheetView(container) {
     return;
   }
 
-  // --- TAB 1: LEMBAR KERJA PRODUKSI ORDER ONLINE (MARKETPLACE) - GAMBAR REFERENSI #1 ---
+  // --- TAB 1: LEMBAR KERJA PRODUKSI ORDER ONLINE (MURNI ONLINE: 4 TOKO MP & RESELLER) ---
   container.innerHTML = 
     // TOP NAVIGATION & TAB SWITCHER
     '<div class="ws-top-header">' +
       '<div class="ws-title-block">' +
         '<div class="ws-title-row">' +
           '<span class="badge-trend ws-badge-sys">ARTEES SYSTEM</span>' +
-          '<h2 class="ws-main-title">LEMBAR KERJA PRODUKSI — ORDER ONLINE &amp; JAHIT REGULER</h2>' +
+          '<h2 class="ws-main-title">LEMBAR KERJA PRODUKSI — ORDER ONLINE (MP &amp; RESELLER)</h2>' +
           '<span class="badge-trend ws-badge-term">Terminal Sublimasi #Floor-02</span>' +
         '</div>' +
-        '<p class="ws-sub-desc">Antrean Produksi Jahit &amp; Packing (Shopee, TikTok, Reseller &amp; Offline) • Order Makloon terpisah di Tab 3</p>' +
+        '<p class="ws-sub-desc">Antrean Produksi Jahit &amp; Packing Khusus Order Online (Shopee, TikTok &amp; Reseller) • Offline di Tab 2 • Makloon di Tab 3</p>' +
       '</div>' +
       buildWorksheetTabsHtml_('online') +
     '</div>' +
@@ -3736,7 +3782,7 @@ function loadProductionWorksheetView(container) {
       '<span id="wsOnlineDateTitle" style="display:inline-block;font-size:20px;font-weight:900;color:#ff1e42;text-decoration:underline;text-underline-offset:6px;text-decoration-thickness:3px;letter-spacing:0.6px;text-shadow:0 0 12px rgba(255,30,66,0.22);">ORDER ONLINE</span>' +
     '</div>' +
 
-    // TOOLBAR FILTER LENGKAP: REAL-TIME SEARCH, TANGGAL, CHANNEL, & TIPE ORDER
+    // TOOLBAR FILTER LENGKAP: REAL-TIME SEARCH, TANGGAL, CUSTOMER & TOKO/CHANNEL ONLINE
     '<div class="content-card" style="margin-bottom:16px;padding:14px 16px;">' +
       // Baris 1: Pencarian Cepat + Tombol Aksi
       '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px;">' +
@@ -3753,7 +3799,7 @@ function loadProductionWorksheetView(container) {
         '</div>' +
       '</div>' +
 
-      // Baris 2: Filter Per Tanggal, Filter Channel, dan Filter Tipe
+      // Baris 2: Filter Per Tanggal, Customer, dan Toko / Channel Online
       '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding-top:10px;border-top:1px solid #f1f5f9;">' +
         '<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">' +
           // Filter Tanggal (Dropdown, Default: Hari Ini)
@@ -3769,7 +3815,7 @@ function loadProductionWorksheetView(container) {
             '<input type="date" id="floorDateCustom" class="input-control" style="display:none;width:130px;padding:2px 8px;font-size:11px;height:28px;" onchange="handleFloorCustomDate(this.value)" title="Pilih Tanggal Manual">' +
           '</div>' +
 
-          // Filter Customer Dinamis Per Tanggal & Tipe (Dropdown)
+          // Filter Customer Dinamis Per Tanggal & Toko (Dropdown)
           '<div style="display:flex;align-items:center;gap:6px;">' +
             '<span style="font-size:11px;font-weight:700;color:var(--text-muted);letter-spacing:0.3px;">👤 CUSTOMER:</span>' +
             '<select id="floorCustomerFilter" class="select-control" style="min-width:165px;max-width:220px;padding:3px 8px;font-size:11px;height:28px;" onchange="setFloorCustomerFilter(this.value)">' +
@@ -3777,13 +3823,16 @@ function loadProductionWorksheetView(container) {
             '</select>' +
           '</div>' +
 
-          // Filter Tipe Order (Dropdown: Order Online / Order Offline)
+          // Filter Channel / Toko Online
           '<div style="display:flex;align-items:center;gap:6px;">' +
-            '<span style="font-size:11px;font-weight:700;color:var(--text-muted);letter-spacing:0.3px;">📦 TIPE:</span>' +
-            '<select id="floorTypeSelect" class="select-control" style="min-width:135px;padding:3px 8px;font-size:11px;height:28px;" onchange="setFloorTypeFilter(this.value)">' +
-              '<option value="Online" selected>Order Online</option>' +
-              '<option value="Offline">Order Offline</option>' +
-              '<option value="all">Semua Reguler (Online + Offline)</option>' +
+            '<span style="font-size:11px;font-weight:700;color:var(--text-muted);letter-spacing:0.3px;">🏪 CHANNEL:</span>' +
+            '<select id="floorTypeSelect" class="select-control" style="min-width:165px;padding:3px 8px;font-size:11px;height:28px;" onchange="setFloorTypeFilter(this.value)">' +
+              '<option value="all" selected>Semua Order Online</option>' +
+              '<option value="SHOPEE_ARTEES_STUDIO">Shopee • ARTEES STUDIO</option>' +
+              '<option value="SHOPEE_ARTEES">Shopee • ARTEES</option>' +
+              '<option value="SHOPEE_RISHEON">Shopee • RISEON SPORTSWEAR</option>' +
+              '<option value="TIKTOK_RISEON">TikTok • RISEON SPORTSWEAR</option>' +
+              '<option value="RESELLER">Reseller / Non-MP</option>' +
             '</select>' +
           '</div>' +
         '</div>' +
@@ -3814,7 +3863,7 @@ function loadProductionWorksheetView(container) {
     date: 'today',
     customDate: '',
     customer: 'all',
-    type: 'Online',
+    type: 'all',
     search: '',
     page: 1,
     pageSize: prevFloorPageSize
@@ -3825,7 +3874,11 @@ function loadProductionWorksheetView(container) {
     window.pendingFloorFilter = null;
     if (pf.stage) window.floorFilter.stage = pf.stage;
     if (pf.date) window.floorFilter.date = pf.date;
-    if (pf.type) window.floorFilter.type = pf.type;
+    if (pf.type && pf.type !== 'Online' && pf.type !== 'Offline' && pf.type !== 'Makloon') {
+      window.floorFilter.type = pf.type;
+    } else {
+      window.floorFilter.type = 'all';
+    }
     var fDateEl = document.getElementById('floorDateSelect');
     var fTypeEl = document.getElementById('floorTypeSelect');
     if (fDateEl) fDateEl.value = window.floorFilter.date;
@@ -3927,16 +3980,16 @@ function renderFloorKPI(k) {
   box.innerHTML = 
     '<div class="kpi-floor-card kpi-blue clickable ' + (curStage === 'all' ? 'active' : '') + '" onclick="setFloorStageFilter(\'all\')" title="Klik untuk filter semua pesanan aktif">' +
       '<div class="kpi-floor-header">' +
-        '<span class="kpi-floor-title">TOTAL PESANAN ' + (curStage === 'all' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
+        '<span class="kpi-floor-title">TOTAL PESANAN ONLINE ' + (curStage === 'all' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
         '<span class="kpi-floor-badge" style="background:#dbeafe;color:#1e40af;">AKTIF</span>' +
       '</div>' +
       '<div class="kpi-floor-val">' + totOrd + ' <small>Pesanan / ' + totPcs + ' Pcs</small></div>' +
-      '<div class="kpi-floor-sub">Semua antrean aktif • <em>Klik filter</em></div>' +
+      '<div class="kpi-floor-sub">Semua antrean Online aktif • <em>Klik filter</em></div>' +
     '</div>' +
 
     '<div class="kpi-floor-card kpi-orange clickable ' + (curStage === 'sublim' ? 'active' : '') + '" onclick="setFloorStageFilter(\'sublim\')" title="Klik untuk filter pesanan belum sublim">' +
       '<div class="kpi-floor-header">' +
-        '<span class="kpi-floor-title">BELUM SUBLIM ' + (curStage === 'sublim' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
+        '<span class="kpi-floor-title">BELUM SUBLIM ' + buildWorksheetRoleFocusBadge_('sublim') + (curStage === 'sublim' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
         '<span class="kpi-floor-badge" style="background:#ffedd5;color:#c2410c;">PRIORITAS</span>' +
       '</div>' +
       '<div class="kpi-floor-val" style="color:#ea580c;">' + bSubOrd + ' <small>Pesanan (' + bSubPcs + ' Pcs)</small></div>' +
@@ -3945,25 +3998,25 @@ function renderFloorKPI(k) {
 
     '<div class="kpi-floor-card kpi-red clickable ' + (curStage === 'qc' ? 'active' : '') + '" onclick="setFloorStageFilter(\'qc\')" title="Klik untuk filter pesanan dalam proses QC/Jahit">' +
       '<div class="kpi-floor-header">' +
-        '<span class="kpi-floor-title">BELUM QC / JAHIT ' + (curStage === 'qc' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
+        '<span class="kpi-floor-title">BELUM QC / JAHIT ' + buildWorksheetRoleFocusBadge_('qc') + (curStage === 'qc' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
         '<span class="kpi-floor-badge" style="background:#fee2e2;color:#b91c1c;">STAGE 2</span>' +
       '</div>' +
       '<div class="kpi-floor-val" style="color:#dc2626;">' + bQcOrd + ' <small>Pesanan (' + bQcPcs + ' Pcs)</small></div>' +
-      '<div class="kpi-floor-sub">Dalam Proses Press • <em>Klik filter</em></div>' +
+      '<div class="kpi-floor-sub">Dalam Proses Press/Jahit • <em>Klik filter</em></div>' +
     '</div>' +
 
     '<div class="kpi-floor-card kpi-purple clickable ' + (curStage === 'kirim' ? 'active' : '') + '" onclick="setFloorStageFilter(\'kirim\')" title="Klik untuk filter pesanan siap kirim">' +
       '<div class="kpi-floor-header">' +
-        '<span class="kpi-floor-title">SIAP KIRIM ' + (curStage === 'kirim' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
+        '<span class="kpi-floor-title">SIAP KIRIM ' + buildWorksheetRoleFocusBadge_('packing') + (curStage === 'kirim' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
         '<span class="kpi-floor-badge" style="background:#f3e8ff;color:#7e22ce;">PICKUP EXP</span>' +
       '</div>' +
       '<div class="kpi-floor-val" style="color:#7c3aed;">' + sKirimOrd + ' <small>Pesanan (' + sKirimPcs + ' Pcs)</small></div>' +
       '<div class="kpi-floor-sub">Packing Polymailer • <em>Klik filter</em></div>' +
     '</div>' +
 
-    '<div class="kpi-floor-card kpi-amber clickable ' + (curStage === 'deadline' ? 'active' : '') + '" onclick="setFloorStageFilter(\'deadline\')" title="Klik untuk filter & perinci pesanan perhatian deadline">' +
+    '<div class="kpi-floor-card kpi-amber clickable ' + (curStage === 'deadline' ? 'active' : '') + '" onclick="setFloorStageFilter(\'deadline\')" title="Klik untuk filter & perinci pesanan online perhatian deadline">' +
       '<div class="kpi-floor-header">' +
-        '<span class="kpi-floor-title">PERHATIAN DEADLINE ' + (curStage === 'deadline' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
+        '<span class="kpi-floor-title">DEADLINE ONLINE ' + (curStage === 'deadline' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
         '<span class="kpi-floor-badge" style="background:#fef3c7;color:#b45309;">DEADLINE</span>' +
       '</div>' +
       '<div class="kpi-floor-val" style="color:' + (dlOrd > 0 ? '#d97706' : '#16a34a') + ';">' + dlOrd + ' <small>Pesanan (' + dlPcs + ' Pcs)</small></div>' +
@@ -4039,7 +4092,7 @@ function recalculateFloorKPIDynamically(sourceOrders) {
 
   for (var i = 0; i < orders.length; i++) {
     var o = orders[i];
-    if (o.statusOrder === 'Dibatalkan' || o.tipeOrder === 'Makloon') continue;
+    if (o.statusOrder === 'Dibatalkan' || o.tipeOrder === 'Makloon' || o.tipeOrder === 'Offline') continue;
 
     var pcs = parseInt(o.totalPcs, 10) || 1;
     totOrd++;
@@ -4072,7 +4125,7 @@ function recalculateFloorKPIDynamically(sourceOrders) {
     }
   }
 
-  // Sinkronkan KPI PERHATIAN DEADLINE lintas semua tanggal & semua tipe (sama persis dengan Dashboard untuk semua role)
+  // Sinkronkan KPI PERHATIAN DEADLINE khusus Order Online lintas semua tanggal (Offline & Makloon dipisah di Tab 2 & Tab 3)
   dlOrd = 0;
   dlPcs = 0;
   var dlLateOrders = 0;
@@ -4083,7 +4136,7 @@ function recalculateFloorKPIDynamically(sourceOrders) {
   var allForDeadline = window.rawFloorOrders || orders;
   for (var di = 0; di < allForDeadline.length; di++) {
     var dOrd = allForDeadline[di];
-    if (dOrd.statusOrder === 'Dibatalkan' || dOrd.tipeOrder === 'Makloon') continue;
+    if (dOrd.statusOrder === 'Dibatalkan' || dOrd.tipeOrder === 'Makloon' || dOrd.tipeOrder === 'Offline') continue;
     var dPcs = parseInt(dOrd.totalPcs, 10) || 1;
     var dPackedAll = (dOrd.itemProgressSummary && dOrd.itemProgressSummary.hasProgress && dOrd.itemProgressSummary.packingCount >= dPcs && dPcs > 0);
     if (dOrd.statusOrder === 'Dikirim' || dOrd.statusOrder === 'Selesai' || dPackedAll) continue;
@@ -4498,7 +4551,7 @@ function setFloorCustomerFilter(cust) {
 
 function setFloorTypeFilter(type) {
   if (!window.floorFilter) window.floorFilter = {};
-  window.floorFilter.type = type || 'Online';
+  window.floorFilter.type = type || 'all';
   window.floorFilter.page = 1;
   var sel = document.getElementById('floorTypeSelect');
   if (sel && sel.value !== window.floorFilter.type) {
@@ -4522,7 +4575,7 @@ function resetAllFloorFilters() {
     date: 'today',
     customDate: '',
     customer: 'all',
-    type: 'Online',
+    type: 'all',
     search: '',
     page: 1,
     pageSize: (window.floorFilter && window.floorFilter.pageSize) ? normalizeArteesPageSize(window.floorFilter.pageSize) : 25
@@ -4533,7 +4586,11 @@ function resetAllFloorFilters() {
     window.pendingFloorFilter = null;
     if (pf.stage) window.floorFilter.stage = pf.stage;
     if (pf.date) window.floorFilter.date = pf.date;
-    if (pf.type) window.floorFilter.type = pf.type;
+    if (pf.type && pf.type !== 'Online' && pf.type !== 'Offline' && pf.type !== 'Makloon') {
+      window.floorFilter.type = pf.type;
+    } else {
+      window.floorFilter.type = 'all';
+    }
     var fDateEl = document.getElementById('floorDateSelect');
     var fTypeEl = document.getElementById('floorTypeSelect');
     if (fDateEl) fDateEl.value = window.floorFilter.date;
@@ -4549,7 +4606,7 @@ function resetAllFloorFilters() {
   var selDate = document.getElementById('floorDateSelect');
   if (selDate) selDate.value = 'today';
   var selType = document.getElementById('floorTypeSelect');
-  if (selType) selType.value = 'Online';
+  if (selType) selType.value = 'all';
   var selCust = document.getElementById('floorCustomerFilter');
   if (selCust) selCust.value = 'all';
 
@@ -4641,7 +4698,7 @@ function updateOnlineDateBanner(f, todayStr, yestStr) {
   } else {
     label = 'SEMUA TANGGAL';
   }
-  var typeLabel = (f && f.type === 'Offline') ? 'ORDER OFFLINE ' : ((f && f.type === 'Makloon') ? 'ORDER MAKLOON ' : ((f && f.type === 'all') ? 'SEMUA TIPE ORDER ' : 'ORDER ONLINE '));
+  var typeLabel = getOnlineChannelFilterLabel_(f && f.type ? f.type : 'all') + ' ';
   el.textContent = typeLabel + label;
 }
 
@@ -4650,8 +4707,12 @@ function applyFloorFilters() {
     if (typeof applyMakloonFloorFilters === 'function') applyMakloonFloorFilters();
     return;
   }
+  if (window.productionActiveTab === 'offline') {
+    if (typeof renderOfflineCarouselAndKpi_ === 'function') renderOfflineCarouselAndKpi_();
+    return;
+  }
   if (!window.rawFloorOrders) return;
-  var f = window.floorFilter || { stage: 'all', date: 'today', customer: 'all', type: 'Online', search: '' };
+  var f = window.floorFilter || { stage: 'all', date: 'today', customer: 'all', type: 'all', search: '' };
   var all = window.rawFloorOrders;
 
   var todayStr = getYMDOffset(0);
@@ -4660,12 +4721,17 @@ function applyFloorFilters() {
 
   updateOnlineDateBanner(f, todayStr, yestStr);
 
-  // Kumpulkan order yang cocok dengan filter TANGGAL & TIPE (Online / Offline — Makloon dipisahkan di Tab 3)
-  var dateMatchedOrders = all.filter(function(o) {
+  // Kumpulkan order ONLINE murni (Offline dipisah di Tab 2, Makloon dipisah di Tab 3)
+  var allOnlineOrders = all.filter(function(o) {
     if (o.statusOrder === 'Dibatalkan') return false;
     var oTipe = o.tipeOrder || 'Online';
-    if (oTipe === 'Makloon') return false;
-    if (f.type && f.type !== 'all' && oTipe !== f.type) return false;
+    return oTipe !== 'Makloon' && oTipe !== 'Offline';
+  });
+
+  var dateMatchedOrders = allOnlineOrders.filter(function(o) {
+    if (f.type && f.type !== 'all') {
+      if (resolveOnlineOrderChannelKey_(o) !== f.type) return false;
+    }
     if (f.date !== 'all') {
       var ordDate = parseDateYMD(o.tanggal || o.deadline || '');
       if (f.date === 'today' && ordDate !== todayStr) return false;
@@ -4746,7 +4812,7 @@ function applyFloorFilters() {
   // Update Counter Display
   var counterEl = document.getElementById('floorCounterText');
   if (counterEl) {
-    counterEl.innerText = 'Menampilkan ' + floorSlice.pageItems.length + ' dari ' + filtered.length + ' Pesanan (Total: ' + all.length + ')';
+    counterEl.innerText = 'Menampilkan ' + floorSlice.pageItems.length + ' dari ' + filtered.length + ' Pesanan Online (Total Online: ' + allOnlineOrders.length + ')';
   }
 
   renderFloorCardsGrid(floorSlice.pageItems);
@@ -4906,12 +4972,12 @@ function renderMakloonFloorKPI_(dateMatched) {
       '<div class="kpi-floor-sub">Menunggu Potong Bahan • <em>Klik filter</em></div>' +
     '</div>' +
     '<div class="kpi-floor-card kpi-orange clickable ' + (cur === 'sublim' ? 'active' : '') + '" onclick="setMakloonStageFilter(\'sublim\')">' +
-      '<div class="kpi-floor-header"><span class="kpi-floor-title">PROSES PRINT / SUBLIM ' + (cur === 'sublim' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span><span class="kpi-floor-badge" style="background:#ffedd5;color:#c2410c;">STEP 2</span></div>' +
+      '<div class="kpi-floor-header"><span class="kpi-floor-title">PROSES PRINT / SUBLIM ' + buildWorksheetRoleFocusBadge_('sublim') + (cur === 'sublim' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span><span class="kpi-floor-badge" style="background:#ffedd5;color:#c2410c;">STEP 2</span></div>' +
       '<div class="kpi-floor-val" style="color:#ea580c;">' + subOrd + ' <small>PO (' + subPcs + ' Pcs)</small></div>' +
       '<div class="kpi-floor-sub">Cetak &amp; Transfer Paper • <em>Klik filter</em></div>' +
     '</div>' +
     '<div class="kpi-floor-card kpi-red clickable ' + (cur === 'qc' ? 'active' : '') + '" onclick="setMakloonStageFilter(\'qc\')">' +
-      '<div class="kpi-floor-header"><span class="kpi-floor-title">BELUM QC PRESS ' + (cur === 'qc' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span><span class="kpi-floor-badge" style="background:#fee2e2;color:#b91c1c;">FINAL CHECK</span></div>' +
+      '<div class="kpi-floor-header"><span class="kpi-floor-title">BELUM QC PRESS ' + buildWorksheetRoleFocusBadge_('qc') + (cur === 'qc' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span><span class="kpi-floor-badge" style="background:#fee2e2;color:#b91c1c;">FINAL CHECK</span></div>' +
       '<div class="kpi-floor-val" style="color:#dc2626;">' + qcOrd + ' <small>PO (' + qcPcs + ' Pcs)</small></div>' +
       '<div class="kpi-floor-sub">Cek Press Sebelum Ambil • <em>Klik filter</em></div>' +
     '</div>' +
@@ -5050,17 +5116,281 @@ function resetMakloonFloorFilters() {
 // TAB 2: LEMBAR KERJA PRODUKSI OFFLINE & CUSTOM ROMBONGAN (GAMBAR REFERENSI #2)
 // ============================================================================
 
+window.offlineFloorFilter = window.offlineFloorFilter || { stage: 'all', deadlineSub: 'all_urgent', search: '' };
+
+function getOfflinePoStageMeta_(p, todayStr) {
+  var total = Number(p.unitTotal !== undefined ? p.unitTotal : p.totalPcs) || 0;
+  var subDone = Number(p.sublimDone) || 0;
+  var qcDone = Number(p.qcDone) || 0;
+  var packDone = Number(p.packingDone) || 0;
+  var isSublimDone = total > 0 ? (subDone >= total) : ((Number(p.sublimPct) || 0) >= 100);
+  var isQcDone = total > 0 ? (qcDone >= total) : false;
+  var isPackDone = total > 0 ? (packDone >= total) : false;
+  var dlMeta = getOrderDeadlineMeta_(p.deadline || '', todayStr);
+  return {
+    total: total,
+    subDone: subDone,
+    qcDone: qcDone,
+    packDone: packDone,
+    remSublim: Math.max(0, total - subDone),
+    remQc: Math.max(0, total - qcDone),
+    remPack: Math.max(0, total - packDone),
+    isSublimDone: isSublimDone,
+    isQcDone: isQcDone,
+    isPackDone: isPackDone,
+    dlMeta: dlMeta
+  };
+}
+
+function setOfflineStageFilter(stageKey) {
+  if (!window.offlineFloorFilter) window.offlineFloorFilter = { stage: 'all', deadlineSub: 'all_urgent', search: '' };
+  if (window.offlineFloorFilter.stage === stageKey && stageKey !== 'all') {
+    window.offlineFloorFilter.stage = 'all';
+  } else {
+    window.offlineFloorFilter.stage = stageKey || 'all';
+    if (stageKey === 'deadline') {
+      window.offlineFloorFilter.deadlineSub = window.offlineFloorFilter.deadlineSub || 'all_urgent';
+    }
+  }
+  renderOfflineFloorKPIAndCarousel_({ autoSelectFirstIfHidden: true });
+}
+
+function setOfflineDeadlineSubFilter(subKey) {
+  if (!window.offlineFloorFilter) window.offlineFloorFilter = { stage: 'all', deadlineSub: 'all_urgent', search: '' };
+  window.offlineFloorFilter.stage = 'deadline';
+  window.offlineFloorFilter.deadlineSub = subKey || 'all_urgent';
+  renderOfflineFloorKPIAndCarousel_({ autoSelectFirstIfHidden: true });
+}
+
+function handleOfflineSearch(val) {
+  if (!window.offlineFloorFilter) window.offlineFloorFilter = { stage: 'all', deadlineSub: 'all_urgent', search: '' };
+  window.offlineFloorFilter.search = String(val || '').toLowerCase().trim();
+  renderOfflineFloorKPIAndCarousel_();
+}
+
+function resetOfflineFloorFilters() {
+  window.offlineFloorFilter = { stage: 'all', deadlineSub: 'all_urgent', search: '' };
+  var sEl = document.getElementById('offlineSearchInput');
+  if (sEl) sEl.value = '';
+  renderOfflineFloorKPIAndCarousel_();
+}
+
+function renderOfflineFloorKPIAndCarousel_(opts) {
+  var res = window._offlineWorksheetData;
+  if (!res || !Array.isArray(res.poCards)) return;
+  var poCards = res.poCards;
+  var sel = res.selectedPO;
+  var f = window.offlineFloorFilter || { stage: 'all', deadlineSub: 'all_urgent', search: '' };
+  var todayStr = getYMDOffset(0);
+
+  var totPO = 0, totPcs = 0;
+  var subPO = 0, subRemPcs = 0;
+  var qcPO = 0, qcRemPcs = 0;
+  var packPO = 0, packRemPcs = 0;
+  var dlPO = 0, dlPcs = 0, dlLate = 0, dlLate3 = 0, dlLate1_2 = 0, dlToday = 0, dlSoon = 0;
+
+  for (var i = 0; i < poCards.length; i++) {
+    var p = poCards[i];
+    var m = getOfflinePoStageMeta_(p, todayStr);
+    var cardPcs = Number(p.totalPcs) || m.total || 0;
+    totPO++;
+    totPcs += cardPcs;
+
+    if (!m.isSublimDone) {
+      subPO++;
+      subRemPcs += m.remSublim;
+    } else if (!m.isQcDone) {
+      qcPO++;
+      qcRemPcs += m.remQc;
+    } else if (!m.isPackDone) {
+      packPO++;
+      packRemPcs += m.remPack;
+    }
+
+    if (m.dlMeta.diffDays !== null) {
+      if (m.dlMeta.diffDays <= -3) {
+        dlLate3++; dlLate++; dlPO++; dlPcs += cardPcs;
+      } else if (m.dlMeta.diffDays < 0) {
+        dlLate1_2++; dlLate++; dlPO++; dlPcs += cardPcs;
+      } else if (m.dlMeta.diffDays === 0) {
+        dlToday++; dlPO++; dlPcs += cardPcs;
+      } else if (m.dlMeta.diffDays <= 2) {
+        dlSoon++;
+      }
+    }
+  }
+
+  var kpiBox = document.getElementById('offlineKpiFloorBox');
+  if (kpiBox) {
+    var cur = f.stage || 'all';
+    kpiBox.innerHTML =
+      '<div class="kpi-floor-card kpi-blue clickable ' + (cur === 'all' ? 'active' : '') + '" onclick="setOfflineStageFilter(\'all\')" title="Klik untuk tampilkan semua PO Offline aktif">' +
+        '<div class="kpi-floor-header">' +
+          '<span class="kpi-floor-title">TOTAL PO OFFLINE ' + (cur === 'all' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
+          '<span class="kpi-floor-badge" style="background:#dbeafe;color:#1e40af;">AKTIF</span>' +
+        '</div>' +
+        '<div class="kpi-floor-val">' + totPO + ' <small>PO / ' + totPcs + ' Pcs</small></div>' +
+        '<div class="kpi-floor-sub">Semua PO custom berjalan • <em>Klik filter</em></div>' +
+      '</div>' +
+
+      '<div class="kpi-floor-card kpi-orange clickable ' + (cur === 'sublim' ? 'active' : '') + '" onclick="setOfflineStageFilter(\'sublim\')" title="Klik untuk filter PO Offline yang belum tuntas Sublimasi">' +
+        '<div class="kpi-floor-header">' +
+          '<span class="kpi-floor-title">BELUM SUBLIMASI ' + buildWorksheetRoleFocusBadge_('sublim') + (cur === 'sublim' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
+          '<span class="kpi-floor-badge" style="background:#ffedd5;color:#c2410c;">STEP 1</span>' +
+        '</div>' +
+        '<div class="kpi-floor-val" style="color:#ea580c;">' + subPO + ' <small>PO (' + subRemPcs + ' Pcs sisa)</small></div>' +
+        '<div class="kpi-floor-sub">Print &amp; Press Nameset Tim • <em>Klik filter</em></div>' +
+      '</div>' +
+
+      '<div class="kpi-floor-card kpi-red clickable ' + (cur === 'qc' ? 'active' : '') + '" onclick="setOfflineStageFilter(\'qc\')" title="Klik untuk filter PO Offline yang sedang tahap Jahit / QC Meja">' +
+        '<div class="kpi-floor-header">' +
+          '<span class="kpi-floor-title">PROSES JAHIT / QC ' + buildWorksheetRoleFocusBadge_('qc') + (cur === 'qc' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
+          '<span class="kpi-floor-badge" style="background:#fee2e2;color:#b91c1c;">STEP 2</span>' +
+        '</div>' +
+        '<div class="kpi-floor-val" style="color:#dc2626;">' + qcPO + ' <small>PO (' + qcRemPcs + ' Pcs sisa)</small></div>' +
+        '<div class="kpi-floor-sub">Inspeksi QC Meja &amp; Konveksi • <em>Klik filter</em></div>' +
+      '</div>' +
+
+      '<div class="kpi-floor-card kpi-purple clickable ' + (cur === 'packing' ? 'active' : '') + '" onclick="setOfflineStageFilter(\'packing\')" title="Klik untuk filter PO Offline yang siap Packing Polybag">' +
+        '<div class="kpi-floor-header">' +
+          '<span class="kpi-floor-title">SIAP PACKING POLYBAG ' + buildWorksheetRoleFocusBadge_('packing') + (cur === 'packing' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
+          '<span class="kpi-floor-badge" style="background:#f3e8ff;color:#7e22ce;">STEP 3</span>' +
+        '</div>' +
+        '<div class="kpi-floor-val" style="color:#7c3aed;">' + packPO + ' <small>PO (' + packRemPcs + ' Pcs sisa)</small></div>' +
+        '<div class="kpi-floor-sub">Sortir Ukuran &amp; Polybag Tim • <em>Klik filter</em></div>' +
+      '</div>' +
+
+      '<div class="kpi-floor-card kpi-amber clickable ' + (cur === 'deadline' ? 'active' : '') + '" onclick="setOfflineStageFilter(\'deadline\')" title="Klik untuk filter PO Offline perhatian deadline">' +
+        '<div class="kpi-floor-header">' +
+          '<span class="kpi-floor-title">DEADLINE OFFLINE ' + (cur === 'deadline' ? '<span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
+          '<span class="kpi-floor-badge" style="background:#fef3c7;color:#b45309;">DEADLINE</span>' +
+        '</div>' +
+        '<div class="kpi-floor-val" style="color:' + (dlPO > 0 ? '#d97706' : '#16a34a') + ';">' + dlPO + ' <small>PO (' + dlPcs + ' Pcs)</small></div>' +
+        '<div class="kpi-floor-sub" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
+          '<span style="color:#dc2626;font-weight:700;">🔴 Telat: ' + dlLate + '</span>' +
+          '<span>•</span>' +
+          '<span style="color:#b45309;font-weight:700;">🟠 Hari Ini: ' + dlToday + '</span>' +
+          '<span>•</span>' +
+          '<span style="color:#1d4ed8;font-weight:700;">🔵 H+1..2: ' + dlSoon + '</span>' +
+        '</div>' +
+      '</div>';
+  }
+
+  var subBar = document.getElementById('offlineDeadlineSubBar');
+  if (subBar) {
+    if (f.stage === 'deadline') {
+      subBar.style.display = 'block';
+      var curDlSub = f.deadlineSub || 'all_urgent';
+      var pills = [
+        { id: 'all_urgent', lbl: '⚡ Semua Mendesak (' + dlPO + ')', activeBg: '#d97706', bg: '#fff', fg: '#92400e', bd: '#fcd34d' },
+        { id: 'late3', lbl: '🔴 Telat ≥3 Hari (' + dlLate3 + ')', activeBg: '#dc2626', bg: '#fef2f2', fg: '#b91c1c', bd: '#fca5a5' },
+        { id: 'late1_2', lbl: '🟠 Telat 1–2 Hari (' + dlLate1_2 + ')', activeBg: '#ea580c', bg: '#fff7ed', fg: '#c2410c', bd: '#fdba74' },
+        { id: 'today', lbl: '🟡 Hari Ini / H-0 (' + dlToday + ')', activeBg: '#b45309', bg: '#fefce8', fg: '#a16207', bd: '#fde047' },
+        { id: 'soon', lbl: '🔵 Besok & 2 Hari Lagi (' + dlSoon + ')', activeBg: '#1d4ed8', bg: '#eff6ff', fg: '#1d4ed8', bd: '#93c5fd' }
+      ];
+      subBar.innerHTML =
+        '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">' +
+          '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+            '<span style="font-size:11px;font-weight:800;color:#92400e;margin-right:2px;">⏰ DEADLINE PO OFFLINE:</span>' +
+            pills.map(function(p) {
+              var isAct = curDlSub === p.id;
+              return '<button type="button" onclick="setOfflineDeadlineSubFilter(\'' + p.id + '\')" style="border:1px solid ' + (isAct ? p.activeBg : p.bd) + ';background:' + (isAct ? p.activeBg : p.bg) + ';color:' + (isAct ? '#fff' : p.fg) + ';border-radius:999px;padding:4px 10px;font-size:11px;font-weight:800;cursor:pointer;">' + p.lbl + '</button>';
+            }).join('') +
+          '</div>' +
+          '<span style="font-size:10.5px;color:#78350f;font-weight:600;">Diurutkan dari deadline paling mendesak</span>' +
+        '</div>';
+    } else {
+      subBar.style.display = 'none';
+      subBar.innerHTML = '';
+    }
+  }
+
+  var q = String(f.search || '').toLowerCase().trim();
+  var filtered = poCards.filter(function(p) {
+    var m = getOfflinePoStageMeta_(p, todayStr);
+    if (f.stage === 'sublim' && m.isSublimDone) return false;
+    else if (f.stage === 'qc' && (!m.isSublimDone || m.isQcDone)) return false;
+    else if (f.stage === 'packing' && (!m.isQcDone || m.isPackDone)) return false;
+    else if (f.stage === 'deadline') {
+      if (m.dlMeta.diffDays === null) return false;
+      var subKey = f.deadlineSub || 'all_urgent';
+      if (subKey === 'late3' && !(m.dlMeta.diffDays <= -3)) return false;
+      else if (subKey === 'late1_2' && !(m.dlMeta.diffDays < 0 && m.dlMeta.diffDays > -3)) return false;
+      else if (subKey === 'today' && m.dlMeta.diffDays !== 0) return false;
+      else if (subKey === 'soon' && !(m.dlMeta.diffDays >= 1 && m.dlMeta.diffDays <= 2)) return false;
+      else if (subKey === 'all_urgent' && !(m.dlMeta.diffDays <= 0)) return false;
+    }
+    if (q) {
+      var hay = ((p.nomorOrder || '') + ' ' + (p.namaPelanggan || '') + ' ' + (p.statusBadge || '')).toLowerCase();
+      if (hay.indexOf(q) === -1) return false;
+    }
+    return true;
+  });
+
+  if (f.stage === 'deadline') {
+    filtered.sort(function(a, b) {
+      var mA = getOrderDeadlineMeta_(a.deadline || '', todayStr);
+      var mB = getOrderDeadlineMeta_(b.deadline || '', todayStr);
+      var dA = mA.diffDays === null ? 9999 : mA.diffDays;
+      var dB = mB.diffDays === null ? 9999 : mB.diffDays;
+      if (dA !== dB) return dA - dB;
+      return String(a.nomorOrder || '').localeCompare(String(b.nomorOrder || ''));
+    });
+  }
+
+  if (opts && opts.autoSelectFirstIfHidden && filtered.length > 0 && sel) {
+    var curVisible = filtered.some(function(x) { return x.orderId === sel.orderId; });
+    if (!curVisible) {
+      switchWorksheetTab('offline', filtered[0].orderId);
+      return;
+    }
+  }
+
+  var cntEl = document.getElementById('offlineCounterText');
+  if (cntEl) {
+    cntEl.innerText = 'Menampilkan ' + filtered.length + ' dari ' + poCards.length + ' PO Offline Aktif';
+  }
+
+  var carBox = document.getElementById('offlinePoCarouselBox');
+  if (carBox) {
+    if (filtered.length === 0) {
+      carBox.innerHTML = '<div style="width:100%;padding:20px;text-align:center;color:var(--text-muted);background:#fff;border:1px dashed var(--border-color);border-radius:10px;">Tidak ada PO Offline pada filter ini. <button type="button" class="btn btn-secondary btn-sm" style="margin-left:8px;" onclick="resetOfflineFloorFilters()">Tampilkan Semua PO</button></div>';
+    } else {
+      carBox.innerHTML = filtered.map(function(p) {
+        var m = getOfflinePoStageMeta_(p, todayStr);
+        var isAktif = sel ? (p.orderId === sel.orderId) : p.isSelected;
+        return '<div class="po-carousel-card ' + (isAktif ? 'active-po' : '') + '" onclick="switchWorksheetTab(\'offline\', \'' + p.orderId + '\')">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
+            '<span class="po-card-status ' + (isAktif ? 'status-pill-sublim' : 'floor-card-badge') + '" style="' + (isAktif ? 'background:#0f172a;color:#fff;' : '') + '">' +
+              escExcelHtml_(p.statusBadge) +
+            '</span>' +
+            '<strong style="font-size:14px;">' + p.totalPcs + ' <small style="font-size:10px;font-weight:600;">Pcs</small></strong>' +
+          '</div>' +
+          '<div style="font-size:13px;font-weight:800;color:var(--text-main);">' + escExcelHtml_(p.nomorOrder) + '</div>' +
+          '<div style="font-size:12px;font-weight:700;color:var(--primary);margin-bottom:6px;">' + escExcelHtml_(p.namaPelanggan) + '</div>' +
+          '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;font-size:10px;font-weight:700;">' +
+            '<span style="padding:2px 6px;border-radius:5px;background:' + (m.isSublimDone ? '#dcfce7;color:#15803d' : '#ffedd5;color:#c2410c') + ';">S: ' + m.subDone + '/' + m.total + '</span>' +
+            '<span style="padding:2px 6px;border-radius:5px;background:' + (m.isQcDone ? '#dcfce7;color:#15803d' : '#fee2e2;color:#b91c1c') + ';">Q: ' + m.qcDone + '/' + m.total + '</span>' +
+            '<span style="padding:2px 6px;border-radius:5px;background:' + (m.isPackDone ? '#dcfce7;color:#15803d' : '#eef2ff;color:#4338ca') + ';">P: ' + m.packDone + '/' + m.total + '</span>' +
+          '</div>' +
+          '<div>' + (m.dlMeta.dlStr ? m.dlMeta.badgeHtml : ('<span style="font-size:10px;color:var(--text-muted);">📅 Target: ' + escExcelHtml_(p.deadline || '-') + '</span>')) + '</div>' +
+        '</div>';
+      }).join('');
+    }
+  }
+}
+
 function loadProductionWorksheetOfflineView(container, poId) {
   container.innerHTML = 
     // HEADER & TAB SWITCHER
-    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;">' +
-      '<div>' +
-        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;">' +
-          '<span class="badge-trend" style="background:#0f172a;color:#fff;padding:4px 10px;border-radius:6px;font-weight:800;">ARTEES SYSTEM</span>' +
-          '<h2 style="font-size:18px;font-weight:800;color:var(--text-main);margin:0;">LEMBAR KERJA PRODUKSI — PESANAN OFFLINE & CUSTOM ROMBONGAN</h2>' +
+    '<div class="ws-top-header">' +
+      '<div class="ws-title-block">' +
+        '<div class="ws-title-row">' +
+          '<span class="badge-trend ws-badge-sys">ARTEES SYSTEM</span>' +
+          '<h2 class="ws-main-title">LEMBAR KERJA PRODUKSI — PESANAN OFFLINE &amp; CUSTOM TIM</h2>' +
           '<span class="badge-trend" style="background:#dbeafe;color:#1e40af;font-weight:700;">STASIUN PRODUKSI 04</span>' +
         '</div>' +
-        '<p style="font-size:12px;color:var(--text-muted);margin:0;">Alur Kerja SPK Teknis Jahit, Galeri ACC Desain & Eksekusi Nameset Per Pemain</p>' +
+        '<p class="ws-sub-desc">Alur Kerja PO Tim: Sublimasi → Jahit &amp; QC Meja → Packing Polybag • Online di Tab 1 • Makloon di Tab 3</p>' +
       '</div>' +
       buildWorksheetTabsHtml_('offline') +
     '</div>' +
@@ -5069,7 +5399,7 @@ function loadProductionWorksheetOfflineView(container, poId) {
     renderWsSopTickerHtml() +
 
     '<div id="offlineWorksheetBody">' +
-      '<p style="padding:36px;text-align:center;color:var(--text-muted);"><span class="spinner"></span> Memuat spesifikasi SPK & galeri ACC desain...</p>' +
+      '<p style="padding:36px;text-align:center;color:var(--text-muted);"><span class="spinner"></span> Memuat spesifikasi SPK &amp; galeri ACC desain...</p>' +
     '</div>';
 
   callBackend('apiGetProductionWorksheetOffline', poId).then(function(res) {
@@ -5102,6 +5432,7 @@ function renderOfflineWorksheetContent(res) {
   var photos = sel.accPhotos || {};
   var players = sel.players || [];
   var perms = getStagePermissions();
+  var f = window.offlineFloorFilter || { stage: 'all', deadlineSub: 'all_urgent', search: '' };
 
   var defaultTampakDepan = photos.tampakDepan || '';
   var defaultTampakBelakang = photos.tampakBelakang || '';
@@ -5109,35 +5440,30 @@ function renderOfflineWorksheetContent(res) {
   var defaultLengan = photos.detailLengan || '';
 
   var html = 
+    // 0. BAR KPI 5-KARTU KHUSUS ORDER OFFLINE + SUB-BAR DEADLINE
+    '<div class="kpi-floor-grid" id="offlineKpiFloorBox" style="margin-bottom:10px;"></div>' +
+    '<div id="offlineDeadlineSubBar" style="display:none;margin:0 0 12px;padding:9px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;"></div>' +
+
+    // TOOLBAR PENCARIAN & COUNTER PO OFFLINE
+    '<div class="content-card" style="margin-bottom:14px;padding:12px 14px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">' +
+        '<input type="text" id="offlineSearchInput" class="input-control" style="flex:1;min-width:220px;" placeholder="🔍 Cari Nomor PO atau Nama Tim / Pelanggan Offline..." value="' + escExcelHtml_(f.search || '') + '" oninput="handleOfflineSearch(this.value)">' +
+        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+          '<span id="offlineCounterText" style="font-size:11px;font-weight:700;color:var(--text-main);">' + poCards.length + ' PO Offline Aktif</span>' +
+          ((perms.canQc || perms.canPacking) ? '<button class="btn btn-primary btn-sm" onclick="switchTab(\'suratJalan\')">🖨 Surat Jalan Konveksi</button>' : '') +
+          '<button type="button" class="btn btn-secondary btn-sm" style="font-size:10px;padding:4px 9px;" onclick="resetOfflineFloorFilters()">Reset Filter ↺</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+
     // 1. ZONA ATAS: CAROUSEL ANTREAN MULTI-PO BERJALAN
     '<div style="margin-bottom:18px;">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
-        '<h4 style="font-size:13px;font-weight:800;color:var(--text-main);margin:0;">Antrean Multi-PO Produksi Berjalan (' + poCards.length + ' PO Aktif)</h4>' +
-        '<small style="color:var(--text-muted);">Klik kartu untuk membuka SPK tim</small>' +
+        '<h4 style="font-size:13px;font-weight:800;color:var(--text-main);margin:0;">Antrean Multi-PO Offline Berjalan (' + poCards.length + ' PO Aktif)</h4>' +
+        '<small style="color:var(--text-muted);">Klik kartu PO untuk membuka SPK &amp; daftar nameset pemain</small>' +
       '</div>' +
-      '<div class="po-carousel">';
-
-  for (var c = 0; c < poCards.length; c++) {
-    var p = poCards[c];
-    var isAktif = p.isSelected;
-    html += 
-      '<div class="po-carousel-card ' + (isAktif ? 'active-po' : '') + '" onclick="switchWorksheetTab(\'offline\', \'' + p.orderId + '\')">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
-          '<span class="po-card-status ' + (isAktif ? 'status-pill-sublim' : 'floor-card-badge') + '" style="' + (isAktif ? 'background:#0f172a;color:#fff;' : '') + '">' +
-            p.statusBadge +
-          '</span>' +
-          '<strong style="font-size:14px;">' + p.totalPcs + ' <small style="font-size:10px;font-weight:600;">Pcs</small></strong>' +
-        '</div>' +
-        '<div style="font-size:13px;font-weight:800;color:var(--text-main);">' + p.nomorOrder + '</div>' +
-        '<div style="font-size:12px;font-weight:700;color:var(--primary);margin-bottom:6px;">' + p.namaPelanggan + '</div>' +
-        '<div style="font-size:10px;color:var(--text-muted);">' +
-          '<div>● Sublimasi: <strong>' + (p.sublimPct !== undefined ? p.sublimPct : 0) + '%</strong></div>' +
-          '<div>● Target: ' + p.deadline + '</div>' +
-        '</div>' +
-      '</div>';
-  }
-
-  html += '</div></div>' +
+      '<div class="po-carousel" id="offlinePoCarouselBox"></div>' +
+    '</div>' +
 
     // 2. ZONA TENGAH: SPLIT 2-KOLOM (SPK TEKNIS & GALERI ACC DESAIN)
     '<div class="spk-split-grid">' +
@@ -5335,6 +5661,7 @@ function renderOfflineWorksheetContent(res) {
     '</div>';
 
   body.innerHTML = html;
+  renderOfflineFloorKPIAndCarousel_();
 }
 
 function getOfflineWorksheetPlayers_() {
@@ -5363,6 +5690,23 @@ function updateOfflineMetricsStrip_() {
   if (elQc) elQc.innerHTML = '🔴 INSPEKSI QC MEJA: ' + qDone + ' / ' + total + ' Selesai';
   if (elPack) elPack.innerHTML = '🔵 PACKING POLYBAG: ' + pDone + ' / ' + total + ' Selesai';
   if (elSisa) elSisa.innerHTML = '⚪ SISA ANTREAN JAHIT: ' + Math.max(0, total - qDone) + ' Pcs Belum';
+
+  var d = window._offlineWorksheetData;
+  if (d && d.selectedPO && Array.isArray(d.poCards)) {
+    var curCard = d.poCards.find(function(x) { return x.orderId === d.selectedPO.orderId; });
+    if (curCard) {
+      var uTot = total > 0 ? total : (Number(curCard.unitTotal || curCard.totalPcs) || 0);
+      curCard.unitTotal = uTot;
+      curCard.sublimDone = sDone;
+      curCard.qcDone = qDone;
+      curCard.packingDone = pDone;
+      curCard.sublimPct = uTot > 0 ? Math.min(100, Math.round((sDone / uTot) * 100)) : 0;
+      curCard.qcPct = uTot > 0 ? Math.min(100, Math.round((qDone / uTot) * 100)) : 0;
+      curCard.packingPct = uTot > 0 ? Math.min(100, Math.round((pDone / uTot) * 100)) : 0;
+      curCard.sisaJahit = Math.max(0, uTot - qDone);
+      renderOfflineFloorKPIAndCarousel_();
+    }
+  }
 }
 
 function togglePlayerChecklist(btn, namesetId, stepKey) {
@@ -20102,18 +20446,19 @@ function handleFinanceLunasiPo(poId, noPO) {
 // ============================================================================
 // DASHBOARD PRODUKSI & PAPAN ANTREAN TERPADU (KEPALA PRODUKSI & OWNER)
 // ============================================================================
-window.prodDashFilter = window.prodDashFilter || { filter: 'all', search: '' };
+window.prodDashFilter = window.prodDashFilter || { channel: 'all', filter: 'all', search: '' };
+if (!window.prodDashFilter.channel) window.prodDashFilter.channel = 'all';
 
 function loadProductionDashboardView(container) {
   if (!container) return Promise.resolve();
-  var f = window.prodDashFilter || { filter: 'all', search: '' };
+  var f = window.prodDashFilter || { channel: 'all', filter: 'all', search: '' };
 
   container.innerHTML =
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
         '<div>' +
           '<h3 style="margin:0;">🏭 Dashboard Produksi &amp; Radar Deadline</h3>' +
-          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">Pusat kendali antrean lintas channel (Online, Offline, Makloon), output harian, stok kritis &amp; checklist SOP.</p>' +
+          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">Pusat kendali antrean terpisah per jalur (Online, Offline Custom, Makloon), output harian, stok kritis &amp; checklist SOP.</p>' +
         '</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
           '<button class="btn btn-secondary btn-sm" onclick="switchTab(\'dailyChecklist\')" style="font-weight:700;">✅ Isi Checklist Harian</button>' +
@@ -20121,14 +20466,15 @@ function loadProductionDashboardView(container) {
         '</div>' +
       '</div>' +
     '</div>' +
+    '<div id="prodDashChannelBox" style="margin-bottom:14px;"></div>' +
     '<div id="prodDashKpiGrid" class="metrics-grid" style="margin-bottom:16px;"><div class="metric-card"><div class="metric-title">Memuat data produksi...</div></div></div>' +
     '<div id="prodDashFloorStrip" style="margin-bottom:16px;"></div>' +
     '<div id="prodDashChecklistCard" style="margin-bottom:16px;"></div>' +
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:10px;">' +
         '<div>' +
-          '<h4 style="margin:0;font-size:15px;">📋 Papan Antrean Produksi Terpadu (Prioritas Deadline)</h4>' +
-          '<small style="color:var(--text-muted);">Gabungan Order Online, Offline &amp; Makloon — urut paling mendesak tanpa nominal rupiah</small>' +
+          '<h4 style="margin:0;font-size:15px;">📋 Papan Antrean Produksi (Prioritas Deadline)</h4>' +
+          '<small id="prodDashQueueSub" style="color:var(--text-muted);">Urut paling mendesak tanpa nominal rupiah • Pilih jalur di atas untuk memisah Online / Offline / Makloon</small>' +
         '</div>' +
         '<input type="text" class="input-control search-input" style="min-width:210px;" placeholder="Cari No. Order / Pelanggan / PO..." value="' + String(f.search || '').replace(/"/g, '&quot;') + '" oninput="setProdDashSearch(this.value)">' +
       '</div>' +
@@ -20144,12 +20490,20 @@ function loadProductionDashboardView(container) {
   });
 }
 
+function setProdDashChannel(chKey) {
+  if (!window.prodDashFilter) window.prodDashFilter = { channel: 'all', filter: 'all', search: '' };
+  window.prodDashFilter.channel = (window.prodDashFilter.channel === chKey && chKey !== 'all') ? 'all' : (chKey || 'all');
+  if (window.cachedProdDashboard) renderProductionDashboardContent(window.cachedProdDashboard);
+}
+
 function setProdDashFilter(key) {
+  if (!window.prodDashFilter) window.prodDashFilter = { channel: 'all', filter: 'all', search: '' };
   window.prodDashFilter.filter = key || 'all';
   if (window.cachedProdDashboard) renderProductionDashboardContent(window.cachedProdDashboard);
 }
 
 function setProdDashSearch(val) {
+  if (!window.prodDashFilter) window.prodDashFilter = { channel: 'all', filter: 'all', search: '' };
   window.prodDashFilter.search = val || '';
   if (window.cachedProdDashboard) renderProductionDashboardQueue(window.cachedProdDashboard);
 }
@@ -20159,6 +20513,8 @@ function openOrderInWorksheet(orderId, tipeOrder) {
   if (t === 'offline') {
     window.productionActiveTab = 'offline';
     window.currentOfflinePO = orderId;
+  } else if (t === 'makloon') {
+    window.productionActiveTab = 'makloon';
   } else {
     window.productionActiveTab = 'online';
   }
@@ -20166,16 +20522,52 @@ function openOrderInWorksheet(orderId, tipeOrder) {
 }
 
 function renderProductionDashboardContent(res) {
-  var k = res.kpi || {};
+  var allK = res.kpi || {};
+  var chMap = res.channelKpi || {};
+  var curCh = (window.prodDashFilter && window.prodDashFilter.channel) || 'all';
+  var k = (curCh !== 'all' && chMap[curCh]) ? chMap[curCh] : allK;
   var fs = res.todayFloorStats || {};
   var chk = res.todayChecklistSummary || {};
+
+  var chBox = document.getElementById('prodDashChannelBox');
+  if (chBox) {
+    var chCards = [
+      { key: 'all', title: 'SEMUA JALUR', badge: 'GABUNGAN', cls: 'kpi-blue', st: allK, sub: 'Online + Offline + Makloon' },
+      { key: 'online', title: 'ORDER ONLINE', badge: '4 MP + RESELLER', cls: 'kpi-purple', st: chMap.online || {}, sub: 'Sublim: ' + ((chMap.online || {}).belumSublimPcs || 0) + ' • QC: ' + ((chMap.online || {}).belumQcPcs || 0) + ' • Pack: ' + ((chMap.online || {}).belumPackingPcs || 0) + ' Pcs' },
+      { key: 'offline', title: 'OFFLINE CUSTOM', badge: 'PO TIM / JAHIT', cls: 'kpi-orange', st: chMap.offline || {}, sub: 'Sublim: ' + ((chMap.offline || {}).belumSublimPcs || 0) + ' • QC: ' + ((chMap.offline || {}).belumQcPcs || 0) + ' • Polybag: ' + ((chMap.offline || {}).belumPackingPcs || 0) + ' Pcs' },
+      { key: 'makloon', title: 'MAKLOON PRESS', badge: 'TANPA JAHIT', cls: 'kpi-green', st: chMap.makloon || {}, sub: 'Print: ' + ((chMap.makloon || {}).belumSublimPcs || 0) + ' • QC Press: ' + ((chMap.makloon || {}).belumQcPcs || 0) + ' Pcs' }
+    ];
+    chBox.innerHTML =
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;">' +
+        chCards.map(function(c) {
+          var st = c.st || {};
+          var urgentCnt = (st.terlambatCount || 0) + (st.hariIniDeadlineCount || 0);
+          return '<div class="kpi-floor-card ' + c.cls + ' clickable ' + (curCh === c.key ? 'active' : '') + '" style="padding:11px 14px;" onclick="setProdDashChannel(\'' + c.key + '\')">' +
+            '<div class="kpi-floor-header" style="margin-bottom:4px;">' +
+              '<span class="kpi-floor-title">' + c.title + (curCh === c.key ? ' <span class="kpi-active-indicator">● DILIHAT</span>' : '') + '</span>' +
+              '<span class="kpi-floor-badge" style="background:#f1f5f9;color:#334155;">' + c.badge + '</span>' +
+            '</div>' +
+            '<div class="kpi-floor-val" style="font-size:18px;">' + (st.aktifOrders || 0) + ' <small>Order / ' + (st.aktifPcs || 0) + ' Pcs</small>' +
+              (urgentCnt > 0 ? '<small style="margin-left:auto;color:#dc2626;font-weight:800;">🔴 ' + urgentCnt + ' Urgent</small>' : '') +
+            '</div>' +
+            '<div class="kpi-floor-sub" style="font-size:10.5px;">' + c.sub + '</div>' +
+          '</div>';
+        }).join('') +
+      '</div>';
+  }
+
+  var qSub = document.getElementById('prodDashQueueSub');
+  if (qSub) {
+    var chLbl = curCh === 'online' ? 'Jalur Order Online (4 MP + Reseller)' : curCh === 'offline' ? 'Jalur Order Offline Custom (PO Tim)' : curCh === 'makloon' ? 'Jalur Order Makloon (Print & Press)' : 'Semua Jalur (Online, Offline & Makloon)';
+    qSub.textContent = 'Menampilkan: ' + chLbl + ' • Urut deadline paling mendesak tanpa nominal rupiah';
+  }
 
   var kpiGrid = document.getElementById('prodDashKpiGrid');
   if (kpiGrid) {
     kpiGrid.innerHTML =
       '<div class="metric-card" onclick="setProdDashFilter(\'all\')" style="cursor:pointer;">' +
         '<div class="metric-card-header"><div class="metric-icon-box purple">⚙️</div><span class="badge-trend">' + (k.aktifOrders || 0) + ' Order</span></div>' +
-        '<div class="metric-title">Antrean Produksi Aktif</div>' +
+        '<div class="metric-title">Antrean Produksi Aktif' + (curCh !== 'all' ? ' (' + curCh.toUpperCase() + ')' : '') + '</div>' +
         '<div class="metric-value">' + (k.aktifPcs || 0) + ' <span style="font-size:14px;font-weight:600;">Pcs</span></div>' +
         '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Desain: ' + (k.belumDesainPcs || 0) + ' • Sublim: ' + (k.belumSublimPcs || 0) + ' • QC: ' + (k.belumQcPcs || 0) + '</div>' +
       '</div>' +
@@ -20186,9 +20578,9 @@ function renderProductionDashboardContent(res) {
         '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Hari ini: ' + (k.hariIniDeadlineCount || 0) + ' • Besok/H-2: ' + (k.besokH2DeadlineCount || 0) + ' order</div>' +
       '</div>' +
       '<div class="metric-card" onclick="switchTab(\'inventory\')" style="cursor:pointer;">' +
-        '<div class="metric-card-header"><div class="metric-icon-box ' + ((k.lowStockCount || 0) > 0 ? 'orange' : 'green') + '">📦</div><span class="badge-trend">Gudang</span></div>' +
+        '<div class="metric-card-header"><div class="metric-icon-box ' + ((allK.lowStockCount || 0) > 0 ? 'orange' : 'green') + '">📦</div><span class="badge-trend">Gudang</span></div>' +
         '<div class="metric-title">Stok Bahan Menipis / Kritis</div>' +
-        '<div class="metric-value" style="color:' + ((k.lowStockCount || 0) > 0 ? '#d97706' : '#16a34a') + ';">' + (k.lowStockCount || 0) + ' <span style="font-size:14px;font-weight:600;">Item</span></div>' +
+        '<div class="metric-value" style="color:' + ((allK.lowStockCount || 0) > 0 ? '#d97706' : '#16a34a') + ';">' + (allK.lowStockCount || 0) + ' <span style="font-size:14px;font-weight:600;">Item</span></div>' +
         '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Klik untuk cek stok / buat PO restock</div>' +
       '</div>' +
       '<div class="metric-card" onclick="switchTab(\'dailyChecklist\')" style="cursor:pointer;">' +
@@ -20218,8 +20610,12 @@ function renderProductionDashboardContent(res) {
   var filterBar = document.getElementById('prodDashFilterBar');
   if (filterBar) {
     var curF = (window.prodDashFilter && window.prodDashFilter.filter) || 'all';
+    var chQueueCount = (res.priorityQueue || []).filter(function(o) {
+      if (curCh === 'all') return true;
+      return (o.channelKey || String(o.tipeOrder || 'Online').toLowerCase()) === curCh;
+    }).length;
     var btns = [
-      { id: 'all', lbl: 'Semua Aktif (' + (res.priorityQueue || []).length + ')' },
+      { id: 'all', lbl: 'Semua Aktif (' + chQueueCount + ')' },
       { id: 'late', lbl: '🔴 Terlambat (' + (k.terlambatCount || 0) + ')' },
       { id: 'today', lbl: '🟠 Deadline Hari Ini (' + (k.hariIniDeadlineCount || 0) + ')' },
       { id: 'soon', lbl: '🟡 Besok / H-2 (' + (k.besokH2DeadlineCount || 0) + ')' },
@@ -20263,9 +20659,11 @@ function renderProductionDashboardContent(res) {
 function renderProductionDashboardQueue(res) {
   var box = document.getElementById('prodDashQueueBox');
   if (!box) return;
-  var f = window.prodDashFilter || { filter: 'all', search: '' };
+  var f = window.prodDashFilter || { channel: 'all', filter: 'all', search: '' };
+  var curCh = f.channel || 'all';
   var q = String(f.search || '').toLowerCase().trim();
   var list = (res.priorityQueue || []).filter(function(o) {
+    if (curCh !== 'all' && (o.channelKey || String(o.tipeOrder || 'Online').toLowerCase()) !== curCh) return false;
     if (f.filter === 'late' && o.deadlineStatus !== 'late') return false;
     if (f.filter === 'today' && o.deadlineStatus !== 'today') return false;
     if (f.filter === 'soon' && o.deadlineStatus !== 'soon') return false;
