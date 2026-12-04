@@ -4470,12 +4470,17 @@ function renderFloorCardsGrid(orders) {
           }
           var canSeeDesain = (ord.tipeOrder !== 'Offline') && perms.canSublim;
           var desainActive = !!ord.desainSent;
+          var desainRoleCls = desainActive ? getDesainRoleClass_(ord.desainByRole) : '';
+          var desainHoverTitle = desainActive && (ord.desainByName || ord.desainByRole)
+            ? ('Dicek oleh: ' + (ord.desainByName || '-') + (ord.desainByRole ? ' (' + ord.desainByRole + ')' : ''))
+            : '';
           var isLockedBySJ = isOrderLockedBySJ_(ord);
           var lockAttr = ' disabled style="cursor:not-allowed;opacity:0.65;" title="Hanya bisa diubah oleh petugas bagian terkait"';
           var sjLockAttr = ' disabled style="cursor:not-allowed;opacity:0.85;" title="Terkunci: Sudah masuk Surat Jalan Konveksi"';
           return '<div class="status-btn-strip"' + (canSeeDesain ? ' style="grid-template-columns:repeat(4,1fr);"' : '') + '>' +
             (canSeeDesain ?
-              '<button class="status-toggle-btn ' + (desainActive ? 'active-desain' : '') + '" id="btnFloorDesain_' + (ord.nomorOrder || ord.orderId) + '" ' +
+              '<button class="status-toggle-btn ' + (desainActive ? ('active-desain ' + desainRoleCls) : '') + '" id="btnFloorDesain_' + (ord.nomorOrder || ord.orderId) + '" ' +
+                (desainHoverTitle && !isLockedBySJ ? ('title="' + escExcelHtml_(desainHoverTitle) + '" ') : '') +
                 (isLockedBySJ ? sjLockAttr : 'onclick="handleFloorToggleDesain(this, \'' + ord.orderId + '\', \'' + ord.nomorOrder + '\')"') + '>' +
                 (desainActive ? 'DESAIN OK' : 'DESAIN') +
               '</button>'
@@ -12740,6 +12745,8 @@ function renderOrderDetailContent(res) {
                 var uState = unitStates[u] || {};
                 var uProg = uState.stageProgress || itm.stageProgress || { sublim: false, qc: false, packing: false };
                 var uDesain = (uState.desainSent !== undefined) ? !!uState.desainSent : !!itm.desainSent;
+                var uDesainRole = uState.desainByRole || itm.desainByRole || '';
+                var uDesainName = uState.desainByName || itm.desainByName || '';
                 var uId = uState.unitId || ((itm.itemId || ('idx_' + itmIdx)) + (qty > 1 ? ('__u' + u) : ''));
                 unitRows.push({
                   itm: itm,
@@ -12749,6 +12756,8 @@ function renderOrderDetailContent(res) {
                   ns: itmNs[u] || (qty === 1 ? itmNs[0] : null),
                   prog: uProg,
                   desainSent: uDesain,
+                  desainByRole: uDesainRole,
+                  desainByName: uDesainName,
                   desainId: uId,
                   rowKey: (itm.itemId || ('itm_' + itmIdx)) + '_u' + u
                 });
@@ -12799,10 +12808,17 @@ function renderOrderDetailContent(res) {
                       '<span style="font-size:10px;font-weight:700;color:var(--text-muted);letter-spacing:0.3px;">PROGRES BAJU #' + (rowIdx + 1) + ':</span>' +
                       '<div class="status-btn-group" style="display:flex;gap:4px;width:' + (showDesainItem ? '295px' : '240px') + ';">' +
                         (showDesainItem ?
-                          '<button type="button" class="status-toggle-btn ' + (itemDesainActive ? 'active-desain' : '') + '" id="btnDesain_' + rowKey + '" ' +
-                            'onclick="toggleItemDesainSent(this, \'' + ordId + '\', \'' + row.desainId + '\')">' +
-                            (itemDesainActive ? 'DESAIN OK' : 'DESAIN') +
-                          '</button>'
+                          (function() {
+                            var itmRoleCls = itemDesainActive ? getDesainRoleClass_(row.desainByRole) : '';
+                            var itmHover = itemDesainActive && (row.desainByName || row.desainByRole)
+                              ? ('title="' + escExcelHtml_('Dicek oleh: ' + (row.desainByName || '-') + (row.desainByRole ? ' (' + row.desainByRole + ')' : '')) + '" ')
+                              : '';
+                            return '<button type="button" class="status-toggle-btn ' + (itemDesainActive ? ('active-desain ' + itmRoleCls) : '') + '" id="btnDesain_' + rowKey + '" ' +
+                              itmHover +
+                              'onclick="toggleItemDesainSent(this, \'' + ordId + '\', \'' + row.desainId + '\')">' +
+                              (itemDesainActive ? 'DESAIN OK' : 'DESAIN') +
+                            '</button>';
+                          })()
                           : '') +
                         '<button type="button" class="status-toggle-btn ' + (prog.sublim ? 'active-sublim' : '') + '" id="btnSublim_' + rowKey + '" ' +
                           (perms.canSublim ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'sublim\', ' + row.itmIdx + ', \'' + rowKey + '\', ' + row.unitIdx + ')"' : lockAttr) + '>' +
@@ -13032,6 +13048,40 @@ function isOrderLockedBySJ_(ord) {
   return (parseInt(k.totalKirim, 10) || 0) > 0 || (Array.isArray(k.batches) && k.batches.length > 0);
 }
 
+function getCurrentDesainRoleKey_() {
+  var perms = getStagePermissions();
+  if (perms.isOwner) return 'OWNER';
+  if (perms.isKepalaProduksi) return 'KEPALA_PRODUKSI';
+  var r = (appState.user && appState.user.role ? appState.user.role : '').toUpperCase();
+  if (r === 'SUBLIM' || r === 'OPERATOR_SUBLIM') return 'SUBLIM';
+  return 'ADMIN';
+}
+
+function getDesainRoleClass_(roleKey) {
+  var k = String(roleKey || '').toUpperCase();
+  if (k === 'SUBLIM' || k === 'OPERATOR_SUBLIM') return 'desain-role-sublim';
+  if (k === 'KEPALA_PRODUKSI' || k === 'HEAD_OF_PRODUCTION' || k === 'KADIV_PRODUKSI' || k === 'PRODUCTION_LEAD') return 'desain-role-kepala';
+  if (k === 'OWNER' || k === 'SUPERADMIN') return 'desain-role-owner';
+  if (k === 'ADMIN') return 'desain-role-admin';
+  return '';
+}
+
+function applyDesainBtnVisual_(btn, isActive, roleKey, actorName) {
+  if (!btn) return;
+  btn.classList.remove('desain-role-sublim', 'desain-role-kepala', 'desain-role-owner', 'desain-role-admin');
+  if (isActive) {
+    btn.classList.add('active-desain');
+    var cls = getDesainRoleClass_(roleKey);
+    if (cls) btn.classList.add(cls);
+    btn.innerText = 'DESAIN OK';
+    btn.title = (actorName || roleKey) ? ('Dicek oleh: ' + (actorName || '-') + (roleKey ? ' (' + roleKey + ')' : '')) : 'DESAIN OK';
+  } else {
+    btn.classList.remove('active-desain');
+    btn.innerText = 'DESAIN';
+    btn.title = '';
+  }
+}
+
 function handleFloorToggleDesain(btn, orderId, nomorOrder) {
   if (!getStagePermissions().canSublim) {
     showToast('Akses ditolak: Hanya Owner, Admin, atau Operator Printing/Sublim yang dapat menandai desain.', 'error');
@@ -13045,36 +13095,40 @@ function handleFloorToggleDesain(btn, orderId, nomorOrder) {
     return;
   }
   var isCurrentlyActive = btn.classList.contains('active-desain');
+  var prevRole = ord ? (ord.desainByRole || '') : '';
+  var prevName = ord ? (ord.desainByName || '') : '';
   var newActive = !isCurrentlyActive;
+  var curRole = getCurrentDesainRoleKey_();
+  var curName = (appState.user && (appState.user.namaLengkap || appState.user.username)) || '';
 
   // 1. Instant Visual Toggle (0 ms)
-  if (newActive) {
-    btn.classList.add('active-desain');
-    btn.innerText = 'DESAIN OK';
-  } else {
-    btn.classList.remove('active-desain');
-    btn.innerText = 'DESAIN';
-  }
+  applyDesainBtnVisual_(btn, newActive, newActive ? curRole : '', newActive ? curName : '');
 
   // 2. Update In-Memory Data (0 ms) - Tidak memengaruhi KPI/Rekapan
   if (ord) {
     ord.desainSent = newActive;
+    ord.desainByRole = newActive ? curRole : '';
+    ord.desainByName = newActive ? curName : '';
   }
 
   // 3. Background Non-Blocking Persistence
   callBackend('apiToggleDesainSent', { orderId: orderId, desainSent: newActive }).then(function(res) {
+    if (res && typeof res.desainSent === 'boolean') {
+      applyDesainBtnVisual_(btn, res.desainSent, res.desainByRole || curRole, res.desainByName || curName);
+      if (ord) {
+        ord.desainSent = res.desainSent;
+        ord.desainByRole = res.desainByRole || '';
+        ord.desainByName = res.desainByName || '';
+      }
+    }
     showToast(res.message, 'success');
   }).catch(function(err) {
     // Revert if error
-    if (isCurrentlyActive) {
-      btn.classList.add('active-desain');
-      btn.innerText = 'DESAIN OK';
-    } else {
-      btn.classList.remove('active-desain');
-      btn.innerText = 'DESAIN';
-    }
+    applyDesainBtnVisual_(btn, isCurrentlyActive, prevRole, prevName);
     if (ord) {
       ord.desainSent = isCurrentlyActive;
+      ord.desainByRole = prevRole;
+      ord.desainByName = prevName;
     }
     showToast('Gagal update tanda desain: ' + (err.message || err), 'error');
   });
@@ -13196,16 +13250,14 @@ function toggleItemDesainSent(btn, orderId, itemId) {
   }
   if (btn.disabled) return;
   var isCurrentlyActive = btn.classList.contains('active-desain');
+  var prevClassName = btn.className;
+  var prevTitle = btn.title || '';
   var newActive = !isCurrentlyActive;
+  var curRole = getCurrentDesainRoleKey_();
+  var curName = (appState.user && (appState.user.namaLengkap || appState.user.username)) || '';
 
   btn.disabled = true;
-  if (newActive) {
-    btn.classList.add('active-desain');
-    btn.innerText = 'DESAIN OK';
-  } else {
-    btn.classList.remove('active-desain');
-    btn.innerText = 'DESAIN';
-  }
+  applyDesainBtnVisual_(btn, newActive, newActive ? curRole : '', newActive ? curName : '');
 
   window._lastLocalStageMutationAt = Date.now();
   window._itemToggleInFlightCount = (window._itemToggleInFlightCount || 0) + 1;
@@ -13216,13 +13268,22 @@ function toggleItemDesainSent(btn, orderId, itemId) {
     window._lastLocalStageMutationAt = Date.now();
     btn.disabled = false;
     window._itemToggleInFlightCount = Math.max(0, (window._itemToggleInFlightCount || 1) - 1);
+    var resRole = (res && res.desainByRole) ? res.desainByRole : curRole;
+    var resName = (res && res.desainByName) ? res.desainByName : curName;
+    if (res && typeof res.desainSent === 'boolean') {
+      applyDesainBtnVisual_(btn, res.desainSent, resRole, resName);
+    }
     if (window.rawFloorOrders && Array.isArray(window.rawFloorOrders)) {
       var ordObj = window.rawFloorOrders.find(function(x) { return x.orderId === orderId; });
       if (ordObj && Array.isArray(ordObj.allItems)) {
         ordObj.allItems.forEach(function(it) {
           if (Array.isArray(it.unitStates)) {
             it.unitStates.forEach(function(us) {
-              if (us.unitId === itemId || it.itemId === itemId) us.desainSent = newActive;
+              if (us.unitId === itemId || it.itemId === itemId) {
+                us.desainSent = newActive;
+                us.desainByRole = newActive ? resRole : '';
+                us.desainByName = newActive ? resName : '';
+              }
             });
           }
         });
@@ -13232,13 +13293,9 @@ function toggleItemDesainSent(btn, orderId, itemId) {
   }).catch(function(err) {
     btn.disabled = false;
     window._itemToggleInFlightCount = Math.max(0, (window._itemToggleInFlightCount || 1) - 1);
-    if (isCurrentlyActive) {
-      btn.classList.add('active-desain');
-      btn.innerText = 'DESAIN OK';
-    } else {
-      btn.classList.remove('active-desain');
-      btn.innerText = 'DESAIN';
-    }
+    btn.className = prevClassName;
+    btn.innerText = isCurrentlyActive ? 'DESAIN OK' : 'DESAIN';
+    btn.title = prevTitle;
     showToast('Gagal update tanda desain: ' + (err.message || err), 'error');
   });
 }
@@ -13926,22 +13983,42 @@ function applyOnlineWorksheetDelta(evt) {
   var ord = window.rawFloorOrders[idx];
 
   if (evt.type === 'ONLINE_DESAIN_PATCH') {
+    var dRole = p.desainByRole || '';
+    var dName = p.desainByName || '';
     if (!p.itemId) {
       ord.desainSent = !!p.desainSent;
+      ord.desainByRole = !!p.desainSent ? dRole : '';
+      ord.desainByName = !!p.desainSent ? dName : '';
       (ord.allItems || []).forEach(function(it) {
-        (it.unitStates || []).forEach(function(u) { u.desainSent = !!p.desainSent; });
+        (it.unitStates || []).forEach(function(u) {
+          u.desainSent = !!p.desainSent;
+          u.desainByRole = !!p.desainSent ? dRole : '';
+          u.desainByName = !!p.desainSent ? dName : '';
+        });
       });
     } else {
       (ord.allItems || []).forEach(function(it) {
         if (it.itemId === p.itemId) {
-          (it.unitStates || []).forEach(function(u) { u.desainSent = !!p.desainSent; });
+          (it.unitStates || []).forEach(function(u) {
+            u.desainSent = !!p.desainSent;
+            u.desainByRole = !!p.desainSent ? dRole : '';
+            u.desainByName = !!p.desainSent ? dName : '';
+          });
         }
         (it.unitStates || []).forEach(function(u) {
-          if (u.unitId === p.itemId) u.desainSent = !!p.desainSent;
+          if (u.unitId === p.itemId) {
+            u.desainSent = !!p.desainSent;
+            u.desainByRole = !!p.desainSent ? dRole : '';
+            u.desainByName = !!p.desainSent ? dName : '';
+          }
         });
       });
       if (ord.itemDetail && ord.itemDetail.itemId === p.itemId) {
-        (ord.itemDetail.unitStates || []).forEach(function(u) { u.desainSent = !!p.desainSent; });
+        (ord.itemDetail.unitStates || []).forEach(function(u) {
+          u.desainSent = !!p.desainSent;
+          u.desainByRole = !!p.desainSent ? dRole : '';
+          u.desainByName = !!p.desainSent ? dName : '';
+        });
       }
     }
   } else if (evt.type === 'ONLINE_CUTTING_PATCH') {

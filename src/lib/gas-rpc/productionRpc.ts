@@ -192,29 +192,50 @@ export function parseItemStageUnits(rawStageProgress?: string | null, qtyRaw?: n
   };
 }
 
+export interface DesainFlagMeta {
+  roleKey: 'OWNER' | 'KEPALA_PRODUKSI' | 'SUBLIM' | 'ADMIN';
+  actorName: string;
+  updatedAt?: string;
+}
+
+export function resolveDesainRoleKey(role?: string): DesainFlagMeta['roleKey'] {
+  const r = String(role || '').toUpperCase();
+  if (isOwnerRole(r)) return 'OWNER';
+  if (isKepalaProduksiRole(r)) return 'KEPALA_PRODUKSI';
+  if (r === 'SUBLIM' || r === 'OPERATOR_SUBLIM') return 'SUBLIM';
+  return 'ADMIN';
+}
+
 export function buildItemUnitStates(
   ordId: string,
   ordDesainSent: boolean,
   item: { id: string; totalPcs?: number | null; stageProgress?: string | null },
   desainMap: Record<string, boolean>,
+  desainMetaMap?: Record<string, DesainFlagMeta>,
 ) {
   const parsed = parseItemStageUnits(item.stageProgress, item.totalPcs);
   const itemLevelFlag = desainMap[`${ordId}__${item.id}`];
   const orderLevelFlag = ordDesainSent || desainMap[ordId];
+  const itemLevelMeta = desainMetaMap?.[`${ordId}__${item.id}`];
+  const orderLevelMeta = desainMetaMap?.[ordId];
 
   const unitStates = parsed.units.map((flags, u) => {
     const unitId = `${item.id}__u${u}`;
     const unitFlag = desainMap[`${ordId}__${unitId}`];
+    const unitMeta = desainMetaMap?.[`${ordId}__${unitId}`];
     const desainSent =
       unitFlag !== undefined
         ? !!unitFlag
         : itemLevelFlag !== undefined
           ? !!itemLevelFlag
           : !!orderLevelFlag;
+    const resolvedMeta = desainSent ? (unitMeta || itemLevelMeta || orderLevelMeta || null) : null;
     return {
       unitIndex: u,
       unitId,
       desainSent,
+      desainByRole: resolvedMeta?.roleKey || '',
+      desainByName: resolvedMeta?.actorName || '',
       stageProgress: flags,
     };
   });
@@ -236,13 +257,24 @@ export async function handleToggleDesainSent(payload: any, token?: string | null
   const itemId = String(payload?.itemId || '').trim();
   const flagKey = itemId ? `${orderId}__${itemId}` : orderId;
 
-  const map = await getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {});
+  const [map, metaMap] = await Promise.all([
+    getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
+    getSettingJson<Record<string, DesainFlagMeta>>('WORKSHEET_DESAIN_META_JSON', {}),
+  ]);
   const nextVal = payload?.desainSent !== undefined ? !!payload.desainSent : !map[flagKey];
+  const roleKey = resolveDesainRoleKey(user.role);
+  const actorName = user.namaLengkap || user.username || '-';
+
   if (itemId) {
     map[flagKey] = nextVal;
   } else {
     if (nextVal) map[flagKey] = true;
     else delete map[flagKey];
+  }
+  if (nextVal) {
+    metaMap[flagKey] = { roleKey, actorName, updatedAt: formatWibDateTime() };
+  } else {
+    delete metaMap[flagKey];
   }
 
   let nextOrderDesainSent: boolean | null = itemId ? null : nextVal;
@@ -258,15 +290,20 @@ export async function handleToggleDesainSent(payload: any, token?: string | null
     if (ord && ord.items.length > 0) {
       if (!nextVal && (ord.desainSent || map[orderId])) {
         // Materialize sibling units that previously inherited order-level desainSent before clearing order-level flag
+        const inheritedMeta = metaMap[orderId];
         for (const it of ord.items) {
           const parsedBefore = buildItemUnitStates(ord.id, !!ord.desainSent, it, { ...map, [flagKey]: true });
           for (const us of parsedBefore.unitStates) {
             if (us.unitId !== itemId && it.id !== itemId && us.desainSent && map[`${ord.id}__${us.unitId}`] === undefined) {
               map[`${ord.id}__${us.unitId}`] = true;
+              if (inheritedMeta && !metaMap[`${ord.id}__${us.unitId}`]) {
+                metaMap[`${ord.id}__${us.unitId}`] = inheritedMeta;
+              }
             }
           }
         }
         delete map[orderId];
+        delete metaMap[orderId];
         nextOrderDesainSent = false;
       } else if (nextVal) {
         const allUnitsDesainOk = ord.items.every((it) =>
@@ -274,12 +311,18 @@ export async function handleToggleDesainSent(payload: any, token?: string | null
         );
         if (allUnitsDesainOk) {
           nextOrderDesainSent = true;
+          metaMap[orderId] = { roleKey, actorName, updatedAt: formatWibDateTime() };
         }
       }
     }
+  } else if (nextVal && !itemId) {
+    metaMap[orderId] = { roleKey, actorName, updatedAt: formatWibDateTime() };
   }
 
-  await setSettingJson('WORKSHEET_DESAIN_FLAGS_JSON', map);
+  await Promise.all([
+    setSettingJson('WORKSHEET_DESAIN_FLAGS_JSON', map),
+    setSettingJson('WORKSHEET_DESAIN_META_JSON', metaMap),
+  ]);
   if (nextOrderDesainSent !== null) {
     await prisma.order.updateMany({ where: { id: orderId }, data: { desainSent: nextOrderDesainSent } });
   }
@@ -289,15 +332,23 @@ export async function handleToggleDesainSent(payload: any, token?: string | null
     type: 'ONLINE_DESAIN_PATCH',
     orderId,
     actorUserId: user.userId,
-    actorName: user.namaLengkap,
-    payload: { orderId, itemId, desainSent: nextVal },
+    actorName,
+    payload: {
+      orderId,
+      itemId,
+      desainSent: nextVal,
+      desainByRole: nextVal ? roleKey : '',
+      desainByName: nextVal ? actorName : '',
+    },
   });
   return {
     status: 'success',
     orderId,
     itemId,
     desainSent: nextVal,
-    message: nextVal ? 'Desain ditandai sudah dikirim ke Sublim.' : 'Tanda kirim desain dibatalkan.',
+    desainByRole: nextVal ? roleKey : '',
+    desainByName: nextVal ? actorName : '',
+    message: nextVal ? `Desain ditandai OK oleh ${actorName}.` : 'Tanda kirim desain dibatalkan.',
   };
 }
 
@@ -420,13 +471,14 @@ function formatWorksheetOrderRecord(
   opts: {
     canSeeFinance: boolean;
     desainMap: Record<string, boolean>;
+    desainMetaMap?: Record<string, DesainFlagMeta>;
     cuttingMap: Record<string, boolean>;
     makloonPartsMap: Record<string, any>;
     makloonKainMap?: Record<string, any>;
     photoMetaMap?: Record<string, OrderItemPhotoUrls>;
   }
 ) {
-  const { canSeeFinance, desainMap, cuttingMap, makloonPartsMap, makloonKainMap, photoMetaMap } = opts;
+  const { canSeeFinance, desainMap, desainMetaMap, cuttingMap, makloonPartsMap, makloonKainMap, photoMetaMap } = opts;
   const ordPcs = ord.totalPcs || 0;
   const ordId = ord.id;
   const subInfo = ord.sublim
@@ -463,7 +515,7 @@ function formatWorksheetOrderRecord(
   const rawItems = Array.isArray(ord.items) ? ord.items : [];
   const allItems = rawItems.length
     ? rawItems.map((it: any) => {
-      const parsedUnits = buildItemUnitStates(ord.id, !!ord.desainSent, it, desainMap);
+      const parsedUnits = buildItemUnitStates(ord.id, !!ord.desainSent, it, desainMap, desainMetaMap);
       let ukuranStr = 'Standar';
       if (it.ukuran) {
         try {
@@ -608,6 +660,8 @@ function formatWorksheetOrderRecord(
         packingCount: itemPackingCount,
       },
       desainSent: !!(ord.desainSent || desainMap[ordId]),
+      desainByRole: !!(ord.desainSent || desainMap[ordId]) ? (desainMetaMap?.[ordId]?.roleKey || '') : '',
+      desainByName: !!(ord.desainSent || desainMap[ordId]) ? (desainMetaMap?.[ordId]?.actorName || '') : '',
       cuttingDone: !!(ord.cuttingDone || cuttingMap[ordId]),
       sumberPesanan: ord.sumberPesanan || '-',
       jenisPesanan: ord.jenisPesanan || 'Full Order',
@@ -635,7 +689,7 @@ function formatWorksheetOrderRecord(
 }
 
 export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
-  const [ord, desainMap, cuttingMap, makloonPartsMap, makloonKainMap] = await Promise.all([
+  const [ord, desainMap, desainMetaMap, cuttingMap, makloonPartsMap, makloonKainMap] = await Promise.all([
     prisma.order.findFirst({
       where: { OR: [{ id: orderId }, { nomorOrder: orderId }] },
       include: {
@@ -648,6 +702,7 @@ export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
       },
     }),
     getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
+    getSettingJson<Record<string, DesainFlagMeta>>('WORKSHEET_DESAIN_META_JSON', {}),
     getSettingJson<Record<string, boolean>>('WORKSHEET_CUTTING_FLAGS_JSON', {}),
     getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}),
     getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_KAIN_JSON', {}),
@@ -657,6 +712,7 @@ export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
   return formatWorksheetOrderRecord(ord, {
     canSeeFinance: false, // Never broadcast financial or phone data over realtime channels
     desainMap,
+    desainMetaMap,
     cuttingMap,
     makloonPartsMap,
     makloonKainMap,
@@ -673,7 +729,7 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
     ['stage', 'order'],
     60000,
     async () => {
-      const [orders, photoMetaMap, desainMap, cuttingMap, makloonPartsMap, makloonKainMap] = await Promise.all([
+      const [orders, photoMetaMap, desainMap, desainMetaMap, cuttingMap, makloonPartsMap, makloonKainMap] = await Promise.all([
         prisma.order.findMany({
           where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
           orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }],
@@ -688,6 +744,7 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
         }),
         getOrderItemPhotoMetaMap(),
         getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
+        getSettingJson<Record<string, DesainFlagMeta>>('WORKSHEET_DESAIN_META_JSON', {}),
         getSettingJson<Record<string, boolean>>('WORKSHEET_CUTTING_FLAGS_JSON', {}),
         getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}),
         getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_KAIN_JSON', {}),
@@ -710,6 +767,7 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
           const formatted = formatWorksheetOrderRecord(ord, {
             canSeeFinance,
             desainMap,
+            desainMetaMap,
             cuttingMap,
             makloonPartsMap,
             makloonKainMap,
