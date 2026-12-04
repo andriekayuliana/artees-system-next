@@ -1,3 +1,5 @@
+import crypto from 'crypto';
+import type { jsPDF as JsPDFDoc } from 'jspdf';
 import { prisma } from '@/lib/prisma';
 import {
   GasUser,
@@ -22,6 +24,7 @@ import { publishRealtimeEvent, nextRealtimeSeq } from '@/lib/realtime/ablyServer
 import {
   getOrderItemPhotoMetaMap,
   dehydrateRawPhotoValue,
+  parseMediaRefFromUrl,
   withServerMicroCache,
   OrderItemPhotoUrls,
 } from './mediaCache';
@@ -669,13 +672,13 @@ function formatWorksheetOrderRecord(
       makloonParts: mp || { print: {}, qc: {} },
       makloonKain: isMakloonOrd && makloonKainMap?.[ordId]
         ? {
-            barangId: makloonKainMap[ordId].barangId,
-            kodeBarang: makloonKainMap[ordId].kodeBarang,
-            namaBarang: makloonKainMap[ordId].namaBarang,
-            satuan: makloonKainMap[ordId].satuan || 'Kg',
-            jumlahKg: makloonKainMap[ordId].jumlahKg || 0,
-            catatan: makloonKainMap[ordId].catatan || '-',
-          }
+          barangId: makloonKainMap[ordId].barangId,
+          kodeBarang: makloonKainMap[ordId].kodeBarang,
+          namaBarang: makloonKainMap[ordId].namaBarang,
+          satuan: makloonKainMap[ordId].satuan || 'Kg',
+          jumlahKg: makloonKainMap[ordId].jumlahKg || 0,
+          catatan: makloonKainMap[ordId].catatan || '-',
+        }
         : null,
       konveksi: {
         totalKirim,
@@ -2970,64 +2973,587 @@ export async function handleDeleteSuratJalanBatch(noSuratJalan: string, token?: 
   return { success: true, message: `Surat Jalan ${noSuratJalan} berhasil dihapus & pesanan kembali ke antrean siap kirim.` };
 }
 
+const CATALOG_SIZE_ORDER = [
+  'XXS', 'XS', 'S', 'M', 'L', 'XL', '2XL', 'XXL', '3XL', 'XXXL', '4XL', 'XXXXL', '5XL',
+  'ANAK 2-4', 'ANAK 5-7', 'ANAK 8-12', 'ALL SIZE', 'ALLSIZE',
+];
+
+function formatCatalogSizeLabel(rawSize?: string | null): string {
+  const base = formatSuratJalanSize(rawSize);
+  if (!base || base === '-') return '-';
+  return (
+    base
+      .replace(/\(\s*([0-9]+\s*-\s*[0-9]+)\s*(?:thn|tahun)?\s*\)/gi, ' $1')
+      .replace(/\b(?:Thn|Tahun)\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim() || '-'
+  );
+}
+
+function getCatalogSizeRank(label: string): number {
+  const upper = label.toUpperCase().replace(/\s+/g, ' ').trim();
+  const idx = CATALOG_SIZE_ORDER.indexOf(upper);
+  return idx >= 0 ? idx : CATALOG_SIZE_ORDER.length + 1;
+}
+
+function addCatalogSizeCounts(target: Record<string, number>, rawSize: string | null | undefined, qty: number) {
+  if (qty <= 0) return;
+  const label = formatCatalogSizeLabel(rawSize);
+  if (/^[A-Za-z0-9\s-]+\(\d+\)(?:\s*,\s*[A-Za-z0-9\s-]+\(\d+\))+$/.test(label)) {
+    const parsed: Array<[string, number]> = [];
+    let totalParsed = 0;
+    for (const seg of label.split(',')) {
+      const m = seg.trim().match(/^(.+?)\((\d+)\)$/);
+      if (m) {
+        const sz = formatCatalogSizeLabel(m[1]);
+        const n = Number(m[2]) || 0;
+        if (n > 0) {
+          parsed.push([sz, n]);
+          totalParsed += n;
+        }
+      }
+    }
+    if (totalParsed === qty && parsed.length > 0) {
+      for (const [sz, n] of parsed) target[sz] = (target[sz] || 0) + n;
+      return;
+    }
+  }
+  target[label] = (target[label] || 0) + qty;
+}
+
+function formatCatalogSizesSummary(sizeMap: Record<string, number>): string {
+  const entries = Object.entries(sizeMap).filter(([, qty]) => qty > 0);
+  entries.sort((a, b) => {
+    const rA = getCatalogSizeRank(a[0]);
+    const rB = getCatalogSizeRank(b[0]);
+    if (rA !== rB) return rA - rB;
+    return a[0].localeCompare(b[0]);
+  });
+  return entries.map(([sz, qty]) => `${sz}(${qty}pcs)`).join(' ');
+}
+
+type ResolvedCatalogImage = {
+  dataUri: string;
+  hash: string;
+  format: 'JPEG' | 'PNG' | 'WEBP';
+};
+
+function detectImageFormatFromBuffer(buf: Buffer, mimeHint?: string | null): { format: 'JPEG' | 'PNG' | 'WEBP'; mime: string } {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { format: 'PNG', mime: 'image/png' };
+  }
+  if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+    return { format: 'WEBP', mime: 'image/webp' };
+  }
+  const low = String(mimeHint || '').toLowerCase();
+  if (low.includes('png')) return { format: 'PNG', mime: 'image/png' };
+  if (low.includes('webp')) return { format: 'WEBP', mime: 'image/webp' };
+  return { format: 'JPEG', mime: 'image/jpeg' };
+}
+
+async function resolveCatalogImage(
+  rawSource: string | null | undefined,
+  cache: Map<string, ResolvedCatalogImage | null>
+): Promise<ResolvedCatalogImage | null> {
+  let src = String(rawSource || '').trim();
+  if (!src || src === '-') return null;
+  if (cache.has(src)) return cache.get(src) || null;
+
+  const originalKey = src;
+  // Support internal /api/media proxy references if stored directly on a row
+  if (src.includes('/api/media?')) {
+    const ref = parseMediaRefFromUrl(src);
+    if (ref?.type === 'item' && ref.id) {
+      const slot = ref.slot === 'fotoBelakang' || ref.slot === 'fotoKerah' || ref.slot === 'fotoBawah' ? ref.slot : 'fotoDepan';
+      const itemRow = await prisma.orderItem.findUnique({
+        where: { id: ref.id },
+        select: { fotoDepan: true, fotoBelakang: true, fotoKerah: true, fotoBawah: true },
+      });
+      const slotMap: Record<string, string | null | undefined> = itemRow || {};
+      src = String(slotMap[slot] || '').trim();
+    }
+  }
+
+  let resolved: ResolvedCatalogImage | null = null;
+  if (src.startsWith('data:image/')) {
+    const commaIdx = src.indexOf(',');
+    if (commaIdx !== -1) {
+      const meta = src.slice(5, commaIdx);
+      const b64Part = src.slice(commaIdx + 1);
+      if (b64Part) {
+        try {
+          const buf = Buffer.from(b64Part, 'base64');
+          if (buf.length > 0) {
+            const hash = crypto.createHash('sha256').update(buf).digest('hex');
+            const det = detectImageFormatFromBuffer(buf, meta);
+            resolved = { dataUri: `data:${det.mime};base64,${b64Part}`, hash, format: det.format };
+          }
+        } catch { }
+      }
+    }
+  } else if (src.startsWith('http://') || src.startsWith('https://')) {
+    try {
+      const res = await fetch(src, { signal: AbortSignal.timeout(10000) });
+      if (res.ok) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > 0) {
+          const hash = crypto.createHash('sha256').update(buf).digest('hex');
+          const det = detectImageFormatFromBuffer(buf, res.headers.get('content-type'));
+          resolved = {
+            dataUri: `data:${det.mime};base64,${buf.toString('base64')}`,
+            hash,
+            format: det.format,
+          };
+        }
+      }
+    } catch { }
+  }
+
+  cache.set(originalKey, resolved);
+  return resolved;
+}
+
+function drawPdfPolygon(
+  doc: JsPDFDoc,
+  pts: Array<[number, number]>,
+  fillRgb: [number, number, number],
+  strokeRgb?: [number, number, number],
+  lineWidth = 0.3
+) {
+  if (pts.length < 3) return;
+  doc.setFillColor(fillRgb[0], fillRgb[1], fillRgb[2]);
+  doc.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) {
+    doc.lineTo(pts[i][0], pts[i][1]);
+  }
+  doc.close();
+  if (strokeRgb) {
+    doc.setDrawColor(strokeRgb[0], strokeRgb[1], strokeRgb[2]);
+    doc.setLineWidth(lineWidth);
+    doc.fillStroke();
+  } else {
+    doc.fill();
+  }
+}
+
+function drawCatalogPageChrome(doc: JsPDFDoc, sjNo: string, subBadgeText: string, pageNum: number, totalPages: number) {
+  // Subtle cool-tint page background
+  doc.setFillColor(247, 250, 254);
+  doc.rect(0, 0, 210, 297, 'F');
+
+  // Top-left blue corner waves (kept clear of header tagline & stripes)
+  doc.setFillColor(125, 198, 252);
+  doc.moveTo(0, 0).lineTo(52, 0).curveTo(29, 10, 14, 19, 0, 32).close().fill();
+  doc.setFillColor(42, 134, 226);
+  doc.moveTo(0, 0).lineTo(42, 0).curveTo(23, 8, 10, 15, 0, 26).close().fill();
+  doc.setFillColor(11, 43, 94);
+  doc.moveTo(0, 0).lineTo(31, 0).curveTo(16, 6, 7, 11, 0, 19).close().fill();
+
+  // Bottom-right blue corner waves
+  doc.setFillColor(42, 134, 226);
+  doc.moveTo(210, 297).lineTo(142, 297).curveTo(170, 292, 192, 284, 210, 269).close().fill();
+  doc.setFillColor(11, 43, 94);
+  doc.moveTo(210, 297).lineTo(162, 297).curveTo(182, 293, 198, 287, 210, 278).close().fill();
+
+  // Top tagline flanked by rules
+  doc.setDrawColor(45, 76, 124);
+  doc.setLineWidth(0.35);
+  doc.line(50, 9.2, 74, 9.2);
+  doc.line(136, 9.2, 160, 9.2);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(13, 37, 76);
+  doc.text('K A T A L O G   J E R S E Y', 105, 10.4, { align: 'center' });
+
+  // Main slanted navy banner
+  const bTopY = 13.6;
+  const bBotY = 24.4;
+  const skew = 3.2;
+  drawPdfPolygon(
+    doc,
+    [
+      [33.5 + skew, bTopY],
+      [176.5 + skew, bTopY],
+      [176.5, bBotY],
+      [33.5, bBotY],
+    ],
+    [11, 43, 94]
+  );
+
+  // Twin slanted sky-blue stripes on left & right
+  const stripeW = 2.1;
+  const leftBars = [28.4, 24.7];
+  for (const bx of leftBars) {
+    drawPdfPolygon(
+      doc,
+      [
+        [bx + skew, bTopY],
+        [bx + skew + stripeW, bTopY],
+        [bx + stripeW, bBotY],
+        [bx, bBotY],
+      ],
+      [78, 165, 244]
+    );
+  }
+  const rightBars = [179.5, 183.2];
+  for (const bx of rightBars) {
+    drawPdfPolygon(
+      doc,
+      [
+        [bx + skew, bTopY],
+        [bx + skew + stripeW, bTopY],
+        [bx + stripeW, bBotY],
+        [bx, bBotY],
+      ],
+      [78, 165, 244]
+    );
+  }
+
+  // Banner SJ number text
+  doc.setFont('helvetica', 'bolditalic');
+  doc.setFontSize(16.5);
+  doc.setTextColor(255, 255, 255);
+  doc.text(sjNo.toUpperCase(), 105 + skew * 0.45, 21.1, { align: 'center' });
+
+  // White overlapping sub-badge (KLOTER / TAMBAHAN SORE / KONVEKSI)
+  const badgeLabel = subBadgeText.toUpperCase();
+  doc.setFont('helvetica', 'bolditalic');
+  doc.setFontSize(9.5);
+  const badgeW = Math.min(110, Math.max(54, doc.getTextWidth(badgeLabel) + 18));
+  const badgeX = 105 - badgeW / 2;
+  const subTopY = 23.3;
+  const subBotY = 30.1;
+  const subSkew = 1.8;
+  drawPdfPolygon(
+    doc,
+    [
+      [badgeX + subSkew, subTopY],
+      [badgeX + badgeW + subSkew, subTopY],
+      [badgeX + badgeW - subSkew, subBotY],
+      [badgeX - subSkew, subBotY],
+    ],
+    [255, 255, 255],
+    [22, 74, 146],
+    0.45
+  );
+  doc.setTextColor(11, 43, 94);
+  doc.text(badgeLabel, 105, 28.0, { align: 'center' });
+
+  // Subtle bottom-left page indicator
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(`Halaman ${pageNum} / ${totalPages}`, 12, 291);
+}
+
+type CatalogCardData = {
+  image: ResolvedCatalogImage;
+  model: string;
+  sizeMap: Record<string, number>;
+  totalPcs: number;
+};
+
+function drawLabeledCatalogRow(
+  doc: JsPDFDoc,
+  opts: {
+    barX: number;
+    barW: number;
+    textX: number;
+    endX: number;
+    curY: number;
+    textMaxW: number;
+    lineStep: number;
+    prefix: string;
+    value: string;
+    maxExtraLines: number;
+    valueRgb: [number, number, number];
+  }
+): { extraLines: number; nextY: number } {
+  doc.setFontSize(6.6);
+  doc.setFont('helvetica', 'bold');
+  const prefixW = doc.getTextWidth(opts.prefix);
+  const firstAvail = Math.max(12, opts.textMaxW - prefixW);
+  const tokens = String(opts.value || '-').trim().split(/\s+/).filter(Boolean);
+  let line1 = '';
+  let restIdx = tokens.length;
+  for (let i = 0; i < tokens.length; i++) {
+    const candidate = line1 ? `${line1} ${tokens[i]}` : tokens[i];
+    if (doc.getTextWidth(candidate) <= firstAvail || i === 0) {
+      line1 = candidate;
+    } else {
+      restIdx = i;
+      break;
+    }
+  }
+  const overflow = restIdx < tokens.length ? tokens.slice(restIdx).join(' ') : '';
+  const extraLines: string[] = overflow
+    ? (doc.splitTextToSize(overflow, opts.textMaxW) as string[]).slice(0, opts.maxExtraLines)
+    : [];
+  const lineCount = 1 + extraLines.length;
+  const blockH = lineCount * opts.lineStep + 1.0;
+
+  doc.setFillColor(29, 118, 224);
+  doc.rect(opts.barX, opts.curY - 2.4, opts.barW, blockH - 0.6, 'F');
+
+  doc.setTextColor(11, 34, 72);
+  doc.text(opts.prefix, opts.textX, opts.curY);
+  doc.setTextColor(opts.valueRgb[0], opts.valueRgb[1], opts.valueRgb[2]);
+  doc.text(line1, opts.textX + prefixW, opts.curY);
+  for (let li = 0; li < extraLines.length; li++) {
+    doc.text(extraLines[li], opts.textX, opts.curY + (li + 1) * opts.lineStep);
+  }
+  const underlineY = opts.curY + (lineCount - 1) * opts.lineStep + 1.25;
+  doc.setDrawColor(180, 194, 214);
+  doc.setLineWidth(0.22);
+  doc.line(opts.textX, underlineY, opts.endX, underlineY);
+  return { extraLines: extraLines.length, nextY: underlineY + 3.4 };
+}
+
+function drawCatalogCard(doc: JsPDFDoc, cx: number, cy: number, cardW: number, cardH: number, card: CatalogCardData) {
+  // Soft card shadow + crisp white container
+  doc.setFillColor(220, 229, 241);
+  doc.roundedRect(cx + 0.7, cy + 0.85, cardW, cardH, 3.0, 3.0, 'F');
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(198, 211, 229);
+  doc.setLineWidth(0.32);
+  doc.roundedRect(cx, cy, cardW, cardH, 3.0, 3.0, 'FD');
+
+  // Image frame
+  const imgPad = 2.2;
+  const imgBoxX = cx + imgPad;
+  const imgBoxY = cy + imgPad;
+  const imgBoxW = cardW - imgPad * 2;
+  const imgBoxH = 54.2;
+  doc.setFillColor(249, 251, 253);
+  doc.roundedRect(imgBoxX, imgBoxY, imgBoxW, imgBoxH, 2.0, 2.0, 'F');
+
+  try {
+    const innerPad = 1.0;
+    const maxW = imgBoxW - innerPad * 2;
+    const maxH = imgBoxH - innerPad * 2;
+    const props = doc.getImageProperties(card.image.dataUri);
+    const ratio = (props?.width || 1) / (props?.height || 1);
+    let drawW = maxW;
+    let drawH = drawW / ratio;
+    if (drawH > maxH) {
+      drawH = maxH;
+      drawW = drawH * ratio;
+    }
+    const drawX = imgBoxX + innerPad + (maxW - drawW) / 2;
+    const drawY = imgBoxY + innerPad + (maxH - drawH) / 2;
+    doc.addImage(card.image.dataUri, card.image.format, drawX, drawY, drawW, drawH);
+  } catch { }
+
+  // Metadata rows: MODEL JERSEY & SIZE
+  const barX = cx + 2.8;
+  const barW = 1.05;
+  const textX = cx + 4.9;
+  const textMaxW = cardW - 7.3;
+  const lineStep = 3.05;
+  const endX = cx + cardW - 2.6;
+  const row1Y = cy + imgPad + imgBoxH + 3.8;
+
+  const modelRes = drawLabeledCatalogRow(doc, {
+    barX,
+    barW,
+    textX,
+    endX,
+    curY: row1Y,
+    textMaxW,
+    lineStep,
+    prefix: 'MODEL JERSEY : ',
+    value: card.model || '-',
+    maxExtraLines: 1,
+    valueRgb: [30, 41, 59],
+  });
+
+  drawLabeledCatalogRow(doc, {
+    barX,
+    barW,
+    textX,
+    endX,
+    curY: modelRes.nextY,
+    textMaxW,
+    lineStep,
+    prefix: 'SIZE : ',
+    value: formatCatalogSizesSummary(card.sizeMap) || '-',
+    maxExtraLines: modelRes.extraLines > 0 ? 1 : 2,
+    valueRgb: [11, 43, 94],
+  });
+}
+
+type SjLineSpecEntry = { specKey?: string; ukuran?: string };
+
 export async function handleGenerateSuratJalanImagesPDF(noSuratJalan: string, token?: string | null, cookieUser?: GasUser | null) {
   await requireGasUser(token, cookieUser);
   const sjNo = String(noSuratJalan || '').trim();
-  const kirimRows = await prisma.konveksiKirim.findMany({ where: { noSuratJalan: sjNo } });
+  const kirimRows = await prisma.konveksiKirim.findMany({
+    where: { noSuratJalan: sjNo },
+    orderBy: { id: 'asc' },
+  });
   const orderIds = Array.from(new Set(kirimRows.map((k) => k.orderId)));
   if (orderIds.length === 0) throw new Error(`Surat Jalan ${sjNo} tidak memiliki daftar order.`);
 
-  const items = await prisma.orderItem.findMany({ where: { orderId: { in: orderIds } } });
-  const dataUris: string[] = [];
-  const seen = new Set<string>();
-  for (const it of items) {
-    if (!it.fotoDepan || seen.has(it.fotoDepan)) continue;
-    seen.add(it.fotoDepan);
-    if (it.fotoDepan.startsWith('data:image/')) {
-      dataUris.push(it.fotoDepan);
-    } else if (it.fotoDepan.startsWith('http')) {
-      try {
-        const res = await fetch(it.fotoDepan);
-        if (res.ok) {
-          const buf = Buffer.from(await res.arrayBuffer());
-          const mime = res.headers.get('content-type') || 'image/jpeg';
-          dataUris.push(`data:${mime};base64,${buf.toString('base64')}`);
-        }
-      } catch { }
+  const [sjSpecMap, orders] = await Promise.all([
+    getSettingJson<Record<string, SjLineSpecEntry>>('SJ_LINE_SPEC_JSON', {}),
+    prisma.order.findMany({
+      where: { id: { in: orderIds } },
+      include: { items: { orderBy: { id: 'asc' } } },
+    }),
+  ]);
+
+  type SjOrderItemRow = (typeof orders)[number]['items'][number];
+  type EnrichedSjItem = {
+    item: SjOrderItemRow;
+    specKey: string;
+    modelLower: string;
+    ukuranClean: string;
+    remainingQty: number;
+  };
+  const orderItemsByOrderId: Record<string, EnrichedSjItem[]> = {};
+  for (const ord of orders) {
+    orderItemsByOrderId[ord.id] = ord.items.map((it) => {
+      const namaModel = it.namaModel || 'Jersey Custom';
+      const material = it.materialKain || 'Dryfit Milano 160gsm';
+      const lengan = it.modelLengan || 'Pendek';
+      const warna = it.warna || '';
+      const ukuran = formatSuratJalanSize(it.ukuran);
+      const combinedNotes = [ord.catatan || '', it.catatanItem || ''].join(' ');
+      const rawWarna = warna && warna !== 'Custom' && warna !== '-' ? String(warna).trim() : '';
+      const warnaAuto = extractSuratJalanColors(rawWarna + ' ' + combinedNotes) || (rawWarna ? rawWarna.toUpperCase() : '-');
+      const specKey = [
+        namaModel.trim().toLowerCase(),
+        material.trim().toLowerCase(),
+        lengan.trim().toLowerCase(),
+        ukuran.trim().toLowerCase(),
+        warnaAuto.trim().toLowerCase(),
+      ].join('|');
+      return {
+        item: it,
+        specKey,
+        modelLower: namaModel.trim().toLowerCase(),
+        ukuranClean: formatCatalogSizeLabel(it.ukuran),
+        remainingQty: Math.max(1, Number(it.totalPcs) || 1),
+      };
+    });
+  }
+
+  const imageCache = new Map<string, ResolvedCatalogImage | null>();
+  const cardMap: Record<string, CatalogCardData> = {};
+  const cardOrder: string[] = [];
+
+  for (const kr of kirimRows) {
+    const sentQty = Number(kr.jmlKirim) || 0;
+    if (sentQty <= 0) continue;
+
+    const savedSpec = sjSpecMap[kr.id] && typeof sjSpecMap[kr.id] === 'object' ? sjSpecMap[kr.id] : null;
+    const lineModelDisplay = String(kr.model || '').trim() || 'Jersey Custom';
+    const lineModelLower = lineModelDisplay.toLowerCase();
+    const targetSpecKey = savedSpec?.specKey ? String(savedSpec.specKey).trim().toLowerCase() : '';
+    const targetSizeRaw = savedSpec?.ukuran && savedSpec.ukuran !== '-' ? String(savedSpec.ukuran) : '';
+    const targetSizeClean = targetSizeRaw ? formatCatalogSizeLabel(targetSizeRaw) : '';
+
+    const ordItems = orderItemsByOrderId[kr.orderId] || [];
+    const itemsWithPhoto = ordItems.filter((e) => e.item.fotoDepan && String(e.item.fotoDepan).trim() !== '' && String(e.item.fotoDepan).trim() !== '-');
+
+    // Match shipped line to OrderItem(s) (exact specKey -> model+size -> model -> first photo item)
+    let matched = targetSpecKey
+      ? itemsWithPhoto.filter((e) => e.specKey === targetSpecKey)
+      : [];
+    if (matched.length === 0 && targetSizeClean && targetSizeClean !== '-') {
+      matched = itemsWithPhoto.filter((e) => e.modelLower === lineModelLower && e.ukuranClean === targetSizeClean);
+    }
+    if (matched.length === 0) {
+      matched = itemsWithPhoto.filter((e) => e.modelLower === lineModelLower);
+    }
+    if (matched.length === 0) {
+      matched = itemsWithPhoto.slice(0, 1);
+    }
+    if (matched.length === 0) continue;
+
+    // Distribute sentQty across matched items (if 1 item matches, gets full sentQty)
+    const allocations: Array<{ entry: EnrichedSjItem; qty: number }> = [];
+    if (matched.length === 1) {
+      allocations.push({ entry: matched[0], qty: sentQty });
+      matched[0].remainingQty = Math.max(0, matched[0].remainingQty - sentQty);
+    } else {
+      let rem = sentQty;
+      for (const e of matched) {
+        if (rem <= 0) break;
+        if (e.remainingQty <= 0) continue;
+        const take = Math.min(e.remainingQty, rem);
+        allocations.push({ entry: e, qty: take });
+        e.remainingQty -= take;
+        rem -= take;
+      }
+      if (rem > 0) {
+        allocations.push({ entry: matched[0], qty: rem });
+      }
+    }
+
+    for (const alloc of allocations) {
+      const resolved = await resolveCatalogImage(alloc.entry.item.fotoDepan, imageCache);
+      if (!resolved) continue;
+
+      // Group strictly by (image content hash + model name): identical image + different model stays separate
+      const modelDisplay = lineModelDisplay || String(alloc.entry.item.namaModel || 'Jersey Custom').trim();
+      const modelKey = modelDisplay.toLowerCase().replace(/\s+/g, ' ').trim();
+      const groupKey = `${resolved.hash}::${modelKey}`;
+
+      if (!cardMap[groupKey]) {
+        cardMap[groupKey] = {
+          image: resolved,
+          model: modelDisplay,
+          sizeMap: {},
+          totalPcs: 0,
+        };
+        cardOrder.push(groupKey);
+      }
+      const sizeSource = targetSizeRaw || alloc.entry.item.ukuran || '-';
+      addCatalogSizeCounts(cardMap[groupKey].sizeMap, sizeSource, alloc.qty);
+      cardMap[groupKey].totalPcs += alloc.qty;
     }
   }
-  if (dataUris.length === 0) throw new Error(`Belum ada foto desain tampak depan pada Surat Jalan ${sjNo}.`);
+
+  const cards = cardOrder.map((k) => cardMap[k]);
+  if (cards.length === 0) throw new Error(`Belum ada foto desain tampak depan pada Surat Jalan ${sjNo}.`);
 
   const firstMeta = parseSuratJalanCatatanMeta(kirimRows[0]?.catatan);
   const pdfSesiLabel = firstMeta.sesiKirim === 'SORE' ? 'TAMBAHAN SORE' : firstMeta.sesiKirim;
+  const subBadgeText = pdfSesiLabel || String(kirimRows[0]?.namaKonveksi || 'KONVEKSI').trim() || 'KONVEKSI';
+
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  doc.setFontSize(13);
-  doc.text(pdfSesiLabel ? `${sjNo} • ${pdfSesiLabel}` : sjNo, 105, 14, { align: 'center' });
-  let col = 0;
-  let rowY = 20;
-  for (const uri of dataUris) {
-    const x = 10 + col * 64;
-    try {
-      const fmt = uri.includes('image/png') ? 'PNG' : 'JPEG';
-      doc.addImage(uri, fmt, x, rowY, 58, 58);
-    } catch { }
-    col++;
-    if (col >= 3) {
-      col = 0;
-      rowY += 64;
-      if (rowY > 230) {
-        doc.addPage();
-        rowY = 15;
-      }
-    }
+
+  const perPage = 9;
+  const totalPages = Math.max(1, Math.ceil(cards.length / perPage));
+  const marginX = 11;
+  const gapX = 5;
+  const gapY = 4.8;
+  const cardW = (210 - marginX * 2 - gapX * 2) / 3;
+  const cardH = 79.5;
+  const gridStartY = 34.5;
+
+  for (let p = 0; p < totalPages; p++) {
+    if (p > 0) doc.addPage();
+    drawCatalogPageChrome(doc, sjNo, subBadgeText, p + 1, totalPages);
+
+    const pageCards = cards.slice(p * perPage, (p + 1) * perPage);
+    pageCards.forEach((card, idx) => {
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      const cx = marginX + col * (cardW + gapX);
+      const cy = gridStartY + row * (cardH + gapY);
+      drawCatalogCard(doc, cx, cy, cardW, cardH, card);
+    });
   }
+
   const b64 = doc.output('datauristring').split(',')[1] || '';
   return {
     success: true,
     filename: `GAMBAR_${sjNo.replace(/[^a-zA-Z0-9._-]/g, '_')}.pdf`,
     base64: b64,
-    totalImages: dataUris.length,
+    totalImages: cards.length,
   };
 }
 
