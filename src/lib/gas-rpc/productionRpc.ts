@@ -547,7 +547,9 @@ function formatWorksheetOrderRecord(
 
   const statusOrd = ord.statusOrder;
   const isMakloonOrd = String(ord.tipeOrder || '').toLowerCase() === 'makloon';
+  const isReadyStockOrd = String(ord.jenisPesanan || '').toLowerCase() === 'ready stock';
   const isQcOk =
+    isReadyStockOrd ||
     (qcInfo.siapJahit >= ordPcs && ordPcs > 0) ||
     (totalKembali >= ordPcs && ordPcs > 0) ||
     (hasItemProgress && itemQcCount >= ordPcs && ordPcs > 0);
@@ -556,7 +558,7 @@ function formatWorksheetOrderRecord(
     statusOrd === 'Dikirim' ||
     (hasItemProgress && itemPackingCount >= ordPcs && ordPcs > 0) ||
     (isMakloonOrd && isQcOk);
-  const isSublimOk = subInfo.status === 'Selesai' || (hasItemProgress && itemSublimCount >= ordPcs && ordPcs > 0);
+  const isSublimOk = isReadyStockOrd || subInfo.status === 'Selesai' || (hasItemProgress && itemSublimCount >= ordPcs && ordPcs > 0);
 
   let mp = makloonPartsMap[ordId];
   if (!mp && ord.makloonPartsJson) {
@@ -609,6 +611,7 @@ function formatWorksheetOrderRecord(
       cuttingDone: !!(ord.cuttingDone || cuttingMap[ordId]),
       sumberPesanan: ord.sumberPesanan || '-',
       jenisPesanan: ord.jenisPesanan || 'Full Order',
+      isReadyStock: isReadyStockOrd,
       makloonParts: mp || { print: {}, qc: {} },
       makloonKain: isMakloonOrd && makloonKainMap?.[ordId]
         ? {
@@ -818,16 +821,18 @@ export async function getWorksheetKpiSummary() {
       }
 
       const totalKembali = (ord.konveksiKembali || []).reduce((s, k) => s + (k.jmlKembali || 0), 0);
+      const isReadyStockOrd = String(ord.jenisPesanan || '').toLowerCase() === 'ready stock';
       const statusOrd = ord.statusOrder;
       const isSelesai =
         statusOrd === 'Selesai' ||
         statusOrd === 'Dikirim' ||
         (hasItemProgress && itemPackingCount >= ordPcs && ordPcs > 0);
       const isQcOk =
+        isReadyStockOrd ||
         ((ord.qc?.jmlSiapJahit || 0) >= ordPcs && ordPcs > 0) ||
         (totalKembali >= ordPcs && ordPcs > 0) ||
         (hasItemProgress && itemQcCount >= ordPcs && ordPcs > 0);
-      const isSublimOk = ord.sublim?.status === 'Selesai' || (hasItemProgress && itemSublimCount >= ordPcs && ordPcs > 0);
+      const isSublimOk = isReadyStockOrd || ord.sublim?.status === 'Selesai' || (hasItemProgress && itemSublimCount >= ordPcs && ordPcs > 0);
 
       if (isSelesai) selesaiPcs += ordPcs;
       else if (isQcOk) siapKirimPcs += ordPcs;
@@ -1666,6 +1671,8 @@ export async function handleGetProductionWorksheetOffline(poId: any, token?: str
           packingPct: stats.packingPct,
           sisaJahit: stats.sisaJahit,
           statusBadge: o.statusOrder || 'Siap Produksi',
+          jenisPesanan: o.jenisPesanan || 'Full Order',
+          isReadyStock: String(o.jenisPesanan || '').toLowerCase() === 'ready stock',
           deadline: o.deadline || '-',
           isSelected: o.id === targetOrder!.id,
         };
@@ -1729,6 +1736,8 @@ export async function handleGetProductionWorksheetOffline(poId: any, token?: str
           dpLunas: canSeeFinance ? targetOrder.totalBayar || 0 : null,
           sisaTagihan: canSeeFinance ? targetOrder.sisaTagihan || 0 : null,
           deadline: targetOrder.deadline || '-',
+          jenisPesanan: targetOrder.jenisPesanan || 'Full Order',
+          isReadyStock: String(targetOrder.jenisPesanan || '').toLowerCase() === 'ready stock',
           formatPaket: selItem?.jenisProduk || targetOrder.jenisPesanan || 'Full Order',
           bahanKain: selItem?.materialKain || '-',
           konstruksiKerah: selItem?.modelKerah || '-',
@@ -2329,7 +2338,11 @@ export async function handleGetSuratJalanData(
         if (summaryOnly) continue;
         if (ord.isDeleted) continue;
         if (['Dibatalkan', 'Dikirim', 'Selesai'].includes(ord.statusOrder)) continue;
-        if ((ord.tipeOrder || '').toLowerCase() === 'makloon' || (ord.jenisPesanan || '').toLowerCase().includes('maklun')) continue;
+        if (
+          (ord.tipeOrder || '').toLowerCase() === 'makloon' ||
+          (ord.jenisPesanan || '').toLowerCase().includes('maklun') ||
+          (ord.jenisPesanan || '').toLowerCase() === 'ready stock'
+        ) continue;
 
         const isOnlineOrder = (ord.tipeOrder || '').toLowerCase() === 'online';
         const sublimOrderDone = (ord as any).sublim?.status === 'Selesai';

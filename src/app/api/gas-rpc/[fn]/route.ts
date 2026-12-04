@@ -111,6 +111,10 @@ import {
   handleSaveMakloonKainUsage,
   handleSaveInventoryItem,
   handleDeleteInventoryItem,
+  handleGetReadyJerseyStock,
+  handleSaveReadyJerseyItem,
+  handleAdjustReadyJerseyStock,
+  handleDeleteReadyJerseyItem,
   handleGetPurchasing,
   handleSavePurchasingPO,
   handleTerimaPO,
@@ -210,6 +214,9 @@ const MUTATION_DOMAIN_MAP: Record<string, SyncDomainKey[]> = {
   apiSaveMakloonKainUsage: ['inventory', 'stage', 'order', 'finance', 'dashboard'],
   apiSaveInventoryItem: ['inventory', 'dashboard'],
   apiDeleteInventoryItem: ['inventory', 'dashboard'],
+  apiSaveReadyJerseyItem: ['inventory', 'order'],
+  apiAdjustReadyJerseyStock: ['inventory', 'order'],
+  apiDeleteReadyJerseyItem: ['inventory', 'order'],
   apiSavePurchasingPO: ['inventory', 'finance', 'dashboard'],
   apiTerimaPO: ['inventory', 'finance', 'dashboard'],
   apiUpdatePurchasingPO: ['inventory', 'finance', 'dashboard'],
@@ -586,6 +593,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         break;
       case 'apiDeleteInventoryItem':
         result = await handleDeleteInventoryItem(String(param || args[0] || ''), token, cookieUser);
+        break;
+      case 'apiGetReadyJerseyStock':
+        result = await handleGetReadyJerseyStock(param, token, cookieUser);
+        break;
+      case 'apiSaveReadyJerseyItem':
+        result = await handleSaveReadyJerseyItem(param, token, cookieUser);
+        break;
+      case 'apiAdjustReadyJerseyStock':
+        result = await handleAdjustReadyJerseyStock(param, token, cookieUser);
+        break;
+      case 'apiDeleteReadyJerseyItem':
+        result = await handleDeleteReadyJerseyItem(String(param || args[0] || ''), token, cookieUser);
         break;
       case 'apiGetPurchasing':
         result = await handleGetPurchasing(param, token, cookieUser);

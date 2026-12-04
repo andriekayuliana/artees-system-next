@@ -104,6 +104,15 @@ export async function GET(req: NextRequest) {
       select: { value: true },
     });
     rawVal = String(row?.value || '');
+  } else if (type === 'readyJersey') {
+    if (!/^[a-zA-Z0-9_.:-]{1,140}$/.test(id)) {
+      return NextResponse.json({ error: 'Invalid readyJersey id' }, { status: 400 });
+    }
+    const row = await prisma.appSetting.findUnique({
+      where: { key: `RDY_IMG_${id}` },
+      select: { value: true },
+    });
+    rawVal = String(row?.value || '');
   } else {
     return NextResponse.json({ error: 'Invalid media type' }, { status: 400 });
   }

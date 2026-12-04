@@ -20,7 +20,12 @@ import {
   getMakloonKainCatalog,
   sanitizeMakloonKainUsageForRole,
   MakloonKainUsageRecord,
+  READY_JERSEY_CATEGORY,
+  READY_JERSEY_META_KEY,
+  READY_ORDER_ITEMS_KEY,
+  ReadyJerseyMeta,
 } from './inventoryRpc';
+import { bumpSyncDomains } from './context';
 import { publishRealtimeEvent } from '@/lib/realtime/ablyServer';
 import {
   getOrderItemPhotoMetaMap,
@@ -336,7 +341,8 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
   const canSeeFinance = isOwnerOrAdminRole(user.role);
   const isOwnerUser = isOwnerRole(user.role);
   const isMakloonOrd = String(ord.tipeOrder || '').toLowerCase() === 'makloon';
-  const [desainMap, photoMetaMap, buktiMetaMap, makloonPartsMap, makloonKainMap, makloonExtraPhotosMap, makloonKainOptions] = await Promise.all([
+  const isReadyStockOrd = String(ord.jenisPesanan || '').toLowerCase() === 'ready stock';
+  const [desainMap, photoMetaMap, buktiMetaMap, makloonPartsMap, makloonKainMap, makloonExtraPhotosMap, makloonKainOptions, readyOrderMap] = await Promise.all([
     getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
     getOrderItemPhotoMetaMap([ord.id]),
     canSeeFinance ? getOrderPaymentBuktiMetaMap(ord.id) : Promise.resolve({} as Record<string, string>),
@@ -344,9 +350,11 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
     isMakloonOrd ? getSettingJson<Record<string, MakloonKainUsageRecord>>('WORKSHEET_MAKLOON_KAIN_JSON', {}) : Promise.resolve({} as Record<string, MakloonKainUsageRecord>),
     isMakloonOrd ? getSettingJson<Record<string, Array<{ id: string; label: string; url: string }>>>('MAKLOON_EXTRA_PHOTOS_JSON', {}) : Promise.resolve({} as Record<string, Array<{ id: string; label: string; url: string }>>),
     isMakloonOrd && canSeeFinance ? getMakloonKainCatalog(isOwnerUser) : Promise.resolve([]),
+    isReadyStockOrd ? getSettingJson<Record<string, Array<{ barangId: string; qty: number }>>>(READY_ORDER_ITEMS_KEY, {}) : Promise.resolve({} as Record<string, Array<{ barangId: string; qty: number }>>),
   ]);
+  const savedReadyLines = isReadyStockOrd && Array.isArray(readyOrderMap[ord.id]) ? readyOrderMap[ord.id] : [];
 
-  const items = ord.items.map((it) => {
+  const items = ord.items.map((it, idx) => {
     let sizeBreakdown: any = {};
     try {
       const raw = it.ukuran || '';
@@ -379,6 +387,7 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
       stageProgress: parsedUnits.base,
       unitStates: parsedUnits.unitStates,
       catatanItem: it.catatanItem || '',
+      readyStockId: savedReadyLines[idx]?.barangId || '',
     };
   });
 
@@ -603,6 +612,11 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
     nomorOrder = 'ORD-' + compactDate + '-' + String(cnt + 1).padStart(4, '0');
   }
 
+  const isReadyStockOrder =
+    String(payload.jenisPesanan || '').toLowerCase() === 'ready stock' ||
+    itemsToSave.some((it) => Boolean(it && String(it.readyStockId || '').trim()));
+  const resolvedJenisPesanan = isReadyStockOrder ? 'Ready Stock' : (payload.jenisPesanan || 'Full Order');
+
   const preparedItems: any[] = [];
   const preparedNamesets: any[] = [];
   let itemNamesetsWritten = 0;
@@ -623,6 +637,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
     const resolvedWarna = wRaw || extractSuratJalanColors((it.catatanItem || '') + ' ' + (payload.catatan || '')) || 'Custom';
     const resolvedUkuran = it.ukuran || (it.sizeBreakdown ? JSON.stringify(it.sizeBreakdown) : 'Standar');
     const unitItemId = it.itemId || `ITM-${compactDate}-${Math.floor(1000 + Math.random() * 9000)}-${m + 1}`;
+    const readyStageJson = isReadyStockOrder ? JSON.stringify({ sublim: true, qc: true, packing: false }) : '';
 
     preparedItems.push({
       id: unitItemId,
@@ -643,7 +658,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
       fotoBelakang: pBelakang,
       fotoKerah: pKerah,
       fotoBawah: pBawah,
-      stageProgress: '',
+      stageProgress: readyStageJson,
       catatanItem: it.catatanItem || '',
     });
 
@@ -657,7 +672,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
           namaPemain: it.namaPemain || '',
           nomorPunggung: it.noPunggung || '',
           ukuran: it.ukuran || 'L (Dewasa)',
-          keterangan: it.keterangan || it.namaModel || '-',
+          keterangan: (isReadyStockOrder ? '[S:OK] [Q:OK] ' : '') + (it.keterangan || it.namaModel || '-'),
         });
       }
     } else if ((payload.tipeOrder || 'Online') !== 'Online') {
@@ -670,7 +685,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
           namaPemain: (it.namaModel || 'Jersey Custom') + (itmPcs > 1 ? ` #${u + 1}` : ''),
           nomorPunggung: '-',
           ukuran: resolvedUkuran,
-          keterangan: it.catatanItem || it.namaModel || '-',
+          keterangan: (isReadyStockOrder ? '[S:OK] [Q:OK] ' : '') + (it.catatanItem || it.namaModel || '-'),
         });
       }
     }
@@ -685,12 +700,117 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
         namaPemain: ns.namaPemain || '',
         nomorPunggung: ns.nomorPunggung || '',
         ukuran: ns.ukuran || 'L',
-        keterangan: ns.keterangan || '-',
+        keterangan: (isReadyStockOrder ? '[S:OK] [Q:OK] ' : '') + (ns.keterangan || '-'),
       });
     });
   }
 
+  let readyStockMutated = false;
   await prisma.$transaction(async (tx) => {
+    const [readyOrderSetting, readyMetaSetting] = await Promise.all([
+      tx.appSetting.findUnique({ where: { key: READY_ORDER_ITEMS_KEY } }),
+      tx.appSetting.findUnique({ where: { key: READY_JERSEY_META_KEY } }),
+    ]);
+    let readyOrderMap: Record<string, Array<{ barangId: string; namaModel: string; ukuran: string; qty: number; hargaModal: number }>> = {};
+    let readyMetaMap: Record<string, ReadyJerseyMeta> = {};
+    try { if (readyOrderSetting?.value) readyOrderMap = JSON.parse(readyOrderSetting.value); } catch { }
+    try { if (readyMetaSetting?.value) readyMetaMap = JSON.parse(readyMetaSetting.value); } catch { }
+
+    if (isEdit && existingOrder && !payload.preserveItems && Array.isArray(readyOrderMap[orderId]) && readyOrderMap[orderId].length > 0) {
+      for (const prevLine of readyOrderMap[orderId]) {
+        const inv = await tx.inventoryItem.findUnique({ where: { id: prevLine.barangId } });
+        if (inv && inv.kategori === READY_JERSEY_CATEGORY && inv.status !== 'Dihapus') {
+          const restored = Math.max(0, Math.round(Number(inv.stok) || 0) + (Number(prevLine.qty) || 0));
+          await tx.inventoryItem.update({
+            where: { id: inv.id },
+            data: {
+              stok: restored,
+              nilaiPersediaan: Math.round(restored * (Number(inv.hargaBeli) || 0)),
+              status: restored <= 0 ? 'Habis' : restored <= 3 ? 'Menipis' : 'Aman',
+            },
+          });
+          await tx.inventoryMutasi.create({
+            data: {
+              tanggal: todayDateOnly,
+              barangId: inv.id,
+              jenis: 'Masuk (Revisi Order Ready)',
+              jumlah: prevLine.qty,
+              satuan: 'Pcs',
+              refTransaksi: nomorOrder,
+              operator: user.namaLengkap,
+              catatan: `Kembalikan stok sebelum edit ${nomorOrder}`,
+            },
+          });
+          readyStockMutated = true;
+        }
+      }
+      delete readyOrderMap[orderId];
+    }
+
+    if (!payload.preserveItems) {
+      const nextReadyLines: Array<{ barangId: string; namaModel: string; ukuran: string; qty: number; hargaModal: number }> = [];
+      for (let m = 0; m < itemsToSave.length; m++) {
+        const rawIt = itemsToSave[m];
+        const readyId = String(rawIt?.readyStockId || '').trim();
+        if (!readyId) continue;
+        const prepIt = preparedItems[m];
+        const qtyTake = prepIt ? prepIt.totalPcs : Math.max(1, parseInt(rawIt.totalPcs, 10) || 1);
+        const inv = await tx.inventoryItem.findUnique({ where: { id: readyId } });
+        if (!inv || inv.kategori !== READY_JERSEY_CATEGORY || inv.status === 'Dihapus') {
+          throw new Error(`Stok Jersey Ready (${readyId}) tidak ditemukan.`);
+        }
+        const curStok = Math.max(0, Math.round(Number(inv.stok) || 0));
+        if (curStok < qtyTake) {
+          throw new Error(`Stok Ready "${inv.nama}" hanya tersisa ${curStok} Pcs (order butuh ${qtyTake} Pcs). Tambah stok dulu di menu Stok & Inventaris.`);
+        }
+        const sisaStok = curStok - qtyTake;
+        const meta = readyMetaMap[inv.id];
+        if (prepIt && !prepIt.fotoDepan && meta?.fotoDepan) {
+          prepIt.fotoDepan = meta.fotoDepan;
+        }
+        await tx.inventoryItem.update({
+          where: { id: inv.id },
+          data: {
+            stok: sisaStok,
+            nilaiPersediaan: Math.round(sisaStok * (Number(inv.hargaBeli) || 0)),
+            status: sisaStok <= 0 ? 'Habis' : sisaStok <= 3 ? 'Menipis' : 'Aman',
+          },
+        });
+        await tx.inventoryMutasi.create({
+          data: {
+            tanggal: todayDateOnly,
+            barangId: inv.id,
+            jenis: 'Keluar (Order Ready Stock)',
+            jumlah: qtyTake,
+            satuan: 'Pcs',
+            refTransaksi: nomorOrder,
+            operator: user.namaLengkap,
+            catatan: `Terjual ke ${payload.namaPelanggan || '-'} (${payload.tipeOrder || 'Online'})`,
+          },
+        });
+        nextReadyLines.push({
+          barangId: inv.id,
+          namaModel: meta?.namaModel || inv.nama,
+          ukuran: meta?.ukuran || prepIt?.ukuran || 'L (Dewasa)',
+          qty: qtyTake,
+          hargaModal: Math.round(Number(inv.hargaBeli) || 0),
+        });
+        readyStockMutated = true;
+      }
+      if (nextReadyLines.length > 0) {
+        readyOrderMap[orderId] = nextReadyLines;
+      }
+    }
+
+    if (readyStockMutated) {
+      const nextReadyJson = JSON.stringify(readyOrderMap);
+      await tx.appSetting.upsert({
+        where: { key: READY_ORDER_ITEMS_KEY },
+        update: { value: nextReadyJson },
+        create: { key: READY_ORDER_ITEMS_KEY, value: nextReadyJson },
+      });
+    }
+
     if (isEdit && existingOrder) {
       await tx.order.update({
         where: { id: orderId },
@@ -702,7 +822,8 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
           akunToko: payload.akunToko || '-',
           nomorMarketplace: normalizedMpNo || '-',
           sumberPesanan: payload.sumberPesanan || '-',
-          jenisPesanan: payload.jenisPesanan || 'Full Order',
+          jenisPesanan: resolvedJenisPesanan,
+          ...(isReadyStockOrder && existingOrder.statusOrder === 'Siap Produksi' ? { statusOrder: 'Siap Kirim', desainSent: true } : {}),
           totalPcs,
           hargaKotor,
           diskon,
@@ -733,7 +854,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
           akunToko: payload.akunToko || '-',
           nomorMarketplace: normalizedMpNo || '-',
           sumberPesanan: payload.sumberPesanan || '-',
-          jenisPesanan: payload.jenisPesanan || 'Full Order',
+          jenisPesanan: resolvedJenisPesanan,
           totalPcs,
           hargaKotor,
           diskon,
@@ -743,7 +864,8 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
           totalBayar,
           sisaTagihan,
           statusBayar,
-          statusOrder: 'Siap Produksi',
+          statusOrder: isReadyStockOrder ? 'Siap Kirim' : 'Siap Produksi',
+          desainSent: isReadyStockOrder,
           deadline: payload.deadline || '-',
           catatan: payload.catatan || '-',
           createdAt: now,
@@ -760,6 +882,9 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
       await tx.orderNameset.createMany({ data: preparedNamesets });
     }
   });
+  if (readyStockMutated) {
+    await bumpSyncDomains(['inventory', 'order', 'stage']);
+  }
 
   // Simpan gambar panel/aplikasi manual khusus Order Makloon Sublim
   if (String(payload.tipeOrder || '').toLowerCase() === 'makloon' && Array.isArray(payload.makloonExtraPhotos)) {
@@ -1083,6 +1208,42 @@ export async function handleSoftDeleteOrder(orderId: string, alasan: string, tok
     where: { id: ord.id },
     data: { isDeleted: true, statusOrder: 'Dibatalkan' },
   });
+  if (!ord.isDeleted) {
+    const readyOrderMap = await getSettingJson<Record<string, Array<{ barangId: string; qty: number }>>>(READY_ORDER_ITEMS_KEY, {});
+    const prevLines = readyOrderMap[ord.id];
+    if (Array.isArray(prevLines) && prevLines.length > 0) {
+      const todayDateOnly = formatWibDateOnly();
+      for (const prevLine of prevLines) {
+        const inv = await prisma.inventoryItem.findUnique({ where: { id: prevLine.barangId } });
+        if (inv && inv.kategori === READY_JERSEY_CATEGORY && inv.status !== 'Dihapus') {
+          const restored = Math.max(0, Math.round(Number(inv.stok) || 0) + (Number(prevLine.qty) || 0));
+          await prisma.inventoryItem.update({
+            where: { id: inv.id },
+            data: {
+              stok: restored,
+              nilaiPersediaan: Math.round(restored * (Number(inv.hargaBeli) || 0)),
+              status: restored <= 0 ? 'Habis' : restored <= 3 ? 'Menipis' : 'Aman',
+            },
+          });
+          await prisma.inventoryMutasi.create({
+            data: {
+              tanggal: todayDateOnly,
+              barangId: inv.id,
+              jenis: 'Masuk (Batal Order Ready)',
+              jumlah: prevLine.qty,
+              satuan: 'Pcs',
+              refTransaksi: ord.nomorOrder,
+              operator: user.namaLengkap,
+              catatan: `Kembalikan stok karena order ${ord.nomorOrder} dibatalkan`,
+            },
+          });
+        }
+      }
+      delete readyOrderMap[ord.id];
+      await setSettingJson(READY_ORDER_ITEMS_KEY, readyOrderMap);
+      await bumpSyncDomains(['inventory', 'order', 'stage']);
+    }
+  }
   await setSettingJson('WS_REV_ORDER', String(Date.now()));
   await publishRealtimeEvent({
     channel: 'artees:ws:online',
