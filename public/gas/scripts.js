@@ -12800,7 +12800,7 @@ function renderOrderDetailContent(res) {
                   var itmHover = itemDesainActive && (row.desainByName || row.desainByRole)
                     ? ('title="' + escExcelHtml_('Dicek oleh: ' + (row.desainByName || '-') + (row.desainByRole ? ' (' + row.desainByRole + ')' : '')) + '" ')
                     : '';
-                  var unitCat = (itm.catatanItem && itm.catatanItem !== '-') ? itm.catatanItem : orderCatatan;
+                  var unitCat = (itm.catatanItem && itm.catatanItem !== '-') ? itm.catatanItem : (unitRows.length === 1 ? orderCatatan : '');
                   var unitStatusTxt = prog.packing ? 'Selesai (Siap Ambil)' : (prog.qc ? 'Siap Kirim' : 'Proses');
 
                   return '<div class="floor-card item-prod-row" id="itemRow_' + rowKey + '" style="margin:0;">' +
