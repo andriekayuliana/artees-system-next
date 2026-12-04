@@ -12695,10 +12695,22 @@ function renderOrderDetailContent(res) {
     var tglOrder = isArr ? rawOrd[3] : (rawOrd.tanggalOrder || rawOrd.tanggal || '-');
     var namaPelanggan = isArr ? rawOrd[4] : (rawOrd.namaPelanggan || rawOrd.customer || rawOrd.pelanggan || '-');
     var nomorWa = isArr ? rawOrd[5] : (rawOrd.nomorWa || rawOrd.phone || rawOrd.telepon || '-');
+    var platformRaw = isArr ? 'Shopee' : (rawOrd.platform || 'Shopee');
+    var akunToko = isArr ? '' : ((rawOrd.akunToko && rawOrd.akunToko !== '-') ? String(rawOrd.akunToko).trim() : '');
+    var noMarketplace = isArr ? '' : ((rawOrd.nomorMarketplace && rawOrd.nomorMarketplace !== '-') ? String(rawOrd.nomorMarketplace).trim() : '');
+    var deadlineStr = isArr ? '' : ((rawOrd.deadline && rawOrd.deadline !== '-') ? String(rawOrd.deadline).trim() : '');
+    var orderCatatan = isArr ? '' : ((rawOrd.catatan && rawOrd.catatan !== '-') ? String(rawOrd.catatan).trim() : '');
     var totalPcs = isArr ? (parseInt(rawOrd[11], 10) || 1) : (rawOrd.totalPcs !== undefined ? rawOrd.totalPcs : ((res.items && res.items.length) || 1));
     var totalTagihan = isArr ? (parseFloat(rawOrd[16]) || 0) : (rawOrd.totalTagihan !== undefined ? rawOrd.totalTagihan : (rawOrd.tagihan || 0));
     var sisaTagihan = isArr ? (parseFloat(rawOrd[18]) || 0) : (rawOrd.sisaTagihan !== undefined ? rawOrd.sisaTagihan : (rawOrd.sisa || 0));
     var statusOrder = isArr ? (rawOrd[20] || 'Diproses') : (rawOrd.statusOrder || rawOrd.status || 'Diproses');
+
+    var isOnlineOrd = (tipeOrder === 'Online');
+    var isReadyOrd = (!isArr && (rawOrd.isReadyStock || String(rawOrd.jenisPesanan || '').toLowerCase() === 'ready stock'));
+    var platformTag = String(platformRaw || 'SHOPEE').toUpperCase();
+    var platformClass = 'channel-shopee';
+    if (platformTag.indexOf('TIKTOK') !== -1) platformClass = 'channel-tiktok';
+    else if (platformTag.indexOf('RESELLER') !== -1 || tipeOrder === 'Offline') platformClass = 'channel-reseller';
 
     var rawItems = res.items || (rawOrd && rawOrd.allItems) || [];
     var items = (rawItems.length > 0) ? rawItems : [rawOrd.itemDetail || {}];
@@ -12714,7 +12726,7 @@ function renderOrderDetailContent(res) {
     var lockAttr = ' disabled style="cursor:not-allowed;opacity:0.65;" title="Terkunci: Hanya petugas bagian terkait yang dapat menekan tombol ini"';
 
     var content = 
-      '<div class="modal-card" style="max-width:1050px;width:95vw;">' +
+      '<div class="modal-card" style="max-width:1160px;width:96vw;">' +
         '<div class="modal-header">' +
           '<div>' +
             '<h3 style="margin:0;font-size:18px;">Rincian Pesanan: ' + noOrder + '</h3>' +
@@ -12765,74 +12777,88 @@ function renderOrderDetailContent(res) {
             });
             if (unitRows.length === 0) return '';
 
+            var grpDlMeta = getOrderDeadlineMeta_(deadlineStr);
             return '<div style="margin-bottom:20px;">' +
               '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:6px;">' +
                 '<h4 style="font-size:14px;font-weight:800;color:var(--primary);margin:0;">Rincian ' + unitRows.length + ' Baju dalam Resi Ini — Checklist Progres Per PCS</h4>' +
-                '<span style="font-size:11px;color:var(--text-muted);">Klik tombol di tiap baju untuk menandai selesai/batal (Real-time Sync)</span>' +
+                '<span style="font-size:11px;color:var(--text-muted);">Klik tombol di tiap kartu baju untuk menandai selesai/batal (Real-time Sync)</span>' +
               '</div>' +
-              '<div style="display:grid;grid-template-columns:1fr;gap:10px;max-height:480px;overflow-y:auto;padding-right:6px;">' +
+              '<div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(235px, 1fr));gap:12px;max-height:62vh;overflow-y:auto;padding:2px 4px;">' +
                 unitRows.map(function(row, rowIdx) {
                   var itm = row.itm;
+                  var unitModelText = itm.namaModel || 'Jersey Printing Sublim';
+                  var unitPhotoUrl = itm.fotoDepan || fotoDepan || '';
                   var hasValidNs = row.ns && (tipeOrder !== 'Online' || isRealOnlineNameset(row.ns, itm && itm.namaModel));
                   var nsStr = hasValidNs ? (row.ns.namaPemain + ' • ' + (row.ns.nomorPunggung || '-')) : '';
-                  var sizeStr = (row.ns && row.ns.ukuran) ? row.ns.ukuran : ((itm.sizeBreakdown && itm.sizeBreakdown.ukuran) ? itm.sizeBreakdown.ukuran : (itm.ukuran || 'Size L (Dewasa)'));
+                  var showNsBox = isOnlineOrd ? hasValidNs : !!(row.ns && row.ns.namaPemain);
+                  var sizeStr = (row.ns && row.ns.ukuran) ? row.ns.ukuran : ((itm.sizeBreakdown && itm.sizeBreakdown.ukuran) ? itm.sizeBreakdown.ukuran : (itm.ukuran || 'L (Dewasa)'));
                   var prog = row.prog || { sublim: false, qc: false, packing: false };
                   var rowKey = row.rowKey;
                   var showDesainItem = (tipeOrder !== 'Offline') && perms.canSublim;
                   var itemDesainActive = !!row.desainSent;
+                  var itmRoleCls = itemDesainActive ? getDesainRoleClass_(row.desainByRole) : '';
+                  var itmHover = itemDesainActive && (row.desainByName || row.desainByRole)
+                    ? ('title="' + escExcelHtml_('Dicek oleh: ' + (row.desainByName || '-') + (row.desainByRole ? ' (' + row.desainByRole + ')' : '')) + '" ')
+                    : '';
+                  var unitCat = (itm.catatanItem && itm.catatanItem !== '-') ? itm.catatanItem : orderCatatan;
+                  var unitStatusTxt = prog.packing ? 'Selesai (Siap Ambil)' : (prog.qc ? 'Siap Kirim' : 'Proses');
 
-                  return '<div class="item-prod-row" id="itemRow_' + rowKey + '" style="background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:14px;box-shadow:0 1px 3px rgba(0,0,0,0.05);">' +
-                    // Kolom 1: Foto Thumbnail Besar & Zoom
-                    '<div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;">' +
-                      (itm.fotoDepan ?
-                        '<div style="position:relative;width:68px;height:68px;border-radius:8px;overflow:hidden;background:#f1f5f9;border:1px solid #cbd5e1;cursor:pointer;flex-shrink:0;" onclick="openLightbox(\'' + itm.fotoDepan + '\', \'' + (itm.namaModel || 'Desain') + '\')">' +
-                          buildArteesImgTag(itm.fotoDepan, itm.namaModel || 'Desain', 'w300', 'style="width:100%;height:100%;object-fit:contain;background:#f8fafc;"') +
-                          '<span style="position:absolute;bottom:2px;right:2px;background:rgba(0,0,0,0.65);color:#fff;font-size:9px;padding:1px 4px;border-radius:3px;">🔍</span>' +
-                        '</div>' :
-                        '<div style="width:68px;height:68px;border-radius:8px;background:#f1f5f9;border:1px dashed #cbd5e1;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:10px;text-align:center;flex-shrink:0;">No<br>Foto</div>'
-                      ) +
-                      // Kolom 2: Info Lengkap Baju
-                      '<div style="flex:1;min-width:0;">' +
-                        '<div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;flex-wrap:wrap;">' +
-                          '<span style="background:#ede9fe;color:#7c3aed;font-size:10px;font-weight:800;padding:2px 8px;border-radius:4px;">Baju #' + (rowIdx + 1) + '</span> ' +
-                          '<span style="background:#0f172a;color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:4px;">' + sizeStr + '</span>' +
-                          (nsStr ? '<span style="background:#fef9c3;color:#854d0e;font-size:11px;font-weight:800;padding:2px 8px;border-radius:4px;border:1px solid #fef08a;">NAMESET: ' + nsStr + '</span>' : '') +
-                        '</div>' +
-                        '<div style="font-size:13px;font-weight:700;color:var(--text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + (itm.namaModel || 'Jersey Printing Sublim') + '</div>' +
-                        '<div style="font-size:11px;color:var(--text-muted);">' + (itm.materialKain || itm.material || 'Dryfit Milano') + ' • Lengan: ' + (itm.modelLengan || 'Pendek') + '</div>' +
-                        (itm.catatanItem && itm.catatanItem !== '-' ? '<div style="font-size:11px;color:#1e40af;background:#eff6ff;border:1px solid #bfdbfe;padding:3px 7px;border-radius:4px;margin-top:4px;"><strong>Catatan:</strong> ' + itm.catatanItem + '</div>' : '') +
-                      '</div>' +
+                  return '<div class="floor-card item-prod-row" id="itemRow_' + rowKey + '" style="margin:0;">' +
+                    '<div class="floor-card-img-box">' +
+                      (unitPhotoUrl
+                        ? buildArteesImgTag(unitPhotoUrl, unitModelText, 'w480')
+                        : '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11px;">Belum Ada Foto</div>') +
+                      '<span class="channel-tag ' + platformClass + '">' + escExcelHtml_(platformTag) + '</span>' +
+                      (unitPhotoUrl ? '<button type="button" class="btn-card-zoom" onclick="openLightbox(\'' + unitPhotoUrl + '\', \'Baju #' + (rowIdx + 1) + ' • ' + escExcelHtml_(unitModelText) + '\')">🔍 Zoom</button>' : '') +
                     '</div>' +
-                    // Kolom 3: Checklist Progres Per PCS (DESAIN untuk Online Owner/Admin/Sublim + SUBLIM + QC + KIRIM)
-                    '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex-shrink:0;">' +
-                      '<span style="font-size:10px;font-weight:700;color:var(--text-muted);letter-spacing:0.3px;">PROGRES BAJU #' + (rowIdx + 1) + ':</span>' +
-                      '<div class="status-btn-group" style="display:flex;gap:4px;width:' + (showDesainItem ? '295px' : '240px') + ';">' +
-                        (showDesainItem ?
-                          (function() {
-                            var itmRoleCls = itemDesainActive ? getDesainRoleClass_(row.desainByRole) : '';
-                            var itmHover = itemDesainActive && (row.desainByName || row.desainByRole)
-                              ? ('title="' + escExcelHtml_('Dicek oleh: ' + (row.desainByName || '-') + (row.desainByRole ? ' (' + row.desainByRole + ')' : '')) + '" ')
-                              : '';
-                            return '<button type="button" class="status-toggle-btn ' + (itemDesainActive ? ('active-desain ' + itmRoleCls) : '') + '" id="btnDesain_' + rowKey + '" ' +
-                              itmHover +
-                              'onclick="toggleItemDesainSent(this, \'' + ordId + '\', \'' + row.desainId + '\')">' +
-                              (itemDesainActive ? 'DESAIN OK' : 'DESAIN') +
-                            '</button>';
-                          })()
-                          : '') +
-                        '<button type="button" class="status-toggle-btn ' + (prog.sublim ? 'active-sublim' : '') + '" id="btnSublim_' + rowKey + '" ' +
-                          (perms.canSublim ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'sublim\', ' + row.itmIdx + ', \'' + rowKey + '\', ' + row.unitIdx + ')"' : lockAttr) + '>' +
-                          (prog.sublim ? 'SUBLIM OK' : 'SUBLIM') +
-                        '</button>' +
-                        '<button type="button" class="status-toggle-btn ' + (prog.qc ? 'active-qc' : '') + '" id="btnQc_' + rowKey + '" ' +
-                          (perms.canQc ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'qc\', ' + row.itmIdx + ', \'' + rowKey + '\', ' + row.unitIdx + ')"' : lockAttr) + '>' +
-                          (prog.qc ? 'QC OK' : 'QC') +
-                        '</button>' +
-                        '<button type="button" class="status-toggle-btn ' + (prog.packing ? 'active-kirim' : '') + '" id="btnPacking_' + rowKey + '" ' +
-                          (perms.canPacking ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'packing\', ' + row.itmIdx + ', \'' + rowKey + '\', ' + row.unitIdx + ')"' : lockAttr) + '>' +
-                          (prog.packing ? 'TERKIRIM' : 'KIRIM') +
-                        '</button>' +
-                      '</div>' +
+                    '<div class="floor-card-meta">' +
+                      (isOnlineOrd
+                        ? '<span class="floor-card-code" style="color:#dc2626;" title="' + escExcelHtml_(unitModelText) + '">' + escExcelHtml_(unitModelText) + '</span>'
+                        : '<span class="floor-card-code">' + escExcelHtml_(noOrder) + '</span>') +
+                      '<span class="floor-card-badge" style="background:' + (isReadyOrd ? '#dcfce7;color:#15803d;' : '#ede9fe;color:#7c3aed;') + 'font-weight:800;">' + (isReadyOrd ? '📦 READY #' : 'Baju #') + (rowIdx + 1) + '</span>' +
+                    '</div>' +
+                    '<div class="floor-card-cust">' + escExcelHtml_(namaPelanggan) + '</div>' +
+                    (isOnlineOrd && akunToko
+                      ? '<div style="font-size:12px;font-weight:800;color:#ef4444;margin:2px 0 4px;">Penerima: ' + escExcelHtml_(akunToko) + '</div>'
+                      : (!isOnlineOrd && akunToko ? '<div style="font-size:12px;font-weight:800;color:#4338ca;margin:2px 0 4px;">PO: ' + escExcelHtml_(akunToko) + '</div>' : '')) +
+                    (isOnlineOrd
+                      ? (noMarketplace ? '<div class="floor-card-desc" title="No. Pesanan: ' + escExcelHtml_(noMarketplace) + '">' + escExcelHtml_(noMarketplace) + '</div>' : '')
+                      : '<div class="floor-card-desc">' + escExcelHtml_(unitModelText) + (itm.materialKain ? ' • ' + escExcelHtml_(itm.materialKain) : '') + '</div>') +
+                    '<div class="floor-card-specs">' +
+                      '<span>Ukuran: <strong style="' + (isOnlineOrd ? 'color:#dc2626;font-size:14px;font-weight:800;' : '') + '">' + escExcelHtml_(sizeStr) + '</strong></span>' +
+                      '<span class="floor-card-qty-badge">1 Pcs</span>' +
+                    '</div>' +
+                    (grpDlMeta.badgeHtml ? '<div style="margin:-2px 0 8px;">' + grpDlMeta.badgeHtml + '</div>' : '') +
+                    (showNsBox && nsStr
+                      ? '<div class="nameset-highlight-box"><div class="nameset-label">NAMESET:</div><div class="nameset-val">' + escExcelHtml_(nsStr) + '</div></div>'
+                      : '') +
+                    (unitCat
+                      ? '<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:6px 8px;margin-bottom:8px;font-size:11px;color:#1e3a8a;"><strong style="font-size:10px;text-transform:uppercase;color:#1d4ed8;">Catatan Baju:</strong><br>' + escExcelHtml_(unitCat) + '</div>'
+                      : '') +
+                    '<div class="status-btn-strip"' + (showDesainItem ? ' style="grid-template-columns:repeat(4,1fr);"' : '') + '>' +
+                      (showDesainItem
+                        ? '<button type="button" class="status-toggle-btn ' + (itemDesainActive ? ('active-desain ' + itmRoleCls) : '') + '" id="btnDesain_' + rowKey + '" ' +
+                            itmHover +
+                            'onclick="toggleItemDesainSent(this, \'' + ordId + '\', \'' + row.desainId + '\')">' +
+                            (itemDesainActive ? 'DESAIN OK' : 'DESAIN') +
+                          '</button>'
+                        : '') +
+                      '<button type="button" class="status-toggle-btn ' + (prog.sublim ? 'active-sublim' : '') + '" id="btnSublim_' + rowKey + '" ' +
+                        (perms.canSublim ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'sublim\', ' + row.itmIdx + ', \'' + rowKey + '\', ' + row.unitIdx + ')"' : lockAttr) + '>' +
+                        (prog.sublim ? 'SUBLIM OK' : 'SUBLIM') +
+                      '</button>' +
+                      '<button type="button" class="status-toggle-btn ' + (prog.qc ? 'active-qc' : '') + '" id="btnQc_' + rowKey + '" ' +
+                        (perms.canQc ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'qc\', ' + row.itmIdx + ', \'' + rowKey + '\', ' + row.unitIdx + ')"' : lockAttr) + '>' +
+                        (prog.qc ? 'QC OK' : 'QC') +
+                      '</button>' +
+                      '<button type="button" class="status-toggle-btn ' + (prog.packing ? 'active-kirim' : '') + '" id="btnPacking_' + rowKey + '" ' +
+                        (perms.canPacking ? 'onclick="toggleItemProgressStage(\'' + ordId + '\', \'' + noOrder + '\', \'' + (itm.itemId || '') + '\', \'packing\', ' + row.itmIdx + ', \'' + rowKey + '\', ' + row.unitIdx + ')"' : lockAttr) + '>' +
+                        (prog.packing ? 'TERKIRIM' : 'KIRIM') +
+                      '</button>' +
+                    '</div>' +
+                    '<div class="status-btn-subtext">' +
+                      '<span>Tgl: ' + escExcelHtml_(tglOrder || '-') + '</span>' +
+                      '<span>' + unitStatusTxt + '</span>' +
                     '</div>' +
                   '</div>';
                 }).join('') +
