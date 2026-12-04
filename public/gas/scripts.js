@@ -10463,7 +10463,7 @@ function handleAbsenPulang() {
 // ============================================================================
 // 8. AUDIT TRAIL ACTIVITY LOG & SETTINGS
 // ============================================================================
-window.activityLogState = window.activityLogState || { page: 1, pageSize: 25, search: '' };
+window.activityLogState = window.activityLogState || { page: 1, pageSize: 25, search: '', modul: '' };
 
 function handleActivityLogSearch(q) {
   window.activityLogState.search = (q || '').trim();
@@ -10474,17 +10474,47 @@ function handleActivityLogSearch(q) {
   }, 250);
 }
 
+function handleActivityLogModul(modVal) {
+  window.activityLogState.modul = (modVal || '').trim();
+  window.activityLogState.page = 1;
+  fetchActivityLogsTable();
+}
+
+function resetActivityLogFilters() {
+  window.activityLogState.search = '';
+  window.activityLogState.modul = '';
+  window.activityLogState.page = 1;
+  var inp = document.getElementById('activityLogSearchInput');
+  var sel = document.getElementById('activityLogModulSelect');
+  if (inp) inp.value = '';
+  if (sel) sel.value = '';
+  fetchActivityLogsTable();
+}
+
 function loadActivityLogView(container) {
-  var st = window.activityLogState || { page: 1, pageSize: 25, search: '' };
+  var st = window.activityLogState || { page: 1, pageSize: 25, search: '', modul: '' };
+  var userRole = (appState && appState.user && appState.user.role) ? String(appState.user.role).toUpperCase() : '';
+  var isKpOnly = userRole === 'KEPALA_PRODUKSI';
+  var modulOptions = isKpOnly
+    ? ['Produksi', 'QC', 'Konveksi', 'Pengiriman', 'Inventory', 'Purchasing', 'Checklist Harian']
+    : ['Order', 'Produksi', 'QC', 'Konveksi', 'Pengiriman', 'Finance', 'Invoice', 'Inventory', 'Purchasing', 'Makloon', 'Checklist Harian', 'HRD', 'CRM', 'Users', 'Settings', 'Auth', 'Backup'];
+  var modulOptsHtml = '<option value="">Semua Modul</option>' + modulOptions.map(function(m) {
+    return '<option value="' + escExcelHtml_(m) + '"' + (st.modul === m ? ' selected' : '') + '>' + escExcelHtml_(m) + '</option>';
+  }).join('');
+
   container.innerHTML = 
     '<div class="content-card">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:10px;">' +
         '<div>' +
           '<h3 style="margin:0;">Audit Trail &amp; Log Aktivitas Sistem</h3>' +
-          '<small style="color:var(--text-muted);">Riwayat lengkap sistem dengan pagination server (ringan &amp; cepat)</small>' +
+          '<small style="color:var(--text-muted);">Pencarian global langsung ke seluruh riwayat database (No. Order / Resi / Pelanggan / Surat Jalan)</small>' +
         '</div>' +
-        '<div style="display:flex;gap:8px;align-items:center;">' +
-          '<input type="text" id="activityLogSearchInput" class="input-control search-input" style="min-width:220px;" value="' + String(st.search || '').replace(/"/g, '&quot;') + '" placeholder="🔍 Cari user / aktivitas / modul..." oninput="handleActivityLogSearch(this.value)">' +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
+          '<select id="activityLogModulSelect" class="input-control" style="min-width:155px;" onchange="handleActivityLogModul(this.value)">' +
+            modulOptsHtml +
+          '</select>' +
+          '<input type="text" id="activityLogSearchInput" class="input-control search-input" style="min-width:290px;" value="' + String(st.search || '').replace(/"/g, '&quot;') + '" placeholder="🔍 Cari No. Order / Resi / Pelanggan / User / Aktivitas..." oninput="handleActivityLogSearch(this.value)">' +
+          '<button type="button" class="btn btn-outline btn-sm" onclick="resetActivityLogFilters()" title="Reset pencarian &amp; filter modul">Reset</button>' +
         '</div>' +
       '</div>' +
       '<div class="table-responsive" id="activityLogBox">' +
@@ -10495,12 +10525,43 @@ function loadActivityLogView(container) {
   fetchActivityLogsTable();
 }
 
+function formatActivityDetailChangeHtml(lg) {
+  var sblm = String(lg && lg.nilaiSebelum ? lg.nilaiSebelum : '').trim();
+  var sdh = String(lg && lg.nilaiSesudah ? lg.nilaiSesudah : '').trim();
+  var hasSblm = sblm && sblm !== '-';
+  var hasSdh = sdh && sdh !== '-';
+  if (hasSblm && hasSdh) {
+    return '<span style="color:var(--text-muted);">' + escExcelHtml_(sblm) + '</span> <span style="color:#2563eb;font-weight:700;">→</span> <strong style="color:#0f172a;">' + escExcelHtml_(sdh) + '</strong>';
+  }
+  if (hasSdh) return '<strong style="color:#0f172a;">' + escExcelHtml_(sdh) + '</strong>';
+  if (hasSblm) return '<span style="color:var(--text-muted);">' + escExcelHtml_(sblm) + '</span>';
+  return '<span style="color:var(--text-muted);">-</span>';
+}
+
+function formatActivityRefOrderHtml(lg) {
+  var refId = String(lg && lg.dataTerkaitId ? lg.dataTerkaitId : '').trim();
+  var noOrd = String(lg && lg.nomorOrder ? lg.nomorOrder : '').trim();
+  var cust = String(lg && lg.namaPelanggan ? lg.namaPelanggan : '').trim();
+  if (noOrd) {
+    return '<div style="line-height:1.35;">' +
+      '<strong style="color:#1e3a8a;font-size:12px;">' + escExcelHtml_(noOrd) + '</strong>' +
+      (cust ? '<div style="font-size:11px;color:var(--text-muted);">' + escExcelHtml_(cust) + '</div>' : '') +
+      (refId && refId !== '-' && refId !== noOrd ? '<div style="font-size:10px;color:#94a3b8;font-family:monospace;">' + escExcelHtml_(refId) + '</div>' : '') +
+    '</div>';
+  }
+  if (refId && refId !== '-') {
+    return '<code style="font-size:11px;background:#f1f5f9;color:#334155;padding:2px 6px;border-radius:4px;">' + escExcelHtml_(refId) + '</code>';
+  }
+  return '<span style="color:var(--text-muted);">-</span>';
+}
+
 function fetchActivityLogsTable() {
-  var st = window.activityLogState || { page: 1, pageSize: 25, search: '' };
+  var st = window.activityLogState || { page: 1, pageSize: 25, search: '', modul: '' };
   return callBackend('apiGetActivityLogs', {
     page: st.page || 1,
     pageSize: normalizeArteesPageSize(st.pageSize),
-    search: st.search || ''
+    search: st.search || '',
+    modul: st.modul || ''
   }).then(function(res) {
     var box = document.getElementById('activityLogBox');
     if (!box) return;
@@ -10510,27 +10571,41 @@ function fetchActivityLogsTable() {
     window.activityLogState.page = pag.page;
     window.activityLogState.pageSize = pag.pageSize;
 
+    var filterInfoHtml = '';
+    if (st.search || st.modul) {
+      filterInfoHtml = '<div style="padding:8px 14px;background:#eff6ff;border-bottom:1px solid #dbeafe;font-size:12px;color:#1e40af;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">' +
+        '<span>🔎 Ditemukan <strong>' + Number(pag.totalItems || 0).toLocaleString('id-ID') + '</strong> baris log dari seluruh database' +
+          (st.modul ? ' • Modul: <strong>' + escExcelHtml_(st.modul) + '</strong>' : '') +
+          (st.search ? ' • Kata kunci: <strong>"' + escExcelHtml_(st.search) + '"</strong>' : '') +
+        '</span>' +
+      '</div>';
+    }
+
     if (logs.length === 0) {
-      box.innerHTML = '<p style="padding: 24px; color: var(--text-muted); text-align:center;">Tidak ada catatan aktivitas yang cocok.</p>';
+      box.innerHTML = filterInfoHtml + '<p style="padding: 24px; color: var(--text-muted); text-align:center;">Tidak ada catatan aktivitas yang cocok.</p>';
       return;
     }
 
-    var html = '<table class="data-table"><thead><tr>' +
+    var html = filterInfoHtml + '<table class="data-table"><thead><tr>' +
       '<th>Waktu</th>' +
       '<th>Pengguna</th>' +
       '<th>Aktivitas</th>' +
       '<th>Modul</th>' +
+      '<th>No. Order / Ref</th>' +
+      '<th>Detail Perubahan</th>' +
       '<th>Keterangan / Alasan</th>' +
       '</tr></thead><tbody>';
 
     for (var i = 0; i < logs.length; i++) {
       var lg = logs[i];
       html += '<tr>' +
-        '<td>' + lg.waktu + '</td>' +
-        '<td><strong>' + lg.username + '</strong></td>' +
-        '<td><span class="status-pill neutral">' + lg.aktivitas + '</span></td>' +
-        '<td>' + lg.modul + '</td>' +
-        '<td>' + lg.alasan + '</td>' +
+        '<td style="white-space:nowrap;">' + escExcelHtml_(lg.waktu || '-') + '</td>' +
+        '<td><strong>' + escExcelHtml_(lg.username || '-') + '</strong></td>' +
+        '<td><span class="status-pill neutral">' + escExcelHtml_(lg.aktivitas || '-') + '</span></td>' +
+        '<td>' + escExcelHtml_(lg.modul || '-') + '</td>' +
+        '<td>' + formatActivityRefOrderHtml(lg) + '</td>' +
+        '<td style="font-size:12px;">' + formatActivityDetailChangeHtml(lg) + '</td>' +
+        '<td>' + escExcelHtml_(lg.alasan || '-') + '</td>' +
       '</tr>';
     }
     html += '</tbody></table>' +

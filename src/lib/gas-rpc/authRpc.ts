@@ -420,25 +420,106 @@ export async function handleGetActivityLogs(limitOrOpts: unknown, token?: string
     return isKpOnly ? txt.replace(/Rp\s*[\d.,]+/gi, 'Rp [Rahasia]') : txt;
   };
 
-  const mapLogRow = (r: any) => ({
-    logId: r.id,
-    waktu: r.waktu,
-    userId: r.userId || '-',
-    username: r.username || '-',
-    aktivitas: r.aktivitas,
-    modul: r.modul,
-    dataTerkaitId: r.refId || '-',
-    nilaiSebelum: redactRp(r.nilaiSebelum),
-    nilaiSesudah: redactRp(r.nilaiSesudah),
-    alasan: redactRp(r.alasan),
-  });
+  type ActivityRowShape = {
+    id: string;
+    waktu: string;
+    userId: string | null;
+    username: string | null;
+    aktivitas: string;
+    modul: string;
+    refId: string | null;
+    nilaiSebelum: string | null;
+    nilaiSesudah: string | null;
+    alasan: string | null;
+  };
+  type OrderRefMeta = { id: string; nomorOrder: string; namaPelanggan: string; tipeOrder: string };
+
+  const mapLogRow = (r: ActivityRowShape, orderRefMap: Record<string, OrderRefMeta> = {}) => {
+    const refKey = String(r.refId || '').trim();
+    const ordMeta = refKey ? orderRefMap[refKey] : undefined;
+    return {
+      logId: r.id,
+      waktu: r.waktu,
+      userId: r.userId || '-',
+      username: r.username || '-',
+      aktivitas: r.aktivitas,
+      modul: r.modul,
+      dataTerkaitId: r.refId || '-',
+      nomorOrder: ordMeta?.nomorOrder || '',
+      namaPelanggan: ordMeta?.namaPelanggan || '',
+      tipeOrder: ordMeta?.tipeOrder || '',
+      nilaiSebelum: redactRp(r.nilaiSebelum),
+      nilaiSesudah: redactRp(r.nilaiSesudah),
+      alasan: redactRp(r.alasan),
+    };
+  };
+
+  const enrichOrderRefs = async (rows: ActivityRowShape[]): Promise<Record<string, OrderRefMeta>> => {
+    const refIds = Array.from(
+      new Set(rows.map((r) => String(r.refId || '').trim()).filter((v) => v && v !== '-'))
+    );
+    if (refIds.length === 0) return {};
+    const ords = await prisma.order.findMany({
+      where: {
+        OR: [
+          { id: { in: refIds } },
+          { nomorOrder: { in: refIds } },
+        ],
+      },
+      select: { id: true, nomorOrder: true, namaPelanggan: true, tipeOrder: true },
+    });
+    const map: Record<string, OrderRefMeta> = {};
+    for (const o of ords) {
+      map[o.id] = o;
+      if (o.nomorOrder) map[o.nomorOrder] = o;
+    }
+    return map;
+  };
 
   if (limitOrOpts && typeof limitOrOpts === 'object' && !Array.isArray(limitOrOpts)) {
-    const opts = limitOrOpts as { page?: unknown; pageSize?: unknown; search?: unknown };
+    const opts = limitOrOpts as { page?: unknown; pageSize?: unknown; search?: unknown; modul?: unknown };
     const allowedSizes = [10, 25, 50, 100];
     const parsedSize = Number(opts.pageSize) || 25;
     const pageSize = allowedSizes.includes(parsedSize) ? parsedSize : 25;
     const q = opts.search ? String(opts.search).trim() : '';
+    const modulFilter = opts.modul ? String(opts.modul).trim() : '';
+
+    if (isKpOnly && modulFilter && !prodModules.some((m) => m.toLowerCase() === modulFilter.toLowerCase())) {
+      return {
+        items: [],
+        pagination: { page: 1, pageSize, totalItems: 0, totalPages: 1 },
+      };
+    }
+
+    // Global relational lookup: allow tracking logs by Nomor Order / Resi / Nama Pelanggan / No. Surat Jalan
+    let extraRefs: string[] = [];
+    if (q.length >= 2) {
+      const matchedOrders = await prisma.order.findMany({
+        where: {
+          OR: [
+            { id: { contains: q, mode: 'insensitive' as const } },
+            { nomorOrder: { contains: q, mode: 'insensitive' as const } },
+            { namaPelanggan: { contains: q, mode: 'insensitive' as const } },
+          ],
+        },
+        select: { id: true, nomorOrder: true },
+        take: 150,
+      });
+      const matchedOrderIds = matchedOrders.map((o) => o.id);
+      const matchedOrderNums = matchedOrders.map((o) => o.nomorOrder).filter(Boolean);
+      let matchedSjNos: string[] = [];
+      if (matchedOrderIds.length > 0) {
+        const sjLinks = await prisma.konveksiKirim.findMany({
+          where: { orderId: { in: matchedOrderIds } },
+          select: { noSuratJalan: true },
+          distinct: ['noSuratJalan'],
+          take: 100,
+        });
+        matchedSjNos = sjLinks.map((k) => k.noSuratJalan).filter(Boolean);
+      }
+      extraRefs = Array.from(new Set([...matchedOrderIds, ...matchedOrderNums, ...matchedSjNos]));
+    }
+
     const searchWhere = q
       ? {
         OR: [
@@ -447,13 +528,19 @@ export async function handleGetActivityLogs(limitOrOpts: unknown, token?: string
           { modul: { contains: q, mode: 'insensitive' as const } },
           { alasan: { contains: q, mode: 'insensitive' as const } },
           { refId: { contains: q, mode: 'insensitive' as const } },
+          { nilaiSebelum: { contains: q, mode: 'insensitive' as const } },
+          { nilaiSesudah: { contains: q, mode: 'insensitive' as const } },
+          ...(extraRefs.length > 0 ? [{ refId: { in: extraRefs } }] : []),
         ],
       }
       : undefined;
-    const kpWhere = isKpOnly ? { modul: { in: prodModules } } : undefined;
-    const where = searchWhere && kpWhere
-      ? { AND: [kpWhere, searchWhere] }
-      : (kpWhere || searchWhere);
+
+    const filters = [
+      ...(isKpOnly ? [{ modul: { in: prodModules } }] : []),
+      ...(modulFilter ? [{ modul: { equals: modulFilter, mode: 'insensitive' as const } }] : []),
+      ...(searchWhere ? [searchWhere] : []),
+    ];
+    const where = filters.length > 1 ? { AND: filters } : filters[0];
 
     const totalItems = await prisma.activityLog.count({ where });
     const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
@@ -465,8 +552,9 @@ export async function handleGetActivityLogs(limitOrOpts: unknown, token?: string
       skip: (page - 1) * pageSize,
       take: pageSize,
     });
+    const orderRefMap = await enrichOrderRefs(rows);
     return {
-      items: rows.map(mapLogRow),
+      items: rows.map((r) => mapLogRow(r, orderRefMap)),
       pagination: { page, pageSize, totalItems, totalPages },
     };
   }
@@ -477,7 +565,8 @@ export async function handleGetActivityLogs(limitOrOpts: unknown, token?: string
     orderBy: { waktu: 'desc' },
     take: maxRows,
   });
-  return rows.map(mapLogRow);
+  const orderRefMap = await enrichOrderRefs(rows);
+  return rows.map((r) => mapLogRow(r, orderRefMap));
 }
 
 export async function handleGetDriveStatus(token?: string | null, cookieUser?: GasUser | null) {
