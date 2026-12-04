@@ -48,9 +48,18 @@ const ORDER_ITEM_LIGHT_SELECT = {
   catatanItem: true,
 } as const;
 
+function isWorksheetProductionSupervisor(role?: string): boolean {
+  return isOwnerRole(role) || isKepalaProduksiRole(role);
+}
+
 function assertStageRolePermission(user: GasUser, allowedRole: string, stageLabel: string) {
   const r = (user.role || '').toUpperCase();
-  if (isProductionSupervisorOrAdminRole(r)) return;
+  // Admin can operate PACKING (KIRIM) on Worksheet, while DESAIN/SUBLIM/QC/CUTTING are restricted to Owner, Kepala Produksi, and stage specialists
+  if (allowedRole === 'PACKING') {
+    if (isProductionSupervisorOrAdminRole(r)) return;
+  } else if (isWorksheetProductionSupervisor(r)) {
+    return;
+  }
   if (r !== allowedRole) {
     throw new Error(`Akses ditolak: Anda tidak berwenang mengubah status bagian ${stageLabel}.`);
   }
@@ -252,8 +261,8 @@ export function buildItemUnitStates(
 export async function handleToggleDesainSent(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   const r = (user.role || '').toUpperCase();
-  if (!isProductionSupervisorOrAdminRole(r) && r !== 'SUBLIM') {
-    throw new Error('Akses ditolak: Hanya Owner, Admin, Kepala Produksi, atau Operator Printing/Sublim yang dapat mengubah status desain.');
+  if (!isWorksheetProductionSupervisor(r) && r !== 'SUBLIM') {
+    throw new Error('Akses ditolak: Hanya Owner, Kepala Produksi, atau Operator Printing/Sublim yang dapat mengubah status desain.');
   }
   const orderId = String(payload?.orderId || '').trim();
   if (!orderId) throw new Error('Order ID tidak valid.');
@@ -358,7 +367,7 @@ export async function handleToggleDesainSent(payload: any, token?: string | null
 export async function handleToggleCuttingFlag(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   const r = (user.role || '').toUpperCase();
-  if (!isProductionSupervisorOrAdminRole(r) && !['CUTTING', 'SUBLIM', 'QC'].includes(r)) {
+  if (!isWorksheetProductionSupervisor(r) && !['CUTTING', 'SUBLIM', 'QC'].includes(r)) {
     throw new Error('Akses ditolak: Anda tidak berwenang mengubah status Cutting.');
   }
   const orderId = String(payload?.orderId || '').trim();
@@ -390,7 +399,7 @@ export async function handleToggleCuttingFlag(payload: any, token?: string | nul
 export async function handleToggleMakloonPartFlag(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   const r = (user.role || '').toUpperCase();
-  if (!isProductionSupervisorOrAdminRole(r) && !['SUBLIM', 'QC', 'CUTTING'].includes(r)) {
+  if (!isWorksheetProductionSupervisor(r) && !['SUBLIM', 'QC', 'CUTTING'].includes(r)) {
     throw new Error('Akses ditolak: Anda tidak berwenang mengubah penanda komponen Makloon.');
   }
   const orderId = String(payload?.orderId || '').trim();

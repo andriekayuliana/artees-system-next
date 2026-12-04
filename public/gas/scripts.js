@@ -642,6 +642,7 @@ function getStagePermissions() {
   var isOwner = (r === 'OWNER' || r === 'SUPERADMIN');
   var isAdminOrOwner = (isOwner || r === 'ADMIN' || r === 'ADMIN_OPERASIONAL' || r === 'ADMIN_ORDER' || r === 'OPERASIONAL');
   var isKepalaProduksi = (r === 'KEPALA_PRODUKSI' || r === 'HEAD_OF_PRODUCTION' || r === 'KADIV_PRODUKSI' || r === 'PRODUCTION_LEAD');
+  var isStageSupervisor = isOwner || isKepalaProduksi;
   var isProdSupervisor = isAdminOrOwner || isKepalaProduksi;
   return {
     isOwner: isOwner,
@@ -649,9 +650,10 @@ function getStagePermissions() {
     canSeeFinance: isAdminOrOwner,
     canManageReject: isProdSupervisor,
     canEditInventoryMutasi: isOwner || isKepalaProduksi,
-    canCutting: isProdSupervisor || r === 'CUTTING' || r === 'OPERATOR_CUTTING',
-    canSublim: isProdSupervisor || r === 'SUBLIM' || r === 'OPERATOR_SUBLIM',
-    canQc: isProdSupervisor || r === 'QC' || r === 'PETUGAS_QC' || r === 'PRESS',
+    canDesain: isStageSupervisor || r === 'SUBLIM' || r === 'OPERATOR_SUBLIM',
+    canCutting: isStageSupervisor || r === 'CUTTING' || r === 'OPERATOR_CUTTING',
+    canSublim: isStageSupervisor || r === 'SUBLIM' || r === 'OPERATOR_SUBLIM',
+    canQc: isStageSupervisor || r === 'QC' || r === 'PETUGAS_QC' || r === 'PRESS',
     canPacking: isProdSupervisor || r === 'PACKING' || r === 'PETUGAS_PACKING' || r === 'PENGIRIMAN'
   };
 }
@@ -4468,7 +4470,7 @@ function renderFloorCardsGrid(orders) {
               '</button>' +
             '</div>';
           }
-          var canSeeDesain = (ord.tipeOrder !== 'Offline') && perms.canSublim;
+          var canSeeDesain = (ord.tipeOrder !== 'Offline') && (perms.canDesain || perms.canSublim || perms.canQc || perms.canPacking);
           var desainActive = !!ord.desainSent;
           var desainRoleCls = desainActive ? getDesainRoleClass_(ord.desainByRole) : '';
           var desainHoverTitle = desainActive && (ord.desainByName || ord.desainByRole)
@@ -4481,7 +4483,7 @@ function renderFloorCardsGrid(orders) {
             (canSeeDesain ?
               '<button class="status-toggle-btn ' + (desainActive ? ('active-desain ' + desainRoleCls) : '') + '" id="btnFloorDesain_' + (ord.nomorOrder || ord.orderId) + '" ' +
                 (desainHoverTitle && !isLockedBySJ ? ('title="' + escExcelHtml_(desainHoverTitle) + '" ') : '') +
-                (isLockedBySJ ? sjLockAttr : 'onclick="handleFloorToggleDesain(this, \'' + ord.orderId + '\', \'' + ord.nomorOrder + '\')"') + '>' +
+                (isLockedBySJ ? sjLockAttr : (perms.canDesain ? 'onclick="handleFloorToggleDesain(this, \'' + ord.orderId + '\', \'' + ord.nomorOrder + '\')"' : lockAttr)) + '>' +
                 (desainActive ? 'DESAIN OK' : 'DESAIN') +
               '</button>'
               : '') +
@@ -10648,7 +10650,7 @@ function loadSettingsView(container) {
         '<div style="font-size:12px;font-weight:800;color:#0f172a;margin-bottom:8px;">🛡️ Ringkasan Hak Akses Tiap Role</div>' +
         '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;font-size:11px;">' +
           '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>OWNER:</strong> Akses penuh + HPP Rahasia + Laba + Password &amp; Pengaturan</div>' +
-          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>ADMIN / ADMIN_ORDER:</strong> Order, Customer, Invoice, Keuangan (+ Pembayaran PO Supplier), HRD &amp; Cutting (tanpa Stok Gudang/PO Fisik &amp; HPP)</div>' +
+          '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>ADMIN / ADMIN_ORDER:</strong> Order, Customer, Invoice, Surat Jalan Konveksi, Keuangan (+ Pembayaran PO Supplier), HRD, Cutting Kain &amp; Lembar Kerja (Hanya tombol KIRIM)</div>' +
           '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>KEPALA_PRODUKSI:</strong> Dashboard Produksi, Checklist Harian SOP, Order (tanpa harga), Lembar Kerja Full, Surat Jalan Fisik, Cutting, Stok &amp; PO Restock (tanpa harga), Reject &amp; Log Produksi</div>' +
           '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>SUBLIM:</strong> Lembar Kerja Produksi (Status Desain &amp; Sublim ON/OFF)</div>' +
           '<div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);"><strong>CUTTING:</strong> Cutting Bahan &amp; Stok Kain (Kg)</div>' +
@@ -12979,7 +12981,7 @@ function renderOrderDetailContent(res) {
                   var sizeStr = (row.ns && row.ns.ukuran) ? row.ns.ukuran : ((itm.sizeBreakdown && itm.sizeBreakdown.ukuran) ? itm.sizeBreakdown.ukuran : (itm.ukuran || 'L (Dewasa)'));
                   var prog = row.prog || { sublim: false, qc: false, packing: false };
                   var rowKey = row.rowKey;
-                  var showDesainItem = (tipeOrder !== 'Offline') && perms.canSublim;
+                  var showDesainItem = (tipeOrder !== 'Offline') && (perms.canDesain || perms.canSublim || perms.canQc || perms.canPacking);
                   var itemDesainActive = !!row.desainSent;
                   var itmRoleCls = itemDesainActive ? getDesainRoleClass_(row.desainByRole) : '';
                   var itmHover = itemDesainActive && (row.desainByName || row.desainByRole)
@@ -13024,7 +13026,7 @@ function renderOrderDetailContent(res) {
                       (showDesainItem
                         ? '<button type="button" class="status-toggle-btn ' + (itemDesainActive ? ('active-desain ' + itmRoleCls) : '') + '" id="btnDesain_' + rowKey + '" ' +
                             itmHover +
-                            'onclick="toggleItemDesainSent(this, \'' + ordId + '\', \'' + row.desainId + '\')">' +
+                            (perms.canDesain ? 'onclick="toggleItemDesainSent(this, \'' + ordId + '\', \'' + row.desainId + '\')"' : lockAttr) + '>' +
                             (itemDesainActive ? 'DESAIN OK' : 'DESAIN') +
                           '</button>'
                         : '') +
@@ -13294,8 +13296,8 @@ function applyDesainBtnVisual_(btn, isActive, roleKey, actorName) {
 }
 
 function handleFloorToggleDesain(btn, orderId, nomorOrder) {
-  if (!getStagePermissions().canSublim) {
-    showToast('Akses ditolak: Hanya Owner, Admin, atau Operator Printing/Sublim yang dapat menandai desain.', 'error');
+  if (!getStagePermissions().canDesain) {
+    showToast('Akses ditolak: Hanya Owner, Kepala Produksi, atau Operator Printing/Sublim yang dapat menandai desain.', 'error');
     return;
   }
   var ord = (window.rawFloorOrders || []).find(function(x) {
@@ -13365,7 +13367,8 @@ function toggleItemProgressStage(orderId, noOrder, itemId, stage, itemIdx, rowKe
   }[stage];
   if (!stageCfg) return;
   if (!stageCfg.allowed) {
-    showToast('Akses ditolak: Hanya Owner, Admin, atau ' + stageCfg.errRole + ' yang dapat mengubah tahap ini.', 'error');
+    var allowedOwners = stage === 'packing' ? 'Owner, Admin, Kepala Produksi, atau ' : 'Owner, Kepala Produksi, atau ';
+    showToast('Akses ditolak: Hanya ' + allowedOwners + stageCfg.errRole + ' yang dapat mengubah tahap ini.', 'error');
     return;
   }
 
@@ -13455,8 +13458,8 @@ function toggleItemProgressStage(orderId, noOrder, itemId, stage, itemIdx, rowKe
 }
 
 function toggleItemDesainSent(btn, orderId, itemId) {
-  if (!getStagePermissions().canSublim) {
-    showToast('Akses ditolak: Hanya Owner, Admin, atau Operator Printing/Sublim yang dapat menandai desain.', 'error');
+  if (!getStagePermissions().canDesain) {
+    showToast('Akses ditolak: Hanya Owner, Kepala Produksi, atau Operator Printing/Sublim yang dapat menandai desain.', 'error');
     return;
   }
   if (btn.disabled) return;
@@ -13558,7 +13561,7 @@ function handleToggleMakloonPart(btn, orderId, stage, partName) {
 function handleFloorToggleCutting(btn, orderId, nomorOrder) {
   var perms = getStagePermissions();
   if (!perms.canCutting && !perms.canSublim && !perms.canQc) {
-    showToast('Akses ditolak: Khusus Operator Produksi / Admin / Owner.', 'error');
+    showToast('Akses ditolak: Khusus Operator Produksi / Kepala Produksi / Owner.', 'error');
     return;
   }
   var isCurrentlyActive = btn.classList.contains('active-cutting');
@@ -13597,7 +13600,7 @@ function handleFloorToggleCutting(btn, orderId, nomorOrder) {
 
 function handleFloorToggleSublim(btn, orderId, nomorOrder) {
   if (!getStagePermissions().canSublim) {
-    showToast('Akses ditolak: Khusus Operator Sublim / Admin / Owner.', 'error');
+    showToast('Akses ditolak: Khusus Operator Sublim / Kepala Produksi / Owner.', 'error');
     return;
   }
   var ordCheckSub = (window.rawFloorOrders || []).find(function(x) {
@@ -13654,7 +13657,7 @@ function handleFloorToggleSublim(btn, orderId, nomorOrder) {
 
 function handleFloorToggleQC(btn, orderId, totalPcs, nomorOrder) {
   if (!getStagePermissions().canQc) {
-    showToast('Akses ditolak: Khusus Petugas QC / Admin / Owner.', 'error');
+    showToast('Akses ditolak: Khusus Petugas QC / Kepala Produksi / Owner.', 'error');
     return;
   }
   var ordCheckQc = (window.rawFloorOrders || []).find(function(x) {
