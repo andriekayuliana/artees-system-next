@@ -2835,11 +2835,12 @@ function renderMakloonSJItemRows() {
   if (!box) return;
   var rows = window.currentMakloonSJItems || [];
   box.innerHTML = rows.map(function(r, idx) {
-    return '<div style="display:grid;grid-template-columns:1fr 1.1fr 1fr 75px 1.2fr 30px;gap:6px;align-items:center;margin-bottom:6px;background:#f8fafc;padding:6px;border-radius:8px;border:1px solid var(--border-color);">' +
+    return '<div style="display:grid;grid-template-columns:1.35fr 1fr 0.9fr 68px 1.1fr 30px;gap:6px;align-items:center;margin-bottom:6px;background:#f8fafc;padding:6px;border-radius:8px;border:1px solid var(--border-color);">' +
       '<select class="select-control" style="font-size:11px;padding:4px;" onchange="window.currentMakloonSJItems[' + idx + '].jenisItem=this.value">' +
         '<option value="Setelan"' + (r.jenisItem === 'Setelan' ? ' selected' : '') + '>Setelan</option>' +
         '<option value="Atasan Saja"' + (r.jenisItem === 'Atasan Saja' ? ' selected' : '') + '>Atasan Saja</option>' +
         '<option value="Celana Saja"' + (r.jenisItem === 'Celana Saja' ? ' selected' : '') + '>Celana Saja</option>' +
+        '<option value="Aplikasi (Pecah Pola)"' + (r.jenisItem === 'Aplikasi (Pecah Pola)' ? ' selected' : '') + '>Aplikasi (Pecah Pola)</option>' +
       '</select>' +
       '<input type="text" class="input-control" style="font-size:11px;padding:4px;" value="' + String(r.bahan || '').replace(/"/g, '&quot;') + '" placeholder="Bahan" oninput="window.currentMakloonSJItems[' + idx + '].bahan=this.value">' +
       '<input type="text" class="input-control" style="font-size:11px;padding:4px;" value="' + String(r.ukuran || '').replace(/"/g, '&quot;') + '" placeholder="Size" oninput="window.currentMakloonSJItems[' + idx + '].ukuran=this.value">' +
@@ -11782,6 +11783,7 @@ function renderOrderItemsList() {
                     '<option value="Setelan"' + ((!it.namaModel || it.namaModel === 'Setelan' || it.namaModel === 'Setelan Makloon') ? ' selected' : '') + '>Setelan</option>' +
                     '<option value="Atasan Saja"' + (it.namaModel === 'Atasan Saja' ? ' selected' : '') + '>Atasan Saja</option>' +
                     '<option value="Celana Saja"' + (it.namaModel === 'Celana Saja' ? ' selected' : '') + '>Celana Saja</option>' +
+                    '<option value="Aplikasi (Pecah Pola)"' + (it.namaModel === 'Aplikasi (Pecah Pola)' ? ' selected' : '') + '>Aplikasi (Pecah Pola)</option>' +
                   '</select>' +
                 '</div>' +
                 '<div>' +
