@@ -564,7 +564,7 @@ function filterNavByRole(role) {
   var initialTab = 'dashboard';
 
   if (isOwner) {
-    allowedTabs = ['dashboard', 'productionDashboard', 'dailyChecklist', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing', 'finance', 'invoices', 'hpp', 'hrd', 'rejectReport', 'report', 'activityLog', 'settings'];
+    allowedTabs = ['dashboard', 'productionDashboard', 'dailyChecklist', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing', 'finance', 'invoices', 'hpp', 'roasCalculator', 'hrd', 'rejectReport', 'report', 'activityLog', 'settings'];
     initialTab = 'dashboard';
   } else if (isAdmin) {
     // Admin Operasional & Finance: Fokus Order, Customer, Stok & Inventaris (ATK/front-end), Purchasing & PO (lengkap dengan harga), Keuangan, Invoice, HRD & Cutting (tanpa HPP Rahasia)
@@ -610,7 +610,7 @@ function filterNavByRole(role) {
       item.style.display = 'flex';
       if (['dashboard', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist'].indexOf(tab) !== -1) visibleBySection.secMenuUtama++;
       if (['productionDashboard', 'dailyChecklist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing'].indexOf(tab) !== -1) visibleBySection.secProduksi++;
-      if (['finance', 'invoices', 'hpp', 'hrd'].indexOf(tab) !== -1) visibleBySection.secKeuangan++;
+      if (['finance', 'invoices', 'hpp', 'roasCalculator', 'hrd'].indexOf(tab) !== -1) visibleBySection.secKeuangan++;
       if (['rejectReport', 'report', 'activityLog', 'settings'].indexOf(tab) !== -1) visibleBySection.secLaporan++;
     } else {
       item.style.display = 'none';
@@ -678,6 +678,7 @@ var TAB_ROUTE_MAP = {
   finance: '/finance',
   invoices: '/invoices',
   hpp: '/hpp',
+  roasCalculator: '/kalkulator-roas',
   hrd: '/hrd',
   rejectReport: '/reject',
   report: '/report',
@@ -782,6 +783,7 @@ function switchTab(tabId, opts) {
     'finance': 'Keuangan, Arus Kas & Piutang',
     'invoices': 'Pusat Invoice & Tagihan Terpadu',
     'hpp': 'Konfigurasi HPP Rahasia Produk',
+    'roasCalculator': 'Kalkulator ROAS Shopee & ROI TikTok (Owner)',
     'hrd': 'HRD, Presensi & Penggajian Karyawan',
     'rejectReport': 'Laporan Reject & Kerugian Produksi',
     'report': 'Laporan Bisnis & Rekapitulasi',
@@ -859,6 +861,9 @@ function renderActiveView(tabId) {
       break;
     case 'hpp':
       loadHPPView(container);
+      break;
+    case 'roasCalculator':
+      loadRoasCalculatorView(container);
       break;
     case 'hrd':
       loadHRDView(container);
@@ -22753,6 +22758,840 @@ function saveDailyChecklistTemplatesSubmit() {
     closeModal();
     loadDailyChecklistView(document.getElementById('viewContainer'), window.dailyChecklistTargetDate);
   });
+}
+
+// ============================================================================
+// KALKULATOR ROAS SHOPEE & ROI TIKTOK (OWNER-ONLY, 100% STANDALONE CLIENT ENGINE)
+// ============================================================================
+var ROAS_FEE_SCHEMA = {
+  shopee: [
+    { key: 'komisiPlatformPct', label: 'Komisi Platform (Pakaian Olahraga)', unit: 'pct', defVal: 9.0, hint: 'Tarif kategori Olahraga & Outdoor (~8,25%-10%)' },
+    { key: 'gratisOngkirPct', label: 'Gratis Ongkir Xtra', unit: 'pct', defVal: 5.5, hint: 'Program Gratis Ongkir Xtra Seller Centre' },
+    { key: 'promoXtraPct', label: 'Promo Xtra / Xtra Plus', unit: 'pct', defVal: 4.5, hint: 'Isi 0 jika toko tidak ikut Promo Xtra' },
+    { key: 'afiliasiPct', label: 'Biaya Affiliasi', unit: 'pct', defVal: 0.0, hint: 'Isi sesuai komisi affiliate aktual' },
+    { key: 'pphPct', label: 'Pajak PPh', unit: 'pct', defVal: 0.5, hint: 'PPh final UMKM / pajak marketplace bila berlaku' },
+    { key: 'preOrderPct', label: 'Pre Order', unit: 'pct', defVal: 0.0, hint: 'Isi ~3% jika produk diset Pre-Order non-custom' },
+    { key: 'biayaProsesRp', label: 'Biaya Proses Pesanan', unit: 'rp', defVal: 1250, hint: 'Biaya tetap Rp 1.250 per pesanan selesai' }
+  ],
+  tiktok: [
+    { key: 'komisiPlatformPct', label: 'Komisi Platform (Olahraga & Outdoor)', unit: 'pct', defVal: 6.5, hint: 'Tarif komisi platform sesuai akun TikTok Shop' },
+    { key: 'komisiDinamisPct', label: 'Komisi Dinamis (Olahraga)', unit: 'pct', defVal: 6.5, hint: 'Resmi kategori Olahraga 6,5% (vs Fesyen 8%)' },
+    { key: 'afiliasiPct', label: 'Biaya Affiliasi Kreator', unit: 'pct', defVal: 0.0, hint: 'Isi sesuai komisi affiliate aktual' },
+    { key: 'pphTokoPct', label: 'Affiliasi Toko / Pajak PPh', unit: 'pct', defVal: 0.5, hint: 'Sesuaikan dengan rincian Seller Center' },
+    { key: 'growthXtraPct', label: 'Growth Xtra Program', unit: 'pct', defVal: 0.0, hint: 'Isi jika mengikuti program Growth Xtra' },
+    { key: 'logistikRp', label: 'Biaya Layanan Logistik / Ongkir', unit: 'rp', defVal: 0, hint: 'Input nominal aktual bila ada tambahan logistik' },
+    { key: 'biayaProsesRp', label: 'Biaya Proses Pesanan', unit: 'rp', defVal: 1250, hint: 'Biaya tetap Rp 1.250 per transaksi berhasil' }
+  ]
+};
+
+function createDefaultRoasState_() {
+  var buildPlatformState = function(plat) {
+    var fees = {};
+    (ROAS_FEE_SCHEMA[plat] || []).forEach(function(row) {
+      fees[row.key] = row.defVal;
+    });
+    return {
+      hpp: 25000,
+      biayaPacking: 0,
+      hargaJual: 49000,
+      diskonPenjual: 0,
+      voucherPenjual: 0,
+      targetProfitPct: 15,
+      useAdPpn: true,
+      adPpnPct: 11,
+      returPct: 0,
+      actualRoas: 6,
+      simQty: 100,
+      fees: fees
+    };
+  };
+  return {
+    activeTab: 'shopee',
+    shopee: buildPlatformState('shopee'),
+    tiktok: buildPlatformState('tiktok'),
+    reverse: {
+      platform: 'shopee',
+      hpp: 25000,
+      biayaPacking: 1500,
+      adminPct: 19.5,
+      fixedRp: 1250,
+      targetProfitPct: 20,
+      estRoas: 7.0,
+      useAdPpn: true,
+      adPpnPct: 11,
+      returPct: 0,
+      displayDiskonPct: 0,
+      voucherTokoRp: 0
+    }
+  };
+}
+
+function getRoasCalcState_() {
+  if (!window.__roasCalcState) {
+    window.__roasCalcState = createDefaultRoasState_();
+  }
+  return window.__roasCalcState;
+}
+
+function roasNum_(v) {
+  var n = parseFloat(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function fmtRoasRp_(n) {
+  var v = Number(n);
+  if (!Number.isFinite(v)) v = 0;
+  var neg = v < 0;
+  var absRounded = Math.round(Math.abs(v));
+  return (neg ? '-Rp ' : 'Rp ') + absRounded.toLocaleString('id-ID');
+}
+
+function fmtRoasPct_(n, dec) {
+  var v = Number(n);
+  if (!Number.isFinite(v)) v = 0;
+  return v.toFixed(dec !== undefined ? dec : 1).replace('.', ',') + '%';
+}
+
+function fmtRoasX_(n) {
+  var v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return '-';
+  return v.toFixed(2).replace('.', ',') + 'x';
+}
+
+function computeRoasPlatformMetrics_(plat, pst) {
+  var schema = ROAS_FEE_SCHEMA[plat] || [];
+  var hpp = Math.max(0, roasNum_(pst.hpp));
+  var biayaPacking = Math.max(0, roasNum_(pst.biayaPacking));
+  var modalTotal = hpp + biayaPacking;
+  var hargaJual = Math.max(0, roasNum_(pst.hargaJual));
+  var diskon = Math.max(0, roasNum_(pst.diskonPenjual));
+  var voucher = Math.max(0, roasNum_(pst.voucherPenjual));
+  var netPrice = Math.max(0, hargaJual - diskon - voucher);
+
+  var feeBreakdown = [];
+  var totalBiayaAdmin = 0;
+  var totalFeePct = 0;
+  var totalFixedRp = 0;
+
+  for (var i = 0; i < schema.length; i++) {
+    var def = schema[i];
+    var rawInput = Math.max(0, roasNum_(pst.fees ? pst.fees[def.key] : def.defVal));
+    var nominalRp = def.unit === 'pct' ? (netPrice * (rawInput / 100)) : rawInput;
+    if (def.unit === 'pct') totalFeePct += rawInput;
+    else totalFixedRp += rawInput;
+    totalBiayaAdmin += nominalRp;
+    feeBreakdown.push({
+      key: def.key,
+      label: def.label,
+      unit: def.unit,
+      inputVal: rawInput,
+      nominalRp: nominalRp,
+      hint: def.hint
+    });
+  }
+
+  var modalPlusBiaya = modalTotal + totalBiayaAdmin;
+  var profitKotor = netPrice - modalTotal;
+  var profitBersih = netPrice - modalTotal - totalBiayaAdmin;
+  var marginProfitPct = netPrice > 0 ? (profitBersih / netPrice) * 100 : 0;
+  var roiModalPct = modalPlusBiaya > 0 ? (profitBersih / modalPlusBiaya) * 100 : 0;
+
+  var targetProfitPct = Math.max(0, roasNum_(pst.targetProfitPct));
+  var targetProfitRp = netPrice * (targetProfitPct / 100);
+  var targetHeadroom = profitBersih - targetProfitRp;
+  var targetPossible = netPrice > 0 && targetHeadroom > 0;
+
+  var roasBepBase = (netPrice > 0 && profitBersih > 0) ? (netPrice / profitBersih) : 0;
+  var roasTargetBase = targetPossible ? (netPrice / targetHeadroom) : 0;
+
+  var useAdPpn = !!pst.useAdPpn;
+  var adPpnPct = useAdPpn ? Math.max(0, roasNum_(pst.adPpnPct)) : 0;
+  var ppnMult = 1 + (adPpnPct / 100);
+  var returPct = Math.min(95, Math.max(0, roasNum_(pst.returPct)));
+  var returFactor = Math.max(0.05, 1 - (returPct / 100));
+  var safeMult = ppnMult / returFactor;
+
+  var roasBepSafe = roasBepBase > 0 ? (roasBepBase * safeMult) : 0;
+  var roasTargetSafe = roasTargetBase > 0 ? (roasTargetBase * safeMult) : 0;
+
+  var maxCpaBepRp = profitBersih > 0 ? (profitBersih / safeMult) : 0;
+  var maxCpaTargetRp = targetPossible ? (targetHeadroom / safeMult) : 0;
+  var maxAcosBepPct = roasBepSafe > 0 ? (100 / roasBepSafe) : 0;
+  var maxAcosTargetPct = roasTargetSafe > 0 ? (100 / roasTargetSafe) : 0;
+
+  var actualRoas = Math.max(0, roasNum_(pst.actualRoas));
+  var simQty = Math.max(1, Math.round(roasNum_(pst.simQty) || 1));
+  var simAdRawPerRecorded = actualRoas > 0 ? (netPrice / actualRoas) : 0;
+  var simAdRealPerRealized = (actualRoas > 0 && netPrice > 0) ? (simAdRawPerRecorded * safeMult) : 0;
+  var simNetProfitPerRealized = profitBersih - simAdRealPerRealized;
+  var simRealizedQty = simQty * returFactor;
+  var simTotalOmzet = netPrice * simRealizedQty;
+  var simTotalAdReal = simAdRawPerRecorded * ppnMult * simQty;
+  var simTotalModal = modalTotal * simRealizedQty;
+  var simTotalAdmin = totalBiayaAdmin * simRealizedQty;
+  var simTotalNetProfit = simNetProfitPerRealized * simRealizedQty;
+  var simNetMarginPct = netPrice > 0 ? (simNetProfitPerRealized / netPrice) * 100 : 0;
+
+  var simStatus = 'IDLE';
+  if (actualRoas > 0 && netPrice > 0) {
+    if (simNetProfitPerRealized < -0.5) simStatus = 'BONCOS';
+    else if (targetPossible && actualRoas < roasTargetSafe - 0.005) simStatus = 'THIN';
+    else if (simNetProfitPerRealized >= 0) simStatus = 'HEALTHY';
+  }
+
+  var matrix = [5, 10, 15, 20, 25].map(function(tPct) {
+    var tRp = netPrice * (tPct / 100);
+    var hr = profitBersih - tRp;
+    var ok = netPrice > 0 && hr > 0;
+    var rBase = ok ? (netPrice / hr) : 0;
+    var rSafe = rBase * safeMult;
+    return {
+      targetPct: tPct,
+      possible: ok,
+      roasBase: rBase,
+      roasSafe: rSafe,
+      maxCpaRp: ok ? (hr / safeMult) : 0,
+      maxAcosPct: rSafe > 0 ? (100 / rSafe) : 0
+    };
+  });
+
+  return {
+    hpp: hpp,
+    biayaPacking: biayaPacking,
+    modalTotal: modalTotal,
+    hargaJual: hargaJual,
+    diskon: diskon,
+    voucher: voucher,
+    netPrice: netPrice,
+    feeBreakdown: feeBreakdown,
+    totalFeePct: totalFeePct,
+    totalFixedRp: totalFixedRp,
+    totalBiayaAdmin: totalBiayaAdmin,
+    modalPlusBiaya: modalPlusBiaya,
+    profitKotor: profitKotor,
+    profitBersih: profitBersih,
+    marginProfitPct: marginProfitPct,
+    roiModalPct: roiModalPct,
+    targetProfitPct: targetProfitPct,
+    targetProfitRp: targetProfitRp,
+    targetHeadroom: targetHeadroom,
+    targetPossible: targetPossible,
+    roasBepBase: roasBepBase,
+    roasTargetBase: roasTargetBase,
+    ppnMult: ppnMult,
+    adPpnPct: adPpnPct,
+    returPct: returPct,
+    returFactor: returFactor,
+    safeMult: safeMult,
+    roasBepSafe: roasBepSafe,
+    roasTargetSafe: roasTargetSafe,
+    maxCpaBepRp: maxCpaBepRp,
+    maxCpaTargetRp: maxCpaTargetRp,
+    maxAcosBepPct: maxAcosBepPct,
+    maxAcosTargetPct: maxAcosTargetPct,
+    actualRoas: actualRoas,
+    simQty: simQty,
+    simAdRealPerRealized: simAdRealPerRealized,
+    simNetProfitPerRealized: simNetProfitPerRealized,
+    simRealizedQty: simRealizedQty,
+    simTotalOmzet: simTotalOmzet,
+    simTotalAdReal: simTotalAdReal,
+    simTotalModal: simTotalModal,
+    simTotalAdmin: simTotalAdmin,
+    simTotalNetProfit: simTotalNetProfit,
+    simNetMarginPct: simNetMarginPct,
+    simStatus: simStatus,
+    matrix: matrix
+  };
+}
+
+function computeRoasReversePrice_(rev) {
+  var modalTotal = Math.max(0, roasNum_(rev.hpp)) + Math.max(0, roasNum_(rev.biayaPacking));
+  var fixedRp = Math.max(0, roasNum_(rev.fixedRp));
+  var adminRate = Math.max(0, roasNum_(rev.adminPct)) / 100;
+  var targetRate = Math.max(0, roasNum_(rev.targetProfitPct)) / 100;
+  var estRoas = Math.max(0, roasNum_(rev.estRoas));
+  var ppnMult = rev.useAdPpn ? (1 + Math.max(0, roasNum_(rev.adPpnPct)) / 100) : 1;
+  var returPct = Math.min(95, Math.max(0, roasNum_(rev.returPct)));
+  var returFactor = Math.max(0.05, 1 - (returPct / 100));
+  var safeMult = ppnMult / returFactor;
+  var adRate = estRoas > 0 ? (safeMult / estRoas) : 0;
+  var denom = 1 - adminRate - targetRate - adRate;
+  var possible = denom > 0.0001 && estRoas > 0;
+  var minNetPrice = possible ? Math.ceil((modalTotal + fixedRp) / denom) : 0;
+  var dispDiskon = Math.min(90, Math.max(0, roasNum_(rev.displayDiskonPct))) / 100;
+  var voucherRp = Math.max(0, roasNum_(rev.voucherTokoRp));
+  var suggestedDisplayPrice = possible ? Math.ceil((minNetPrice + voucherRp) / Math.max(0.05, 1 - dispDiskon)) : 0;
+  var estProfitPerPcs = possible ? (minNetPrice * targetRate) : 0;
+  var estAdminPerPcs = possible ? ((minNetPrice * adminRate) + fixedRp) : 0;
+  var estAdPerPcs = possible ? (minNetPrice * adRate) : 0;
+  return {
+    modalTotal: modalTotal,
+    fixedRp: fixedRp,
+    adminRatePct: adminRate * 100,
+    targetRatePct: targetRate * 100,
+    adRatePct: adRate * 100,
+    denomPct: denom * 100,
+    possible: possible,
+    minNetPrice: minNetPrice,
+    suggestedDisplayPrice: suggestedDisplayPrice,
+    estProfitPerPcs: estProfitPerPcs,
+    estAdminPerPcs: estAdminPerPcs,
+    estAdPerPcs: estAdPerPcs
+  };
+}
+
+function getRoasSvgIcon_(kind) {
+  var icons = {
+    calc: '<svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM7 7h10v3H7V7zm2 10H7v-2h2v2zm0-3H7v-2h2v2zm4 3h-2v-2h2v2zm0-3h-2v-2h2v2zm4 3h-2v-5h2v5z"/></svg>',
+    shopee: '<svg width="15" height="15" fill="currentColor" viewBox="0 0 24 24"><path d="M18 6h-2c0-2.21-1.79-4-4-4S8 3.79 8 6H6c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-6-2c1.1 0 2 .9 2 2h-4c0-1.1.9-2 2-2zm6 16H6V8h2v2c0 .55.45 1 1 1s1-.45 1-1V8h4v2c0 .55.45 1 1 1s1-.45 1-1V8h2v12z"/></svg>',
+    tiktok: '<svg width="15" height="15" fill="currentColor" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>',
+    target: '<svg width="15" height="15" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6-2.69-6-6-6zm0 10c-2.21 0-4-1.79-4-4s1.79-4 4-4 4 1.79 4 4-1.79 4-4 4zm0-6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>',
+    book: '<svg width="15" height="15" fill="currentColor" viewBox="0 0 24 24"><path d="M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 4h5v8l-2.5-1.5L6 12V4z"/></svg>',
+    reset: '<svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>'
+  };
+  return icons[kind] || '';
+}
+
+function switchRoasCalcTab_(tabId) {
+  var st = getRoasCalcState_();
+  st.activeTab = tabId || 'shopee';
+  var vc = document.getElementById('viewContainer');
+  if (vc) renderRoasCalculatorSkeleton_(vc);
+}
+
+function resetRoasCalcDefaults_() {
+  var st = getRoasCalcState_();
+  var keepTab = st.activeTab || 'shopee';
+  var fresh = createDefaultRoasState_();
+  if (keepTab === 'shopee' || keepTab === 'tiktok') {
+    st[keepTab] = fresh[keepTab];
+  } else if (keepTab === 'reverse') {
+    st.reverse = fresh.reverse;
+  } else {
+    window.__roasCalcState = fresh;
+    window.__roasCalcState.activeTab = keepTab;
+  }
+  var vc = document.getElementById('viewContainer');
+  if (vc) renderRoasCalculatorSkeleton_(vc);
+  showToast('Angka dikembalikan ke default kategori Jersey Olahraga.', 'success');
+}
+
+function handleRoasFieldInput_(scope, key, val, isBool) {
+  var st = getRoasCalcState_();
+  if (scope === 'reverse') {
+    st.reverse[key] = isBool ? !!val : roasNum_(val);
+    if (key === 'platform') {
+      var targetPlat = String(val) === 'tiktok' ? 'tiktok' : 'shopee';
+      var pm = computeRoasPlatformMetrics_(targetPlat, st[targetPlat]);
+      st.reverse.hpp = pm.hpp;
+      st.reverse.biayaPacking = pm.biayaPacking;
+      st.reverse.adminPct = Number(pm.totalFeePct.toFixed(2));
+      st.reverse.fixedRp = Math.round(pm.totalFixedRp);
+      var vc = document.getElementById('viewContainer');
+      if (vc) renderRoasCalculatorSkeleton_(vc);
+      return;
+    }
+  } else if (scope === 'shopee' || scope === 'tiktok') {
+    if (key.indexOf('fee:') === 0) {
+      var feeKey = key.slice(4);
+      st[scope].fees[feeKey] = roasNum_(val);
+    } else {
+      st[scope][key] = isBool ? !!val : roasNum_(val);
+    }
+  }
+  updateRoasCalcDOM_();
+}
+
+function loadRoasCalculatorView(container) {
+  if (!container) return;
+  var r = (appState.user && appState.user.role ? appState.user.role : '').toUpperCase();
+  if (r !== 'OWNER' && r !== 'SUPERADMIN') {
+    container.innerHTML =
+      '<div class="content-card"><p style="padding:24px;color:#dc2626;font-weight:700;">' +
+        'Akses ditolak: Kalkulator ROAS & ROI hanya dapat diakses oleh Owner.' +
+      '</p></div>';
+    return;
+  }
+  renderRoasCalculatorSkeleton_(container);
+}
+
+function renderRoasCalculatorSkeleton_(container) {
+  var st = getRoasCalcState_();
+  var active = st.activeTab || 'shopee';
+
+  var tabBtn = function(id, platAttr, iconKey, label) {
+    var isAct = (active === id);
+    return '<button type="button" class="roas-tab-btn ' + (isAct ? 'active' : '') + '" data-plat="' + platAttr + '" onclick="switchRoasCalcTab_(\'' + id + '\')">' +
+      getRoasSvgIcon_(iconKey) + '<span>' + label + '</span>' +
+    '</button>';
+  };
+
+  var bodyHtml = '';
+  if (active === 'shopee' || active === 'tiktok') {
+    bodyHtml = buildRoasPlatformBodyHtml_(active, st[active]);
+  } else if (active === 'reverse') {
+    bodyHtml = buildRoasReverseBodyHtml_(st.reverse);
+  } else {
+    bodyHtml = buildRoasGuideBodyHtml_();
+  }
+
+  container.innerHTML =
+    '<div class="roas-shell">' +
+      '<div class="roas-topbar-card">' +
+        '<div>' +
+          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+            '<span style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:9px;background:var(--primary-light);color:var(--primary);">' + getRoasSvgIcon_('calc') + '</span>' +
+            '<h3 style="margin:0;font-size:16px;font-weight:800;color:#0f172a;">Kalkulator ROAS Shopee &amp; ROI TikTok</h3>' +
+            '<span class="status-pill" style="background:var(--primary-light);color:var(--primary);font-size:10.5px;">OWNER STANDALONE</span>' +
+          '</div>' +
+          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">Hitung profit bersih, batas ROAS/ROI iklan (+PPN &amp; retur), serta harga jual ideal. Input manual 100% terpisah dari database.</p>' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+          '<div class="roas-tabs">' +
+            tabBtn('shopee', 'shopee', 'shopee', 'Shopee ROAS') +
+            tabBtn('tiktok', 'tiktok', 'tiktok', 'TikTok ROI') +
+            tabBtn('reverse', 'reverse', 'target', 'Cari Harga Jual') +
+            tabBtn('guide', 'guide', 'book', 'Petunjuk Rumus') +
+          '</div>' +
+          (active !== 'guide'
+            ? '<button type="button" class="btn btn-secondary btn-sm" onclick="resetRoasCalcDefaults_()" title="Kembalikan angka tab ini ke default kategori Jersey Olahraga">' +
+                getRoasSvgIcon_('reset') + '<span>Reset Default</span>' +
+              '</button>'
+            : '') +
+        '</div>' +
+      '</div>' +
+      bodyHtml +
+    '</div>';
+
+  updateRoasCalcDOM_();
+}
+
+function buildRoasPlatformBodyHtml_(plat, pst) {
+  var isShopee = (plat === 'shopee');
+  var brandLabel = isShopee ? 'Shopee' : 'TikTok Shop';
+  var metricLabel = isShopee ? 'ROAS' : 'ROI Iklan';
+  var schema = ROAS_FEE_SCHEMA[plat] || [];
+
+  var fieldInput = function(idPrefix, label, key, val, unitType) {
+    var hasPre = (unitType === 'rp');
+    var hasSuf = (unitType === 'pct' || unitType === 'x' || unitType === 'pcs');
+    var sufTxt = unitType === 'pct' ? '%' : (unitType === 'x' ? 'x' : (unitType === 'pcs' ? 'pcs' : ''));
+    return '<div class="roas-field">' +
+      '<label for="rc_' + idPrefix + '_' + key + '">' + escExcelHtml_(label) + '</label>' +
+      '<div class="roas-input-wrap">' +
+        (hasPre ? '<span class="roas-prefix">Rp</span>' : '') +
+        '<input type="number" step="any" min="0" id="rc_' + idPrefix + '_' + key + '" class="roas-input-num ' + (hasPre ? 'has-prefix' : (hasSuf ? 'has-suffix' : '')) + '" ' +
+          'value="' + val + '" oninput="handleRoasFieldInput_(\'' + plat + '\', \'' + key + '\', this.value, false)">' +
+        (hasSuf ? '<span class="roas-suffix">' + sufTxt + '</span>' : '') +
+      '</div>' +
+    '</div>';
+  };
+
+  var feeRowsHtml = schema.map(function(def) {
+    var curVal = pst.fees ? pst.fees[def.key] : def.defVal;
+    return '<tr>' +
+      '<td><div style="font-weight:700;color:#0f172a;">' + escExcelHtml_(def.label) + '</div></td>' +
+      '<td style="white-space:nowrap;">' +
+        '<div style="display:inline-flex;align-items:center;gap:4px;">' +
+          (def.unit === 'rp' ? '<span style="font-size:11px;font-weight:700;color:#64748b;">Rp</span>' : '') +
+          '<input type="number" step="any" min="0" class="roas-fee-input" value="' + curVal + '" ' +
+            'oninput="handleRoasFieldInput_(\'' + plat + '\', \'fee:' + def.key + '\', this.value, false)">' +
+          (def.unit === 'pct' ? '<span style="font-size:11px;font-weight:700;color:#64748b;">%</span>' : '') +
+        '</div>' +
+      '</td>' +
+      '<td class="roas-num" style="text-align:right;font-weight:700;color:#0f172a;" id="rcOut_' + plat + '_feeRp_' + def.key + '">Rp 0</td>' +
+      '<td style="font-size:11px;color:#64748b;">' + escExcelHtml_(def.hint) + '</td>' +
+    '</tr>';
+  }).join('');
+
+  return '' +
+    '<div class="roas-kpi-grid">' +
+      '<div class="roas-kpi-card">' +
+        '<div class="roas-kpi-label">Profit Bersih / Pcs</div>' +
+        '<div class="roas-kpi-val roas-num" id="rcKpi_' + plat + '_profit" style="color:#16a34a;">Rp 0</div>' +
+        '<div class="roas-kpi-sub" id="rcKpi_' + plat + '_margin">Margin sebelum iklan: 0,0%</div>' +
+      '</div>' +
+      '<div class="roas-kpi-card">' +
+        '<div class="roas-kpi-label">' + metricLabel + ' Impas (BEP)</div>' +
+        '<div class="roas-kpi-val roas-mono" id="rcKpi_' + plat + '_bepSafe" style="color:#d97706;">0,00x</div>' +
+        '<div class="roas-kpi-sub" id="rcKpi_' + plat + '_bepSub">Murni Excel: 0,00x</div>' +
+      '</div>' +
+      '<div class="roas-kpi-card is-highlight">' +
+        '<div class="roas-kpi-label">Target ' + metricLabel + ' Ideal</div>' +
+        '<div class="roas-kpi-val roas-mono" id="rcKpi_' + plat + '_targetSafe" style="color:var(--primary);">0,00x</div>' +
+        '<div class="roas-kpi-sub" id="rcKpi_' + plat + '_targetSub">Murni Excel: 0,00x</div>' +
+      '</div>' +
+      '<div class="roas-kpi-card">' +
+        '<div class="roas-kpi-label">' + (isShopee ? 'Max Biaya Iklan / Pcs' : 'ROI Modal (Excel) &amp; Max CPA') + '</div>' +
+        '<div class="roas-kpi-val roas-num" id="rcKpi_' + plat + '_fourthVal" style="color:#0f172a;">Rp 0</div>' +
+        '<div class="roas-kpi-sub" id="rcKpi_' + plat + '_fourthSub">-</div>' +
+      '</div>' +
+    '</div>' +
+
+    '<div class="roas-main-grid">' +
+      '<div>' +
+        '<div class="roas-panel">' +
+          '<div class="roas-panel-hdr">' +
+            '<h4>1. Harga Modal &amp; Harga Produk (' + brandLabel + ')</h4>' +
+            '<span style="font-size:11px;font-weight:700;color:#854d0e;background:#fef9c3;border:1px solid #fde047;padding:2px 8px;border-radius:999px;">Input Kuning</span>' +
+          '</div>' +
+          '<div class="roas-panel-body">' +
+            '<div class="roas-field-grid">' +
+              fieldInput(plat, 'HPP + Biaya Operasional', 'hpp', pst.hpp, 'rp') +
+              fieldInput(plat, 'Biaya Packing / Kemasan (Opsional)', 'biayaPacking', pst.biayaPacking, 'rp') +
+              fieldInput(plat, 'Harga Jual Produk', 'hargaJual', pst.hargaJual, 'rp') +
+              fieldInput(plat, 'Diskon Penjual', 'diskonPenjual', pst.diskonPenjual, 'rp') +
+              fieldInput(plat, 'Voucher Penjual', 'voucherPenjual', pst.voucherPenjual, 'rp') +
+              fieldInput(plat, 'Target Keuntungan Bersih', 'targetProfitPct', pst.targetProfitPct, 'pct') +
+            '</div>' +
+            '<div class="roas-netprice-strip">' +
+              '<span style="font-size:12px;font-weight:700;color:#1e3a8a;">Harga Setelah Diskon &amp; Voucher</span>' +
+              '<strong class="roas-num" id="rcOut_' + plat + '_netPrice" style="font-size:16px;font-weight:800;color:#1d4ed8;">Rp 0</strong>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="roas-panel">' +
+          '<div class="roas-panel-hdr">' +
+            '<h4>2. Biaya Admin &amp; Layanan ' + brandLabel + '</h4>' +
+            '<span class="roas-num" id="rcOut_' + plat + '_feePctTotal" style="font-size:11.5px;font-weight:800;color:var(--primary);">Total 0,0%</span>' +
+          '</div>' +
+          '<div style="overflow-x:auto;">' +
+            '<table class="roas-fee-table">' +
+              '<thead><tr>' +
+                '<th>Komponen Biaya</th>' +
+                '<th>Tarif / Nominal</th>' +
+                '<th style="text-align:right;">Potongan (Rp)</th>' +
+                '<th>Keterangan</th>' +
+              '</tr></thead>' +
+              '<tbody>' + feeRowsHtml + '</tbody>' +
+            '</table>' +
+          '</div>' +
+          '<div style="padding:12px 18px;background:#f8fafc;border-top:1px solid var(--border-color);display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:12.5px;">' +
+            '<span>Total Biaya ' + brandLabel + ': <strong class="roas-num" id="rcOut_' + plat + '_totalAdmin" style="color:#dc2626;">Rp 0</strong></span>' +
+            '<span>Modal + Biaya ' + brandLabel + ': <strong class="roas-num" id="rcOut_' + plat + '_modalPlusAdmin" style="color:#0f172a;">Rp 0</strong></span>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="roas-panel">' +
+          '<div class="roas-panel-hdr">' +
+            '<h4>3. Pengaman Iklan Nyata (PPN Ads &amp; Retur)</h4>' +
+            '<label class="roas-switch">' +
+              '<input type="checkbox" ' + (pst.useAdPpn ? 'checked ' : '') + 'onchange="handleRoasFieldInput_(\'' + plat + '\', \'useAdPpn\', this.checked, true)">' +
+              '<span>Hitung PPN Saldo Iklan</span>' +
+            '</label>' +
+          '</div>' +
+          '<div class="roas-panel-body">' +
+            '<div class="roas-field-grid">' +
+              fieldInput(plat, 'Tarif PPN Top-up Iklan', 'adPpnPct', pst.adPpnPct, 'pct') +
+              fieldInput(plat, 'Estimasi Batal / Retur COD', 'returPct', pst.returPct, 'pct') +
+            '</div>' +
+            '<div style="margin-top:10px;font-size:11.5px;color:var(--text-muted);">' +
+              'Mengamankan perhitungan ' + metricLabel + ' agar kas tidak tekor akibat PPN iklan dan pesanan batal/retur setelah terkirim.' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="roas-sticky-col">' +
+        '<div class="roas-panel">' +
+          '<div class="roas-panel-hdr">' +
+            '<h4>Ringkasan Laba &amp; Batas Iklan</h4>' +
+            '<span class="status-pill neutral" style="font-size:10.5px;">Per 1 Pcs</span>' +
+          '</div>' +
+          '<div class="roas-panel-body" id="rcSummaryBox_' + plat + '"></div>' +
+        '</div>' +
+
+        '<div class="roas-panel">' +
+          '<div class="roas-panel-hdr">' +
+            '<h4>Simulator Cek Iklan Berjalan</h4>' +
+            '<span id="rcSimBadge_' + plat + '" class="status-pill neutral">Menunggu</span>' +
+          '</div>' +
+          '<div class="roas-panel-body">' +
+            '<div class="roas-field-grid">' +
+              fieldInput(plat, metricLabel + ' Aktual Toko', 'actualRoas', pst.actualRoas, 'x') +
+              fieldInput(plat, 'Estimasi Penjualan', 'simQty', pst.simQty, 'pcs') +
+            '</div>' +
+            '<div id="rcSimBox_' + plat + '" style="margin-top:12px;"></div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="roas-panel">' +
+          '<div class="roas-panel-hdr">' +
+            '<h4>Matriks Tangga Target (' + metricLabel + ')</h4>' +
+          '</div>' +
+          '<div id="rcMatrixBox_' + plat + '" style="overflow-x:auto;"></div>' +
+        '</div>' +
+
+        '<div class="roas-panel">' +
+          '<div class="roas-panel-hdr">' +
+            '<h4>Komparasi Cepat: Shopee vs TikTok</h4>' +
+          '</div>' +
+          '<div class="roas-panel-body" id="rcCompareBox_' + plat + '"></div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+}
+
+function buildRoasReverseBodyHtml_(rev) {
+  return '' +
+    '<div class="roas-main-grid">' +
+      '<div class="roas-panel">' +
+        '<div class="roas-panel-hdr">' +
+          '<h4>Hitung Mundur Harga Jual Aman (Anti Salah Pasang Harga)</h4>' +
+          '<span style="font-size:11px;font-weight:700;color:#854d0e;background:#fef9c3;border:1px solid #fde047;padding:2px 8px;border-radius:999px;">Input Kuning</span>' +
+        '</div>' +
+        '<div class="roas-panel-body">' +
+          '<div style="margin-bottom:12px;">' +
+            '<label style="display:block;font-size:11.5px;font-weight:700;color:#334155;margin-bottom:5px;">Tarik Default Tarif dari Tab</label>' +
+            '<select class="select-control" style="width:100%;font-weight:700;" onchange="handleRoasFieldInput_(\'reverse\', \'platform\', this.value, false)">' +
+              '<option value="shopee"' + (rev.platform === 'shopee' ? ' selected' : '') + '>Shopee (Kategori Pakaian Olahraga)</option>' +
+              '<option value="tiktok"' + (rev.platform === 'tiktok' ? ' selected' : '') + '>TikTok Shop (Kategori Olahraga &amp; Outdoor)</option>' +
+            '</select>' +
+          '</div>' +
+          '<div class="roas-field-grid">' +
+            '<div class="roas-field"><label>HPP Produk</label><div class="roas-input-wrap"><span class="roas-prefix">Rp</span><input type="number" min="0" step="any" class="roas-input-num has-prefix" value="' + rev.hpp + '" oninput="handleRoasFieldInput_(\'reverse\', \'hpp\', this.value, false)"></div></div>' +
+            '<div class="roas-field"><label>Biaya Packing / Pcs</label><div class="roas-input-wrap"><span class="roas-prefix">Rp</span><input type="number" min="0" step="any" class="roas-input-num has-prefix" value="' + rev.biayaPacking + '" oninput="handleRoasFieldInput_(\'reverse\', \'biayaPacking\', this.value, false)"></div></div>' +
+            '<div class="roas-field"><label>Total Biaya Admin (%)</label><div class="roas-input-wrap"><input type="number" min="0" step="any" class="roas-input-num has-suffix" value="' + rev.adminPct + '" oninput="handleRoasFieldInput_(\'reverse\', \'adminPct\', this.value, false)"><span class="roas-suffix">%</span></div></div>' +
+            '<div class="roas-field"><label>Biaya Proses Tetap (Rp)</label><div class="roas-input-wrap"><span class="roas-prefix">Rp</span><input type="number" min="0" step="any" class="roas-input-num has-prefix" value="' + rev.fixedRp + '" oninput="handleRoasFieldInput_(\'reverse\', \'fixedRp\', this.value, false)"></div></div>' +
+            '<div class="roas-field"><label>Target Profit Bersih (%)</label><div class="roas-input-wrap"><input type="number" min="0" step="any" class="roas-input-num has-suffix" value="' + rev.targetProfitPct + '" oninput="handleRoasFieldInput_(\'reverse\', \'targetProfitPct\', this.value, false)"><span class="roas-suffix">%</span></div></div>' +
+            '<div class="roas-field"><label>Estimasi ROAS / ROI Iklan</label><div class="roas-input-wrap"><input type="number" min="0" step="any" class="roas-input-num has-suffix" value="' + rev.estRoas + '" oninput="handleRoasFieldInput_(\'reverse\', \'estRoas\', this.value, false)"><span class="roas-suffix">x</span></div></div>' +
+            '<div class="roas-field"><label>Tarif PPN Iklan (%)</label><div class="roas-input-wrap"><input type="number" min="0" step="any" class="roas-input-num has-suffix" value="' + rev.adPpnPct + '" oninput="handleRoasFieldInput_(\'reverse\', \'adPpnPct\', this.value, false)"><span class="roas-suffix">%</span></div></div>' +
+            '<div class="roas-field"><label>Estimasi Batal / Retur (%)</label><div class="roas-input-wrap"><input type="number" min="0" max="95" step="any" class="roas-input-num has-suffix" value="' + rev.returPct + '" oninput="handleRoasFieldInput_(\'reverse\', \'returPct\', this.value, false)"><span class="roas-suffix">%</span></div></div>' +
+            '<div class="roas-field"><label>Rencana Diskon Coret (%)</label><div class="roas-input-wrap"><input type="number" min="0" max="90" step="any" class="roas-input-num has-suffix" value="' + rev.displayDiskonPct + '" oninput="handleRoasFieldInput_(\'reverse\', \'displayDiskonPct\', this.value, false)"><span class="roas-suffix">%</span></div></div>' +
+            '<div class="roas-field"><label>Voucher Toko Direncanakan</label><div class="roas-input-wrap"><span class="roas-prefix">Rp</span><input type="number" min="0" step="any" class="roas-input-num has-prefix" value="' + rev.voucherTokoRp + '" oninput="handleRoasFieldInput_(\'reverse\', \'voucherTokoRp\', this.value, false)"></div></div>' +
+          '</div>' +
+          '<div style="margin-top:12px;">' +
+            '<label class="roas-switch">' +
+              '<input type="checkbox" ' + (rev.useAdPpn ? 'checked ' : '') + 'onchange="handleRoasFieldInput_(\'reverse\', \'useAdPpn\', this.checked, true)">' +
+              '<span>Sertakan PPN Top-up Saldo Iklan dalam perhitungan harga minimum</span>' +
+            '</label>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="roas-panel roas-sticky-col">' +
+        '<div class="roas-panel-hdr">' +
+          '<h4>Rekomendasi Harga Jual Minimum</h4>' +
+        '</div>' +
+        '<div class="roas-panel-body" id="rcReverseOutBox"></div>' +
+      '</div>' +
+    '</div>';
+}
+
+function buildRoasGuideBodyHtml_() {
+  var rows = [
+    ['1. Input Harga', 'Kotak input kuning muda', 'Isi HPP, biaya packing (opsional), harga jual, diskon penjual, dan voucher penjual dalam nominal Rupiah.'],
+    ['2. Input Tarif Admin', 'Tabel Biaya Admin & Layanan', 'Sesuaikan persentase komisi dan program Xtra dengan tagihan aktual di Shopee Seller Centre / TikTok Seller Center toko Anda.'],
+    ['3. Shopee ROAS', 'Target ROAS & BEP ROAS', 'ROAS BEP adalah omzet bersih dibagi sisa laba sebelum iklan. Target ROAS Ideal menyisakan target margin bersih yang Anda inginkan.'],
+    ['4. TikTok ROI', 'ROI Modal (%) & Target ROI Iklan (x)', 'ROI Bersih (%) = Profit Bersih / (HPP + Biaya TikTok) sesuai rumus Excel asli. Target ROI Iklan (x) adalah patokan angka untuk kolom Target ROI di GMV Max / TikTok Ads.'],
+    ['5. PPN Iklan 11% & Retur', 'Pengaman Anti-Boncos', 'Saldo iklan di Indonesia dikenai PPN 11%, dan pesanan batal/retur tetap membebani biaya klik iklan. Aktifkan opsi ini agar batas ROAS mencerminkan kas riil.'],
+    ['6. Cari Harga Jual', 'Kalkulator Mundur', 'Gunakan saat menentukan harga produk baru agar margin, biaya admin, pajak iklan, dan target ROAS iklan langsung aman sejak awal.']
+  ];
+  return '<div class="roas-panel">' +
+    '<div class="roas-panel-hdr"><h4>Petunjuk Penggunaan &amp; Referensi Rumus Kalkulator</h4></div>' +
+    '<div style="overflow-x:auto;">' +
+      '<table class="roas-fee-table">' +
+        '<thead><tr><th>Bagian</th><th>Keterangan</th><th>Penjelasan Penggunaan</th></tr></thead>' +
+        '<tbody>' +
+          rows.map(function(r) {
+            return '<tr>' +
+              '<td style="font-weight:800;color:var(--primary);white-space:nowrap;">' + r[0] + '</td>' +
+              '<td style="font-weight:700;color:#0f172a;white-space:nowrap;">' + r[1] + '</td>' +
+              '<td style="color:#334155;">' + r[2] + '</td>' +
+            '</tr>';
+          }).join('') +
+        '</tbody>' +
+      '</table>' +
+    '</div>' +
+  '</div>';
+}
+
+function updateRoasCalcDOM_() {
+  var st = getRoasCalcState_();
+  var active = st.activeTab || 'shopee';
+  if (active === 'shopee' || active === 'tiktok') {
+    var m = computeRoasPlatformMetrics_(active, st[active]);
+    var otherPlat = active === 'shopee' ? 'tiktok' : 'shopee';
+    var mOther = computeRoasPlatformMetrics_(otherPlat, st[otherPlat]);
+    var isShopee = (active === 'shopee');
+    var hasExtraBuffer = (m.adPpnPct > 0 || m.returPct > 0);
+
+    var setTxt = function(id, txt) {
+      var el = document.getElementById(id);
+      if (el) el.innerText = txt;
+    };
+
+    var profEl = document.getElementById('rcKpi_' + active + '_profit');
+    if (profEl) {
+      profEl.innerText = fmtRoasRp_(m.profitBersih);
+      profEl.style.color = m.profitBersih >= 0 ? '#16a34a' : '#dc2626';
+    }
+    setTxt('rcKpi_' + active + '_margin', 'Margin sebelum iklan: ' + fmtRoasPct_(m.marginProfitPct, 1));
+    setTxt('rcKpi_' + active + '_bepSafe', m.profitBersih > 0 ? fmtRoasX_(m.roasBepSafe) : 'Rugi');
+    setTxt(
+      'rcKpi_' + active + '_bepSub',
+      m.profitBersih > 0
+        ? (hasExtraBuffer ? ('Murni Excel: ' + fmtRoasX_(m.roasBepBase) + ' • ACOS ≤ ' + fmtRoasPct_(m.maxAcosBepPct, 1)) : ('Max ACOS: ' + fmtRoasPct_(m.maxAcosBepPct, 1)))
+        : 'Margin minus sebelum iklan'
+    );
+
+    var tgtEl = document.getElementById('rcKpi_' + active + '_targetSafe');
+    if (tgtEl) {
+      if (m.targetPossible) {
+        tgtEl.innerText = fmtRoasX_(m.roasTargetSafe);
+        tgtEl.style.color = 'var(--primary)';
+      } else {
+        tgtEl.innerText = 'Melebihi Margin';
+        tgtEl.style.color = '#dc2626';
+      }
+    }
+    setTxt(
+      'rcKpi_' + active + '_targetSub',
+      m.targetPossible
+        ? (hasExtraBuffer ? ('Murni Excel: ' + fmtRoasX_(m.roasTargetBase) + ' • Target ' + fmtRoasPct_(m.targetProfitPct, 1)) : ('Target untung ' + fmtRoasPct_(m.targetProfitPct, 1) + ' • ACOS ≤ ' + fmtRoasPct_(m.maxAcosTargetPct, 1)))
+        : 'Target melebihi margin tersedia (' + fmtRoasPct_(m.marginProfitPct, 1) + ')'
+    );
+
+    if (isShopee) {
+      setTxt('rcKpi_' + active + '_fourthVal', fmtRoasRp_(m.maxCpaTargetRp));
+      setTxt('rcKpi_' + active + '_fourthSub', 'Batas iklan BEP: ' + fmtRoasRp_(m.maxCpaBepRp) + '/pcs');
+    } else {
+      setTxt('rcKpi_' + active + '_fourthVal', fmtRoasPct_(m.roiModalPct, 1));
+      setTxt('rcKpi_' + active + '_fourthSub', 'Max iklan target: ' + fmtRoasRp_(m.maxCpaTargetRp) + '/pcs');
+    }
+
+    setTxt('rcOut_' + active + '_netPrice', fmtRoasRp_(m.netPrice));
+    setTxt('rcOut_' + active + '_feePctTotal', 'Total ' + m.totalFeePct.toFixed(2).replace('.', ',') + '% + ' + fmtRoasRp_(m.totalFixedRp));
+    setTxt('rcOut_' + active + '_totalAdmin', fmtRoasRp_(m.totalBiayaAdmin));
+    setTxt('rcOut_' + active + '_modalPlusAdmin', fmtRoasRp_(m.modalPlusBiaya));
+
+    m.feeBreakdown.forEach(function(fb) {
+      setTxt('rcOut_' + active + '_feeRp_' + fb.key, fmtRoasRp_(fb.nominalRp));
+    });
+
+    var sumBox = document.getElementById('rcSummaryBox_' + active);
+    if (sumBox) {
+      var sumRow = function(lbl, val, valStyle) {
+        return '<div class="roas-summary-row">' +
+          '<span style="color:#475569;font-weight:600;">' + lbl + '</span>' +
+          '<strong class="roas-num" style="' + (valStyle || 'color:#0f172a;') + '">' + val + '</strong>' +
+        '</div>';
+      };
+      sumBox.innerHTML =
+        sumRow('Pendapatan Setelah Diskon & Voucher', fmtRoasRp_(m.netPrice), 'color:#1d4ed8;') +
+        sumRow('Profit Kotor (NetPrice - Modal)', fmtRoasRp_(m.profitKotor), 'color:#0f172a;') +
+        sumRow('Total Potongan Admin Marketplace', '-' + fmtRoasRp_(m.totalBiayaAdmin), 'color:#dc2626;') +
+        sumRow('Profit Bersih Sebelum Iklan', fmtRoasRp_(m.profitBersih), 'color:' + (m.profitBersih >= 0 ? '#16a34a' : '#dc2626') + ';font-size:14px;') +
+        sumRow('Margin Profit Bersih', fmtRoasPct_(m.marginProfitPct, 1), 'color:#0f172a;') +
+        (!isShopee ? sumRow('ROI Bersih Modal (Rumus Excel: Profit ÷ Modal+Biaya)', fmtRoasPct_(m.roiModalPct, 1), 'color:#0f766e;') : '') +
+        sumRow('Max Biaya Iklan Impas (BEP CPA)', fmtRoasRp_(m.maxCpaBepRp) + ' / pcs', 'color:#d97706;') +
+        sumRow('Max Biaya Iklan Target (' + fmtRoasPct_(m.targetProfitPct, 0) + ' Profit)', m.targetPossible ? (fmtRoasRp_(m.maxCpaTargetRp) + ' / pcs') : 'Tidak Cukup', 'color:var(--primary);') +
+        '<div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:' + (m.targetPossible ? '#f5f3ff' : '#fef2f2') + ';border:1px solid ' + (m.targetPossible ? '#ddd6fe' : '#fecaca') + ';font-size:11.5px;color:' + (m.targetPossible ? '#4c1d95' : '#991b1b') + ';">' +
+          (m.targetPossible
+            ? ('<strong>Patokan Setting Iklan:</strong> Pasang di atas <strong class="roas-mono">' + fmtRoasX_(m.roasTargetSafe) + '</strong> untuk menjaga untung bersih <strong>' + fmtRoasPct_(m.targetProfitPct, 1) + '</strong>. Jangan biarkan turun di bawah <strong class="roas-mono">' + fmtRoasX_(m.roasBepSafe) + '</strong> (BEP).')
+            : ('<strong>Peringatan:</strong> Target profit ' + fmtRoasPct_(m.targetProfitPct, 1) + ' melebihi margin bersih sebelum iklan (' + fmtRoasPct_(m.marginProfitPct, 1) + '). Naikkan harga jual, tekan HPP, atau turunkan target profit.')) +
+        '</div>';
+    }
+
+    var badgeEl = document.getElementById('rcSimBadge_' + active);
+    if (badgeEl) {
+      if (m.simStatus === 'HEALTHY') {
+        badgeEl.className = 'status-pill success';
+        badgeEl.innerText = 'SEHAT • DI ATAS TARGET';
+      } else if (m.simStatus === 'THIN') {
+        badgeEl.className = 'status-pill sublim';
+        badgeEl.innerText = 'PROFIT TIPIS (< TARGET)';
+      } else if (m.simStatus === 'BONCOS') {
+        badgeEl.className = 'status-pill qc';
+        badgeEl.innerText = 'BONCOS (< BEP)';
+      } else {
+        badgeEl.className = 'status-pill neutral';
+        badgeEl.innerText = 'Menunggu Input';
+      }
+    }
+
+    var simBox = document.getElementById('rcSimBox_' + active);
+    if (simBox) {
+      var bgRes = m.simStatus === 'HEALTHY' ? '#f0fdf4' : (m.simStatus === 'THIN' ? '#fff7ed' : '#fef2f2');
+      var bdRes = m.simStatus === 'HEALTHY' ? '#86efac' : (m.simStatus === 'THIN' ? '#fdba74' : '#fca5a5');
+      var fgRes = m.simStatus === 'HEALTHY' ? '#15803d' : (m.simStatus === 'THIN' ? '#c2410c' : '#b91c1c');
+      simBox.innerHTML =
+        '<div style="padding:12px;border-radius:10px;background:' + bgRes + ';border:1px solid ' + bdRes + ';margin-bottom:10px;">' +
+          '<div style="font-size:11px;font-weight:700;color:' + fgRes + ';">ESTIMASI LABA BERSIH NYATA (' + m.simQty + ' Order' + (m.returPct > 0 ? (', ' + Math.round(m.simRealizedQty) + ' Cair') : '') + ')</div>' +
+          '<div class="roas-num" style="font-size:20px;font-weight:800;color:' + fgRes + ';margin-top:2px;">' + fmtRoasRp_(m.simTotalNetProfit) + '</div>' +
+          '<div style="font-size:11.5px;color:' + fgRes + ';margin-top:2px;">Per pcs cair: <strong>' + fmtRoasRp_(m.simNetProfitPerRealized) + '</strong> (' + fmtRoasPct_(m.simNetMarginPct, 1) + ' margin nyata)</div>' +
+        '</div>' +
+        '<div class="roas-summary-row"><span style="color:#64748b;">Total Omzet Bersih Cair</span><strong class="roas-num">' + fmtRoasRp_(m.simTotalOmzet) + '</strong></div>' +
+        '<div class="roas-summary-row"><span style="color:#64748b;">Total Modal HPP &amp; Packing</span><strong class="roas-num">' + fmtRoasRp_(m.simTotalModal) + '</strong></div>' +
+        '<div class="roas-summary-row"><span style="color:#64748b;">Total Potongan Marketplace</span><strong class="roas-num">' + fmtRoasRp_(m.simTotalAdmin) + '</strong></div>' +
+        '<div class="roas-summary-row"><span style="color:#64748b;">Total Tagihan Iklan' + (m.adPpnPct > 0 ? ' (+PPN)' : '') + '</span><strong class="roas-num" style="color:#dc2626;">' + fmtRoasRp_(m.simTotalAdReal) + '</strong></div>';
+    }
+
+    var matBox = document.getElementById('rcMatrixBox_' + active);
+    if (matBox) {
+      matBox.innerHTML =
+        '<table class="roas-fee-table">' +
+          '<thead><tr><th>Target Untung</th><th>Batas Aman' + (hasExtraBuffer ? ' (+Buf)' : '') + '</th><th style="text-align:right;">Max Iklan</th><th style="text-align:right;">Max ACOS</th></tr></thead>' +
+          '<tbody>' +
+            m.matrix.map(function(row) {
+              return '<tr>' +
+                '<td style="font-weight:700;">' + row.targetPct + '%</td>' +
+                '<td class="roas-mono" style="font-weight:800;color:' + (row.possible ? 'var(--primary)' : '#dc2626') + ';">' + (row.possible ? fmtRoasX_(row.roasSafe) : 'Tak Cukup') + '</td>' +
+                '<td class="roas-num" style="text-align:right;font-weight:700;">' + (row.possible ? fmtRoasRp_(row.maxCpaRp) : '-') + '</td>' +
+                '<td class="roas-num" style="text-align:right;color:#475569;">' + (row.possible ? fmtRoasPct_(row.maxAcosPct, 1) : '-') + '</td>' +
+              '</tr>';
+            }).join('') +
+          '</tbody>' +
+        '</table>';
+    }
+
+    var cmpBox = document.getElementById('rcCompareBox_' + active);
+    if (cmpBox) {
+      var shopeeM = isShopee ? m : mOther;
+      var tiktokM = isShopee ? mOther : m;
+      var winner = shopeeM.profitBersih === tiktokM.profitBersih ? 'Seimbang' : (shopeeM.profitBersih > tiktokM.profitBersih ? 'Shopee lebih tebal (+' + fmtRoasRp_(shopeeM.profitBersih - tiktokM.profitBersih) + '/pcs)' : 'TikTok lebih tebal (+' + fmtRoasRp_(tiktokM.profitBersih - shopeeM.profitBersih) + '/pcs)');
+      cmpBox.innerHTML =
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">' +
+          '<div style="padding:10px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa;">' +
+            '<div style="font-size:11px;font-weight:800;color:#c2410c;">SHOPEE</div>' +
+            '<div class="roas-num" style="font-size:15px;font-weight:800;color:#0f172a;">' + fmtRoasRp_(shopeeM.profitBersih) + '</div>' +
+            '<div style="font-size:11px;color:#7c2d12;">BEP ' + fmtRoasX_(shopeeM.roasBepSafe) + ' • Target ' + fmtRoasX_(shopeeM.roasTargetSafe) + '</div>' +
+          '</div>' +
+          '<div style="padding:10px;border-radius:10px;background:#f0fdfa;border:1px solid #99f6e4;">' +
+            '<div style="font-size:11px;font-weight:800;color:#0f766e;">TIKTOK SHOP</div>' +
+            '<div class="roas-num" style="font-size:15px;font-weight:800;color:#0f172a;">' + fmtRoasRp_(tiktokM.profitBersih) + '</div>' +
+            '<div style="font-size:11px;color:#115e59;">BEP ' + fmtRoasX_(tiktokM.roasBepSafe) + ' • Target ' + fmtRoasX_(tiktokM.roasTargetSafe) + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div style="font-size:11.5px;font-weight:700;color:var(--text-main);">💡 ' + winner + '</div>';
+    }
+  } else if (active === 'reverse') {
+    var rv = computeRoasReversePrice_(st.reverse);
+    var outBox = document.getElementById('rcReverseOutBox');
+    if (outBox) {
+      if (!rv.possible) {
+        outBox.innerHTML =
+          '<div style="padding:16px;border-radius:12px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;">' +
+            '<div style="font-weight:800;font-size:14px;margin-bottom:4px;">Kombinasi Tidak Memungkinkan (Porsi Potongan ≥ 100%)</div>' +
+            '<div style="font-size:12px;">Total potongan admin (' + fmtRoasPct_(rv.adminRatePct, 1) + ') + target profit (' + fmtRoasPct_(rv.targetRatePct, 1) + ') + porsi iklan (' + fmtRoasPct_(rv.adRatePct, 1) + ') mencapai ≥ 100%. Naikkan perkiraan ROAS/ROI atau kurangi target profit.</div>' +
+          '</div>';
+      } else {
+        outBox.innerHTML =
+          '<div style="padding:16px;border-radius:12px;background:linear-gradient(135deg,#f5f3ff,#ffffff);border:1px solid #c4b5fd;margin-bottom:14px;text-align:center;">' +
+            '<div style="font-size:11px;font-weight:800;color:var(--primary);text-transform:uppercase;letter-spacing:0.5px;">Harga Jual Bersih Minimum (NetPrice)</div>' +
+            '<div class="roas-num" style="font-size:28px;font-weight:800;color:#0f172a;margin:4px 0;">' + fmtRoasRp_(rv.minNetPrice) + '</div>' +
+            (rv.suggestedDisplayPrice > rv.minNetPrice
+              ? '<div style="font-size:12px;font-weight:700;color:#4338ca;">Jika pasang diskon &amp; voucher, set Harga Display di <strong>' + fmtRoasRp_(rv.suggestedDisplayPrice) + '</strong></div>'
+              : '<div style="font-size:11.5px;color:#64748b;">Harga setelah diskon &amp; voucher tidak boleh di bawah angka ini</div>') +
+          '</div>' +
+          '<div class="roas-summary-row"><span style="color:#64748b;">Modal HPP + Packing</span><strong class="roas-num">' + fmtRoasRp_(rv.modalTotal) + '</strong></div>' +
+          '<div class="roas-summary-row"><span style="color:#64748b;">Potongan Admin Marketplace (' + fmtRoasPct_(rv.adminRatePct, 1) + ' + Tetap)</span><strong class="roas-num" style="color:#dc2626;">' + fmtRoasRp_(rv.estAdminPerPcs) + '</strong></div>' +
+          '<div class="roas-summary-row"><span style="color:#64748b;">Budget Biaya Iklan (' + fmtRoasPct_(rv.adRatePct, 1) + ')</span><strong class="roas-num" style="color:#ea580c;">' + fmtRoasRp_(rv.estAdPerPcs) + '</strong></div>' +
+          '<div class="roas-summary-row"><span style="color:#64748b;">Laba Bersih Utuh (' + fmtRoasPct_(rv.targetRatePct, 1) + ')</span><strong class="roas-num" style="color:#16a34a;">' + fmtRoasRp_(rv.estProfitPerPcs) + '</strong></div>';
+      }
+    }
+  }
 }
 
 (function() {
