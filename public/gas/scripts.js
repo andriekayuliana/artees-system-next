@@ -4278,8 +4278,10 @@ function renderFloorCardsGrid(orders) {
     if (platformTag.indexOf('TIKTOK') !== -1) platformClass = 'channel-tiktok';
     else if (platformTag.indexOf('RESELLER') !== -1 || ord.tipeOrder === 'Offline') platformClass = 'channel-reseller';
 
-    var subActive = (ord.sublim && ord.sublim.status === 'Selesai');
-    var qcActive = (ord.qc && ord.qc.siapJahit > 0);
+    var isReadyCard = !!(ord.isReadyStock || String(ord.jenisPesanan || '').toLowerCase() === 'ready stock');
+    var hasItmProg = !!(ord.itemProgressSummary && ord.itemProgressSummary.hasProgress);
+    var subActive = isReadyCard || (ord.sublim && ord.sublim.status === 'Selesai') || (hasItmProg && ord.totalPcs > 0 && ord.itemProgressSummary.sublimCount >= ord.totalPcs);
+    var qcActive = isReadyCard || (ord.qc && ord.qc.siapJahit > 0) || (hasItmProg && ord.totalPcs > 0 && ord.itemProgressSummary.qcCount >= ord.totalPcs);
     var kirimActive = (ord.statusOrder === 'Dikirim' || ord.statusOrder === 'Selesai');
 
     // Nameset murni dari data server (untuk Online kosong jika tidak diisi; Offline tetap seperti semula)

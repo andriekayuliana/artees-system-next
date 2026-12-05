@@ -624,6 +624,18 @@ function formatWorksheetOrderRecord(
     (isMakloonOrd && isQcOk);
   const isSublimOk = isReadyStockOrd || subInfo.status === 'Selesai' || (hasItemProgress && itemSublimCount >= ordPcs && ordPcs > 0);
 
+  // Sync card summary flags with Ready Stock & per-item stageProgress so 1-pcs floor cards render accurate active states
+  if (isSublimOk && subInfo.status !== 'Selesai') {
+    subInfo.status = 'Selesai';
+  } else if (hasItemProgress && itemSublimCount > 0 && subInfo.status === 'Belum Mulai') {
+    subInfo.status = 'Proses';
+  }
+  if (isQcOk && (qcInfo.siapJahit || 0) <= 0) {
+    qcInfo.siapJahit = Math.max(1, ordPcs || itemQcCount);
+  } else if (hasItemProgress && itemQcCount > (qcInfo.siapJahit || 0)) {
+    qcInfo.siapJahit = itemQcCount;
+  }
+
   let mp = makloonPartsMap[ordId];
   if (!mp && ord.makloonPartsJson) {
     try {
