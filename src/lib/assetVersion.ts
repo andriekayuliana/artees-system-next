@@ -1,1 +1,1 @@
-export const GAS_ASSET_VERSION = '20261205-03';
+export const GAS_ASSET_VERSION = '20261206-01';

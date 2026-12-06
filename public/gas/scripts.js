@@ -415,6 +415,7 @@ function handleLogout() {
 
 function showLoginView() {
   if (typeof destroyTeamChatWidget === 'function') destroyTeamChatWidget();
+  if (typeof destroyAiCopilotUi === 'function') destroyAiCopilotUi();
   if (typeof destroyMobileApkShell_ === 'function') destroyMobileApkShell_();
   if (typeof destroyAblyRealtimeClient === 'function') destroyAblyRealtimeClient();
   document.getElementById('loginOverlay').style.display = 'flex';
@@ -564,7 +565,7 @@ function filterNavByRole(role) {
   var initialTab = 'dashboard';
 
   if (isOwner) {
-    allowedTabs = ['dashboard', 'productionDashboard', 'dailyChecklist', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing', 'finance', 'invoices', 'hpp', 'roasCalculator', 'hrd', 'rejectReport', 'report', 'activityLog', 'settings'];
+    allowedTabs = ['dashboard', 'productionDashboard', 'dailyChecklist', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing', 'finance', 'invoices', 'hpp', 'roasCalculator', 'aiConsultant', 'hrd', 'rejectReport', 'report', 'activityLog', 'settings'];
     initialTab = 'dashboard';
   } else if (isAdmin) {
     // Admin Operasional & Finance: Fokus Order, Customer, Stok & Inventaris (ATK/front-end), Purchasing & PO (lengkap dengan harga), Keuangan, Invoice, HRD & Cutting (tanpa HPP Rahasia)
@@ -610,7 +611,7 @@ function filterNavByRole(role) {
       item.style.display = 'flex';
       if (['dashboard', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist'].indexOf(tab) !== -1) visibleBySection.secMenuUtama++;
       if (['productionDashboard', 'dailyChecklist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing'].indexOf(tab) !== -1) visibleBySection.secProduksi++;
-      if (['finance', 'invoices', 'hpp', 'roasCalculator', 'hrd'].indexOf(tab) !== -1) visibleBySection.secKeuangan++;
+      if (['finance', 'invoices', 'hpp', 'roasCalculator', 'aiConsultant', 'hrd'].indexOf(tab) !== -1) visibleBySection.secKeuangan++;
       if (['rejectReport', 'report', 'activityLog', 'settings'].indexOf(tab) !== -1) visibleBySection.secLaporan++;
     } else {
       item.style.display = 'none';
@@ -628,6 +629,10 @@ function filterNavByRole(role) {
 
   window.__arteesAllowedTabs = allowedTabs.slice();
   window.__arteesHomeTab = initialTab;
+  var aiTopBtn = document.getElementById('aiCopilotTopBtn');
+  if (aiTopBtn) {
+    aiTopBtn.style.display = (isOwner || isAdmin) ? 'inline-flex' : 'none';
+  }
   if (typeof renderMobileBottomNav_ === 'function') {
     renderMobileBottomNav_(allowedTabs, appState.currentTab || initialTab);
   }
@@ -679,6 +684,7 @@ var TAB_ROUTE_MAP = {
   invoices: '/invoices',
   hpp: '/hpp',
   roasCalculator: '/kalkulator-roas',
+  aiConsultant: '/ai-consultant',
   hrd: '/hrd',
   rejectReport: '/reject',
   report: '/report',
@@ -784,6 +790,7 @@ function switchTab(tabId, opts) {
     'invoices': 'Pusat Invoice & Tagihan Terpadu',
     'hpp': 'Konfigurasi HPP Rahasia Produk',
     'roasCalculator': 'Kalkulator ROAS Shopee & ROI TikTok (Owner)',
+    'aiConsultant': 'AI Konsultan Bisnis & Growth Mentor (Owner)',
     'hrd': 'HRD, Presensi & Penggajian Karyawan',
     'rejectReport': 'Laporan Reject & Kerugian Produksi',
     'report': 'Laporan Bisnis & Rekapitulasi',
@@ -864,6 +871,9 @@ function renderActiveView(tabId) {
       break;
     case 'roasCalculator':
       loadRoasCalculatorView(container);
+      break;
+    case 'aiConsultant':
+      loadAiConsultantView(container);
       break;
     case 'hrd':
       loadHRDView(container);
@@ -23596,6 +23606,839 @@ function updateRoasCalcDOM_() {
       }
     }
   }
+}
+
+// ============================================================================
+// ARTEES AI CONSULTANT (/ai-consultant) & TOPBAR AI COPILOT DRAWER (v1)
+// ============================================================================
+window._aiUiState = window._aiUiState || {
+  ownerTab: 'audit',
+  drawerOpen: false,
+  drawerMode: 'cs',
+  pulseData: null,
+  brandDna: null,
+  checklist: [],
+  engine: null,
+  ownerChat: [],
+  drawerChat: [],
+  pendingImageOwner: null,
+  pendingImageDrawer: null,
+  busyOwner: false,
+  busyDrawer: false
+};
+
+function escAiHtml_(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(ch) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch;
+  });
+}
+
+function fmtAiRp_(n) {
+  var v = Math.round(Number(n) || 0);
+  return 'Rp' + v.toLocaleString('id-ID');
+}
+
+function getAiAuthHeaders_() {
+  var h = { 'Content-Type': 'application/json' };
+  var tok = (typeof appState !== 'undefined' && appState && appState.token) || localStorage.getItem('artees_token') || '';
+  if (tok) h['Authorization'] = 'Bearer ' + tok;
+  return h;
+}
+
+function loadAiLocalHistory_(key) {
+  try {
+    var raw = localStorage.getItem(key);
+    var parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(-20) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveAiLocalHistory_(key, list) {
+  try {
+    localStorage.setItem(key, JSON.stringify((list || []).slice(-20)));
+  } catch (e) {}
+}
+
+function copyAiText_(btn, encodedText) {
+  var text = '';
+  try { text = decodeURIComponent(encodedText || ''); } catch (e) { text = encodedText || ''; }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function() {
+      if (typeof showToast === 'function') showToast('Teks disalin ke clipboard!', 'success');
+      if (btn) {
+        var old = btn.innerText;
+        btn.innerText = '✓ Tersalin';
+        setTimeout(function() { btn.innerText = old; }, 1400);
+      }
+    }).catch(function() {});
+  }
+}
+
+function compressAiImageFile_(file, cb) {
+  if (!file || !file.type || file.type.indexOf('image/') !== 0) {
+    if (typeof showToast === 'function') showToast('Pilih file gambar JPG/PNG/WebP.', 'error');
+    return;
+  }
+  var reader = new FileReader();
+  reader.onload = function(ev) {
+    var img = new Image();
+    img.onload = function() {
+      var maxW = 1024;
+      var w = img.width || 800;
+      var h = img.height || 600;
+      if (w > maxW) {
+        h = Math.round((h * maxW) / w);
+        w = maxW;
+      }
+      var canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      var ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      var dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+      var b64 = dataUrl.split(',')[1] || '';
+      cb({ dataUrl: dataUrl, base64: b64, mime: 'image/jpeg', name: file.name || 'screenshot.jpg' });
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function postAiAgent_(payload, cb) {
+  var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  var timer = ctrl ? setTimeout(function() { ctrl.abort(); }, 25000) : null;
+  fetch('/api/ai-agent', {
+    method: 'POST',
+    headers: getAiAuthHeaders_(),
+    signal: ctrl ? ctrl.signal : undefined,
+    body: JSON.stringify(payload || {})
+  }).then(function(res) {
+    return res.json().then(function(data) {
+      if (timer) clearTimeout(timer);
+      cb(null, data, res.status);
+    });
+  }).catch(function(err) {
+    if (timer) clearTimeout(timer);
+    cb(err || new Error('Gagal menghubungi AI'), null, 0);
+  });
+}
+
+function destroyAiCopilotUi() {
+  var st = window._aiUiState;
+  st.drawerOpen = false;
+  var topBtn = document.getElementById('aiCopilotTopBtn');
+  if (topBtn) topBtn.style.display = 'none';
+  var dr = document.getElementById('aiCopilotDrawer');
+  if (dr) dr.remove();
+}
+
+function loadAiConsultantView(container) {
+  if (!container) return;
+  var r = (appState.user && appState.user.role ? appState.user.role : '').toUpperCase();
+  if (r !== 'OWNER' && r !== 'SUPERADMIN') {
+    container.innerHTML =
+      '<div class="content-card"><p style="padding:24px;color:#dc2626;font-weight:700;">' +
+        'Akses ditolak: AI Konsultan Bisnis hanya dapat diakses oleh Owner.' +
+      '</p></div>';
+    return;
+  }
+  var st = window._aiUiState;
+  if (!st.ownerChat.length) {
+    st.ownerChat = loadAiLocalHistory_('artees_ai_owner_chat');
+  }
+  renderAiConsultantShell_(container);
+  fetchAiOwnerPulse_(false);
+}
+
+function fetchAiOwnerPulse_(forceFresh) {
+  var url = '/api/ai-agent/pulse' + (forceFresh ? '?fresh=1' : '');
+  fetch(url, { headers: getAiAuthHeaders_() })
+    .then(function(r) { return r.json(); })
+    .then(function(res) {
+      if (!res || res.error) return;
+      var st = window._aiUiState;
+      st.pulseData = res.pulse || null;
+      st.brandDna = res.brandDna || null;
+      st.checklist = Array.isArray(res.checklist) ? res.checklist : [];
+      st.engine = res.engine || null;
+      var c = document.getElementById('viewContainer');
+      if (appState.currentTab === 'aiConsultant' && c) {
+        renderAiConsultantShell_(c);
+      }
+    })
+    .catch(function() {});
+}
+
+function switchAiOwnerTab_(tabId) {
+  window._aiUiState.ownerTab = tabId;
+  var c = document.getElementById('viewContainer');
+  if (c) renderAiConsultantShell_(c);
+}
+
+function renderAiConsultantShell_(container) {
+  var st = window._aiUiState;
+  var p = st.pulseData;
+  var eng = st.engine || {};
+  var active = st.ownerTab || 'audit';
+
+  var statusBadge = (eng.hasGeminiKey || eng.hasGroqKey)
+    ? '<span style="background:rgba(16,185,129,0.22);border:1px solid rgba(110,231,183,0.5);color:#d1fae5;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:800;">● AI Aktif (' +
+        (eng.hasGeminiKey ? 'Gemini' : '') + (eng.hasGeminiKey && eng.hasGroqKey ? ' + ' : '') + (eng.hasGroqKey ? 'Groq' : '') +
+      ') • Sisa Kuota Hari Ini: ' + (eng.quotaRemaining != null ? eng.quotaRemaining : '-') + '</span>'
+    : '<span style="background:rgba(245,158,11,0.25);border:1px solid rgba(252,211,77,0.6);color:#fef3c7;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:800;">⚠ Menunggu GEMINI_API_KEY di .env Server (Business Pulse tetap live)</span>';
+
+  var pulseHtml = '';
+  if (!p) {
+    pulseHtml = '<div class="ai-card" style="text-align:center;color:#64748b;font-size:13px;">Memuat Live Business Pulse dari PostgreSQL...</div>';
+  } else {
+    var w7 = p.window7d || {};
+    var w30 = p.window30d || {};
+    var rec = p.receivables || {};
+    var platRows = (w30.byPlatform || []).map(function(ch) {
+      return '<tr>' +
+        '<td style="font-weight:700;">' + escAiHtml_(ch.channel) + '</td>' +
+        '<td style="text-align:center;">' + ch.orders + ' ord / ' + ch.pcs + ' pcs</td>' +
+        '<td style="text-align:right;font-weight:700;">' + fmtAiRp_(ch.net) + '</td>' +
+        '<td style="text-align:right;color:#dc2626;">' + fmtAiRp_(ch.adminFee) + '</td>' +
+      '</tr>';
+    }).join('');
+    var topProdHtml = (w30.topProducts || []).slice(0, 5).map(function(pr, i) {
+      return '<div style="display:flex;justify-content:space-between;font-size:12px;padding:4px 0;border-bottom:1px dashed #e2e8f0;">' +
+        '<span><strong>#' + (i + 1) + '</strong> ' + escAiHtml_(pr.namaModel) + ' <small style="color:#64748b;">(' + escAiHtml_(pr.materialKain) + ')</small></span>' +
+        '<strong>' + pr.pcs + ' pcs</strong>' +
+      '</div>';
+    }).join('') || '<div style="font-size:12px;color:#64748b;">Belum ada data item 30 hari.</div>';
+
+    pulseHtml =
+      '<div class="ai-pulse-grid">' +
+        '<div class="ai-kpi-box">' +
+          '<div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Performa 7 Hari Terakhir</div>' +
+          '<div style="font-size:20px;font-weight:800;color:#0f172a;margin:4px 0;">' + fmtAiRp_(w7.netBill) + '</div>' +
+          '<div style="font-size:12px;color:#475569;"><strong>' + (w7.ordersCount || 0) + '</strong> order • <strong>' + (w7.totalPcs || 0) + '</strong> pcs</div>' +
+        '</div>' +
+        '<div class="ai-kpi-box">' +
+          '<div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Tagihan Bersih 30 Hari</div>' +
+          '<div style="font-size:20px;font-weight:800;color:#4f46e5;margin:4px 0;">' + fmtAiRp_(w30.netBill) + '</div>' +
+          '<div style="font-size:12px;color:#475569;"><strong>' + (w30.ordersCount || 0) + '</strong> order • <strong>' + (w30.totalPcs || 0) + '</strong> pcs</div>' +
+        '</div>' +
+        '<div class="ai-kpi-box">' +
+          '<div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Potongan Admin MP &amp; Diskon (30h)</div>' +
+          '<div style="font-size:20px;font-weight:800;color:#dc2626;margin:4px 0;">' + fmtAiRp_((w30.adminFee || 0) + (w30.discount || 0)) + '</div>' +
+          '<div style="font-size:12px;color:#475569;">Admin MP: ' + fmtAiRp_(w30.adminFee) + '</div>' +
+        '</div>' +
+        '<div class="ai-kpi-box">' +
+          '<div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Piutang Berjalan + Makloon</div>' +
+          '<div style="font-size:20px;font-weight:800;color:#d97706;margin:4px 0;">' + fmtAiRp_((rec.totalSisaTagihan || 0) + (rec.makloonSisaTagihan || 0)) + '</div>' +
+          '<div style="font-size:12px;color:#475569;">' + (rec.unpaidOrdersCount || 0) + ' order + ' + (rec.makloonUnpaidCount || 0) + ' inv makloon</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="ai-split-grid">' +
+        '<div class="ai-card">' +
+          '<div style="font-size:13px;font-weight:800;color:#0f172a;margin-bottom:8px;">📊 Breakdown Channel 30 Hari Terakhir</div>' +
+          '<table class="data-table" style="font-size:12px;"><thead><tr><th>Channel</th><th style="text-align:center;">Volume</th><th style="text-align:right;">Tagihan Bersih</th><th style="text-align:right;">Admin MP</th></tr></thead><tbody>' +
+            (platRows || '<tr><td colspan="4" style="text-align:center;color:#64748b;">Belum ada order 30 hari terakhir.</td></tr>') +
+          '</tbody></table>' +
+        '</div>' +
+        '<div class="ai-card">' +
+          '<div style="font-size:13px;font-weight:800;color:#0f172a;margin-bottom:8px;">🏆 Produk Terlaris 30 Hari Terakhir</div>' +
+          topProdHtml +
+        '</div>' +
+      '</div>';
+  }
+
+  var tabBtn = function(id, label) {
+    return '<button type="button" class="ai-tab-pill ' + (active === id ? 'active' : '') + '" onclick="switchAiOwnerTab_(\'' + id + '\')">' + label + '</button>';
+  };
+
+  var bodyHtml = '';
+  if (active === 'audit') {
+    bodyHtml = renderAiAuditAndChatHtml_('owner_consultant');
+  } else if (active === 'content') {
+    bodyHtml = renderAiContentStudioHtml_('owner');
+  } else {
+    bodyHtml = renderAiBrandDnaAndChecklistHtml_();
+  }
+
+  container.innerHTML =
+    '<div class="ai-shell">' +
+      '<div class="ai-hero-card">' +
+        '<div>' +
+          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">' +
+            '<h3 style="margin:0;font-size:18px;font-weight:800;">✨ ARTEES × Riseon — AI Growth Mentor &amp; Business Command</h3>' +
+            statusBadge +
+          '</div>' +
+          '<div style="font-size:12.5px;opacity:0.9;">Analisa omzet real-time PostgreSQL, Audit Funnel Shopee &amp; TikTok, Generator Konten Riseon &amp; Makloon ARTEES.</div>' +
+        '</div>' +
+        '<button type="button" class="btn btn-secondary btn-sm" style="background:rgba(255,255,255,0.16);color:#ffffff;border:1px solid rgba(255,255,255,0.35);" onclick="fetchAiOwnerPulse_(true)">🔄 Segarkan Data DB</button>' +
+      '</div>' +
+      pulseHtml +
+      '<div class="ai-tabs-bar">' +
+        tabBtn('audit', '🎯 Audit Shopee/TikTok & Konsultasi CMO AI') +
+        tabBtn('content', '🎬 AI Content Studio (Riseon & ARTEES)') +
+        tabBtn('dna', '🧬 Dual Brand DNA & Checklist Eksekusi 7 Hari') +
+      '</div>' +
+      bodyHtml +
+    '</div>';
+
+  bindAiOwnerEvents_();
+}
+
+function renderAiChatMessagesHtml_(msgs) {
+  if (!msgs || !msgs.length) {
+    return '<div style="text-align:center;padding:24px;color:#64748b;font-size:12.5px;">Belum ada percakapan. Klik salah satu tombol aksi cepat atau ketik pertanyaan Bos di bawah!</div>';
+  }
+  return msgs.map(function(m) {
+    var cls = m.role === 'user' ? 'user' : 'assistant';
+    var copyBtn = m.role === 'assistant'
+      ? '<div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid #f1f5f9;padding-top:4px;">' +
+          '<small style="color:#94a3b8;font-size:10px;">' + escAiHtml_(m.meta || 'ARTEES AI') + '</small>' +
+          '<button type="button" class="btn btn-secondary btn-sm" style="padding:2px 8px;font-size:10.5px;" onclick="copyAiText_(this, \'' + encodeURIComponent(m.text || '') + '\')">📋 Salin</button>' +
+        '</div>'
+      : '';
+    return '<div class="ai-msg-bubble ' + cls + '">' +
+      (m.imagePreview ? '<img src="' + escAiHtml_(m.imagePreview) + '" style="max-width:180px;border-radius:8px;display:block;margin-bottom:6px;">' : '') +
+      escAiHtml_(m.text || '') +
+      copyBtn +
+    '</div>';
+  }).join('');
+}
+
+function renderAiAuditAndChatHtml_() {
+  var st = window._aiUiState;
+  var imgBox = st.pendingImageOwner
+    ? '<div style="display:flex;align-items:center;gap:8px;background:#eef2ff;padding:6px 10px;border-radius:8px;margin-bottom:8px;">' +
+        '<img src="' + escAiHtml_(st.pendingImageOwner.dataUrl) + '" style="width:44px;height:44px;object-fit:cover;border-radius:6px;">' +
+        '<span style="font-size:11.5px;font-weight:700;color:#3730a3;flex:1;">' + escAiHtml_(st.pendingImageOwner.name) + '</span>' +
+        '<button type="button" class="btn btn-secondary btn-sm" onclick="clearAiPendingImg_(\'owner\')">✕</button>' +
+      '</div>'
+    : '';
+
+  return '<div class="ai-split-grid">' +
+    '<div class="ai-card">' +
+      '<h4 style="margin:0 0 6px 0;font-size:14px;font-weight:800;">🔍 Input Cepat 4 Angka Toko &amp; Diagnosa Funnel</h4>' +
+      '<p style="font-size:12px;color:#64748b;margin:0 0 12px 0;">Isi angka dari Seller Centre Shopee / TikTok (atau paste screenshot ke kolom chat sebelah) untuk tahu tepat di mana bocornya.</p>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">' +
+        '<div><label style="font-size:11px;font-weight:700;">Platform</label><select id="aiFunnelPlat" class="select-control" style="width:100%;"><option value="Shopee Riseon">Shopee (Riseon)</option><option value="TikTok Shop Riseon">TikTok Shop (Riseon)</option><option value="B2B Makloon ARTEES">B2B Makloon ARTEES</option></select></div>' +
+        '<div><label style="font-size:11px;font-weight:700;">Rata-rata Order / AOV (Rp)</label><input type="number" id="aiFunnelAov" class="input-control" style="width:100%;" placeholder="115000" value="115000"></div>' +
+        '<div><label style="font-size:11px;font-weight:700;">Total Views / Impresi</label><input type="number" id="aiFunnelViews" class="input-control" style="width:100%;" placeholder="Contoh: 2500"></div>' +
+        '<div><label style="font-size:11px;font-weight:700;">Total Klik Produk</label><input type="number" id="aiFunnelClicks" class="input-control" style="width:100%;" placeholder="Contoh: 45"></div>' +
+        '<div><label style="font-size:11px;font-weight:700;">Jumlah Order / Checkout</label><input type="number" id="aiFunnelOrders" class="input-control" style="width:100%;" placeholder="Contoh: 2"></div>' +
+        '<div><label style="font-size:11px;font-weight:700;">Biaya Iklan (Rp)</label><input type="number" id="aiFunnelSpend" class="input-control" style="width:100%;" placeholder="Contoh: 50000"></div>' +
+      '</div>' +
+      '<button type="button" class="btn btn-primary" style="width:100%;margin-bottom:12px;" onclick="runAiFunnelDiagnosis_()">🚀 Analisa Kebocoran Funnel &amp; Solusi</button>' +
+      '<div style="font-size:11.5px;font-weight:800;color:#334155;margin-bottom:6px;">Aksi Strategis 1-Klik Berbasis Data ARTEES:</div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px;">' +
+        '<button type="button" class="ai-chip-btn" onclick="sendAiOwnerPreset_(\'Audit performa order Shopee & TikTok saya 30 hari terakhir dari database, lalu susunkan Action Plan 7 hari yang paling realistis untuk menaikkan order Riseon.\')">📈 Action Plan 7 Hari</button>' +
+        '<button type="button" class="ai-chip-btn" onclick="sendAiOwnerPreset_(\'Analisa margin, potongan biaya admin marketplace, dan piutang berjalan saya saat ini. Mana yang paling berisiko bikin boncos?\')">💸 Audit Kebocoran Profit</button>' +
+        '<button type="button" class="ai-chip-btn" onclick="sendAiOwnerPreset_(\'Susunkan strategi rekrutmen Affiliate TikTok & Shopee khusus produk hero Riseon (TurtleNeck R-Flow Cewe & Oneck) tanpa bakar budget iklan di awal.\')">🤝 Strategi Affiliate</button>' +
+        '<button type="button" class="ai-chip-btn" onclick="sendAiOwnerPreset_(\'Buatkan penawaran B2B WhatsApp & konsep konten untuk mencari klien Makloon Sublim Full Order dan Makloon Print+Press ARTEES.\')">🏭 Cari Order Makloon</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="ai-card">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
+        '<h4 style="margin:0;font-size:14px;font-weight:800;">💬 Konsultasi CMO AI (Bisa Paste Screenshot Ctrl+V)</h4>' +
+        '<button type="button" class="btn btn-secondary btn-sm" onclick="clearAiOwnerChat_()">Bersihkan</button>' +
+      '</div>' +
+      '<div class="ai-chat-feed" id="aiOwnerChatFeed">' + renderAiChatMessagesHtml_(st.ownerChat) + '</div>' +
+      '<div style="margin-top:10px;">' +
+        imgBox +
+        '<div style="display:flex;gap:6px;align-items:flex-end;">' +
+          '<label class="btn btn-secondary btn-sm" style="cursor:pointer;white-space:nowrap;" title="Upload Screenshot Seller Centre">📷 Gambar<input type="file" accept="image/*" style="display:none;" onchange="handleAiFileSelect_(this, \'owner\')"></label>' +
+          '<textarea id="aiOwnerInput" class="input-control" rows="2" style="flex:1;resize:vertical;font-size:12.5px;" placeholder="Tanya strategi Shopee/TikTok, evaluasi iklan, atau paste screenshot Seller Centre (Ctrl+V)..."></textarea>' +
+          '<button type="button" class="btn btn-primary" id="btnAiOwnerSend" onclick="submitAiOwnerChat_()" ' + (st.busyOwner ? 'disabled' : '') + '>' + (st.busyOwner ? '...' : 'Kirim') + '</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+  '</div>';
+}
+
+function renderAiContentStudioHtml_(targetCtx) {
+  var isOwnerCtx = (targetCtx === 'owner');
+  var outId = isOwnerCtx ? 'aiContentStudioOwnerOut' : 'aiContentStudioDrawerOut';
+  return '<div class="' + (isOwnerCtx ? 'ai-split-grid' : '') + '">' +
+    '<div class="ai-card" style="' + (isOwnerCtx ? '' : 'border:none;padding:0;') + '">' +
+      '<h4 style="margin:0 0 8px 0;font-size:14px;font-weight:800;">🎬 AI Content Studio — Riseon &amp; ARTEES</h4>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">' +
+        '<div><label style="font-size:11px;font-weight:700;">Pilih Brand</label>' +
+          '<select id="aiCsBrand_' + targetCtx + '" class="select-control" style="width:100%;">' +
+            '<option value="Riseon Sportswear (Activewear Retail Shopee/TikTok)">Riseon (Retail Shopee/TikTok)</option>' +
+            '<option value="ARTEES (Makloon Sublim Full Order & Print+Press)">ARTEES (Jasa Makloon & Full Order)</option>' +
+          '</select></div>' +
+        '<div><label style="font-size:11px;font-weight:700;">Produk / Fokus</label>' +
+          '<input type="text" id="aiCsProduct_' + targetCtx + '" class="input-control" style="width:100%;" value="Riseon TurtleNeck Fullprint Cewe (Bahan R-Flow Quick-Dry Hijab Friendly)" placeholder="Nama produk / layanan"></div>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">' +
+        '<div><label style="font-size:11px;font-weight:700;">Jenis Output Konten</label>' +
+          '<select id="aiCsFormat_' + targetCtx + '" class="select-control" style="width:100%;">' +
+            '<option value="5 Hook Video 3 Detik Pertama + Script TikTok/Reels Lengkap (Visual Scene, Teks Layar, Voiceover)">Hook 3 Detik + Script Video FYP</option>' +
+            '<option value="Rundown & Script Live Selling TikTok/Shopee 60 Menit (Pembuka, Demo Kain, Voucher, Closing)">Script Live Selling TikTok &amp; Shopee</option>' +
+            '<option value="Optimasi Judul SEO Shopee, Bullet Deskripsi Persuasif & Ide Thumbnail Klik Tinggi">Optimasi SEO Judul &amp; Deskripsi Shopee</option>' +
+            '<option value="Kalender Ide Konten 7 Hari Berurutan (Angle Edukasi, Demo, Social Proof, Hard-Sell)">Kalender Ide Konten 7 Hari</option>' +
+            '<option value="Copywriting Penawaran B2B WhatsApp & Caption Reels untuk Jasa Makloon Sublim/Print+Press">Copywriting B2B Makloon ARTEES</option>' +
+          '</select></div>' +
+        '<div><label style="font-size:11px;font-weight:700;">Catatan / Promo Khusus (Opsional)</label>' +
+          '<input type="text" id="aiCsNote_' + targetCtx + '" class="input-control" style="width:100%;" placeholder="Contoh: Gratis Ongkir / Voucher Live"></div>' +
+      '</div>' +
+      '<button type="button" class="btn btn-primary" style="width:100%;" onclick="generateAiContentStudio_(\'' + targetCtx + '\')">✨ Generate Materi Konten Sekarang</button>' +
+    '</div>' +
+    '<div class="ai-card" style="margin-top:' + (isOwnerCtx ? '0' : '12px') + ';">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
+        '<strong style="font-size:13px;">Hasil Materi Konten</strong>' +
+        '<button type="button" class="btn btn-secondary btn-sm" onclick="copyAiFromEl_(this, \'' + outId + '\')">📋 Salin Semua</button>' +
+      '</div>' +
+      '<div id="' + outId + '" style="min-height:220px;max-height:420px;overflow-y:auto;background:#f8fafc;border:1px solid var(--border-color);border-radius:10px;padding:12px;font-size:12.5px;line-height:1.6;white-space:pre-wrap;color:#0f172a;">Pilih brand, produk, dan format konten lalu klik Generate.</div>' +
+    '</div>' +
+  '</div>';
+}
+
+function copyAiFromEl_(btn, elId) {
+  var el = document.getElementById(elId);
+  if (!el) return;
+  copyAiText_(btn, encodeURIComponent(el.innerText || ''));
+}
+
+function generateAiContentStudio_(targetCtx) {
+  var brand = (document.getElementById('aiCsBrand_' + targetCtx) || {}).value || 'Riseon';
+  var prod = (document.getElementById('aiCsProduct_' + targetCtx) || {}).value || '';
+  var fmt = (document.getElementById('aiCsFormat_' + targetCtx) || {}).value || '';
+  var note = (document.getElementById('aiCsNote_' + targetCtx) || {}).value || '';
+  var outEl = document.getElementById(targetCtx === 'owner' ? 'aiContentStudioOwnerOut' : 'aiContentStudioDrawerOut');
+  if (outEl) outEl.innerText = 'Sedang menyusun materi konten terbaik untuk ' + brand + '...';
+
+  var prompt = 'Buatkan materi konten siap pakai:\n' +
+    '- Brand: ' + brand + '\n' +
+    '- Produk/Layanan: ' + prod + '\n' +
+    '- Format: ' + fmt + '\n' +
+    (note ? '- Catatan Promo: ' + note + '\n' : '') +
+    'Pastikan bahasanya natural Indonesia, langsung bisa dipraktekkan tim konten/host live, menonjolkan keunggulan bahan R-Flow / hasil sublim presisi.';
+
+  postAiAgent_({ mode: 'content_studio', message: prompt, currentTab: appState.currentTab }, function(err, data) {
+    if (!outEl) return;
+    if (err || !data) {
+      outEl.innerText = 'Gagal terhubung ke server AI. Coba lagi.';
+      return;
+    }
+    outEl.innerText = data.reply || data.error || 'Tidak ada respons.';
+  });
+}
+
+function renderAiBrandDnaAndChecklistHtml_() {
+  var st = window._aiUiState;
+  var dna = st.brandDna || {};
+  var chk = st.checklist || [];
+  var chkHtml = chk.map(function(it, idx) {
+    return '<div style="display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:6px;background:' + (it.done ? '#f0fdf4' : '#ffffff') + ';">' +
+      '<input type="checkbox" ' + (it.done ? 'checked' : '') + ' onchange="toggleAiChecklistItem_(' + idx + ')" style="margin-top:3px;width:16px;height:16px;cursor:pointer;">' +
+      '<div style="flex:1;font-size:12.5px;' + (it.done ? 'text-decoration:line-through;color:#64748b;' : 'color:#0f172a;font-weight:600;') + '">' +
+        '<span class="status-pill" style="font-size:10px;padding:1px 6px;margin-right:6px;background:#eef2ff;color:#3730a3;">' + escAiHtml_(it.category || 'Konten') + '</span>' +
+        escAiHtml_(it.title) +
+      '</div>' +
+      '<button type="button" class="btn btn-secondary btn-sm" style="padding:2px 6px;color:#dc2626;" onclick="removeAiChecklistItem_(' + idx + ')">✕</button>' +
+    '</div>';
+  }).join('');
+
+  return '<div class="ai-split-grid">' +
+    '<div class="ai-card">' +
+      '<h4 style="margin:0 0 8px 0;font-size:14px;font-weight:800;">🧬 Dual Brand DNA (Tersinkronisasi di Database)</h4>' +
+      '<div style="display:grid;gap:8px;">' +
+        '<div><label style="font-size:11px;font-weight:700;">Produk Hero Riseon (Retail Shopee/TikTok)</label><textarea id="aiDnaHero" class="input-control" rows="2" style="width:100%;font-size:12px;">' + escAiHtml_(dna.retailHeroProducts || '') + '</textarea></div>' +
+        '<div><label style="font-size:11px;font-weight:700;">Keunggulan Bahan Riseon</label><input type="text" id="aiDnaMat" class="input-control" style="width:100%;font-size:12px;" value="' + escAiHtml_(dna.retailKeyMaterials || '') + '"></div>' +
+        '<div><label style="font-size:11px;font-weight:700;">Range Harga &amp; Promo Riseon</label><input type="text" id="aiDnaPrice" class="input-control" style="width:100%;font-size:12px;" value="' + escAiHtml_(dna.retailPriceRange || '') + '"></div>' +
+        '<div><label style="font-size:11px;font-weight:700;">Layanan B2B ARTEES (Makloon &amp; Full Order)</label><textarea id="aiDnaB2b" class="input-control" rows="2" style="width:100%;font-size:12px;">' + escAiHtml_(dna.b2bServices || '') + '</textarea></div>' +
+        '<div><label style="font-size:11px;font-weight:700;">Catatan Fokus Owner Saat Ini</label><textarea id="aiDnaNotes" class="input-control" rows="2" style="width:100%;font-size:12px;">' + escAiHtml_(dna.extraNotes || '') + '</textarea></div>' +
+        '<button type="button" class="btn btn-primary" onclick="saveAiBrandDna_()">💾 Simpan Brand DNA</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="ai-card">' +
+      '<h4 style="margin:0 0 8px 0;font-size:14px;font-weight:800;">✅ Checklist Eksekusi Mingguan (Riseon × ARTEES)</h4>' +
+      '<div style="display:flex;gap:6px;margin-bottom:10px;">' +
+        '<select id="aiNewChkCat" class="select-control" style="width:115px;font-size:12px;"><option value="TikTok">TikTok</option><option value="Shopee">Shopee</option><option value="Konten">Konten</option><option value="Margin">Margin</option><option value="B2B ARTEES">B2B ARTEES</option></select>' +
+        '<input type="text" id="aiNewChkTitle" class="input-control" style="flex:1;font-size:12px;" placeholder="Tambah tugas eksekusi baru...">' +
+        '<button type="button" class="btn btn-secondary btn-sm" onclick="addAiChecklistItem_()">+ Tambah</button>' +
+      '</div>' +
+      '<div>' + (chkHtml || '<div style="font-size:12px;color:#64748b;">Belum ada checklist.</div>') + '</div>' +
+    '</div>' +
+  '</div>';
+}
+
+function saveAiBrandDna_() {
+  var st = window._aiUiState;
+  var payload = Object.assign({}, st.brandDna || {}, {
+    retailHeroProducts: (document.getElementById('aiDnaHero') || {}).value || '',
+    retailKeyMaterials: (document.getElementById('aiDnaMat') || {}).value || '',
+    retailPriceRange: (document.getElementById('aiDnaPrice') || {}).value || '',
+    b2bServices: (document.getElementById('aiDnaB2b') || {}).value || '',
+    extraNotes: (document.getElementById('aiDnaNotes') || {}).value || ''
+  });
+  fetch('/api/ai-agent/settings', {
+    method: 'POST',
+    headers: getAiAuthHeaders_(),
+    body: JSON.stringify({ type: 'brandDna', brandDna: payload })
+  }).then(function(r) { return r.json(); }).then(function(res) {
+    if (res && res.ok) {
+      st.brandDna = res.brandDna;
+      if (typeof showToast === 'function') showToast('Brand DNA berhasil disimpan!', 'success');
+    } else if (typeof showToast === 'function') {
+      showToast((res && res.error) || 'Gagal simpan Brand DNA', 'error');
+    }
+  }).catch(function() {});
+}
+
+function persistAiChecklist_() {
+  var st = window._aiUiState;
+  fetch('/api/ai-agent/settings', {
+    method: 'POST',
+    headers: getAiAuthHeaders_(),
+    body: JSON.stringify({ type: 'checklist', checklist: st.checklist })
+  }).then(function(r) { return r.json(); }).then(function(res) {
+    if (res && res.ok) {
+      st.checklist = res.checklist;
+      var c = document.getElementById('viewContainer');
+      if (c && appState.currentTab === 'aiConsultant') renderAiConsultantShell_(c);
+    }
+  }).catch(function() {});
+}
+
+function toggleAiChecklistItem_(idx) {
+  var it = window._aiUiState.checklist[idx];
+  if (!it) return;
+  it.done = !it.done;
+  persistAiChecklist_();
+}
+
+function removeAiChecklistItem_(idx) {
+  window._aiUiState.checklist.splice(idx, 1);
+  persistAiChecklist_();
+}
+
+function addAiChecklistItem_() {
+  var titleEl = document.getElementById('aiNewChkTitle');
+  var catEl = document.getElementById('aiNewChkCat');
+  var title = (titleEl && titleEl.value || '').trim();
+  if (!title) return;
+  window._aiUiState.checklist.unshift({
+    id: 'chk-' + Date.now(),
+    category: (catEl && catEl.value) || 'Konten',
+    title: title,
+    done: false
+  });
+  if (titleEl) titleEl.value = '';
+  persistAiChecklist_();
+}
+
+function bindAiOwnerEvents_() {
+  var inp = document.getElementById('aiOwnerInput');
+  if (inp && !inp._aiBound) {
+    inp._aiBound = true;
+    inp.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        submitAiOwnerChat_();
+      }
+    });
+    inp.addEventListener('paste', function(e) {
+      var items = (e.clipboardData && e.clipboardData.items) || [];
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.indexOf('image/') === 0) {
+          var f = items[i].getAsFile();
+          if (f) {
+            e.preventDefault();
+            compressAiImageFile_(f, function(imgObj) {
+              window._aiUiState.pendingImageOwner = imgObj;
+              var c = document.getElementById('viewContainer');
+              if (c) renderAiConsultantShell_(c);
+            });
+          }
+          break;
+        }
+      }
+    });
+  }
+  var feed = document.getElementById('aiOwnerChatFeed');
+  if (feed) feed.scrollTop = feed.scrollHeight;
+}
+
+function handleAiFileSelect_(input, target) {
+  var file = input && input.files && input.files[0];
+  if (!file) return;
+  compressAiImageFile_(file, function(imgObj) {
+    if (target === 'owner') {
+      window._aiUiState.pendingImageOwner = imgObj;
+      var c = document.getElementById('viewContainer');
+      if (c) renderAiConsultantShell_(c);
+    } else {
+      window._aiUiState.pendingImageDrawer = imgObj;
+      renderAiDrawerContent_();
+    }
+  });
+}
+
+function clearAiPendingImg_(target) {
+  if (target === 'owner') {
+    window._aiUiState.pendingImageOwner = null;
+    var c = document.getElementById('viewContainer');
+    if (c) renderAiConsultantShell_(c);
+  } else {
+    window._aiUiState.pendingImageDrawer = null;
+    renderAiDrawerContent_();
+  }
+}
+
+function clearAiOwnerChat_() {
+  window._aiUiState.ownerChat = [];
+  saveAiLocalHistory_('artees_ai_owner_chat', []);
+  var c = document.getElementById('viewContainer');
+  if (c) renderAiConsultantShell_(c);
+}
+
+function sendAiOwnerPreset_(promptText) {
+  sendAiOwnerMessage_(promptText, null, 'owner_consultant');
+}
+
+function runAiFunnelDiagnosis_() {
+  var fm = {
+    platform: (document.getElementById('aiFunnelPlat') || {}).value || 'Shopee Riseon',
+    aov: Number((document.getElementById('aiFunnelAov') || {}).value) || 0,
+    views: Number((document.getElementById('aiFunnelViews') || {}).value) || 0,
+    clicks: Number((document.getElementById('aiFunnelClicks') || {}).value) || 0,
+    orders: Number((document.getElementById('aiFunnelOrders') || {}).value) || 0,
+    adSpend: Number((document.getElementById('aiFunnelSpend') || {}).value) || 0
+  };
+  var msg = 'Tolong audit performa funnel toko ' + fm.platform + ' dengan angka: Views ' + fm.views + ', Klik ' + fm.clicks + ', Order ' + fm.orders + ', Biaya Iklan Rp' + fm.adSpend.toLocaleString('id-ID') + ', AOV Rp' + fm.aov.toLocaleString('id-ID') + '. Jelaskan bocor di bagian mana dan 3 langkah perbaikan tercepat.';
+  sendAiOwnerMessage_(msg, fm, 'funnel_audit');
+}
+
+function submitAiOwnerChat_() {
+  var inp = document.getElementById('aiOwnerInput');
+  var msg = (inp && inp.value || '').trim();
+  if (!msg && !window._aiUiState.pendingImageOwner) return;
+  if (inp) inp.value = '';
+  sendAiOwnerMessage_(msg || 'Tolong analisa gambar Seller Centre / produk ini.', null, 'owner_consultant');
+}
+
+function sendAiOwnerMessage_(msg, funnelMetrics, mode) {
+  var st = window._aiUiState;
+  if (st.busyOwner) return;
+  var img = st.pendingImageOwner;
+  st.pendingImageOwner = null;
+  st.busyOwner = true;
+
+  var history = st.ownerChat.slice(-6).map(function(x) { return { role: x.role, text: x.text }; });
+  st.ownerChat.push({ role: 'user', text: msg, imagePreview: img ? img.dataUrl : '' });
+  st.ownerChat.push({ role: 'assistant', text: 'Sedang menganalisa data ARTEES & menyusun strategi...', meta: 'Memproses...' });
+  var c = document.getElementById('viewContainer');
+  if (c && appState.currentTab === 'aiConsultant') renderAiConsultantShell_(c);
+
+  postAiAgent_({
+    mode: mode || 'owner_consultant',
+    message: msg,
+    currentTab: appState.currentTab,
+    funnelMetrics: funnelMetrics || undefined,
+    history: history,
+    imageBase64: img ? img.base64 : undefined,
+    imageMime: img ? img.mime : undefined
+  }, function(err, data) {
+    st.busyOwner = false;
+    st.ownerChat.pop();
+    if (err || !data) {
+      st.ownerChat.push({ role: 'assistant', text: 'Gagal menghubungi server AI. Periksa koneksi lalu coba lagi.', meta: 'Error' });
+    } else {
+      st.ownerChat.push({
+        role: 'assistant',
+        text: data.reply || data.error || 'Tidak ada jawaban.',
+        meta: (data.provider && data.provider !== 'none') ? (data.provider.toUpperCase() + ' • Sisa kuota: ' + data.quotaRemaining) : 'Info Sistem'
+      });
+    }
+    saveAiLocalHistory_('artees_ai_owner_chat', st.ownerChat);
+    var c2 = document.getElementById('viewContainer');
+    if (c2 && appState.currentTab === 'aiConsultant') renderAiConsultantShell_(c2);
+  });
+}
+
+// ============================================================================
+// TOPBAR AI COPILOT DRAWER (OWNER, ADMIN, ADMIN_ORDER)
+// ============================================================================
+function ensureAiDrawerDom_() {
+  var dr = document.getElementById('aiCopilotDrawer');
+  if (dr) return dr;
+  dr = document.createElement('div');
+  dr.id = 'aiCopilotDrawer';
+  dr.className = 'ai-drawer-backdrop';
+  dr.onclick = function(e) {
+    if (e.target === dr) closeAiCopilotDrawer();
+  };
+  dr.innerHTML = '<div class="ai-drawer-panel" id="aiCopilotDrawerPanel"></div>';
+  document.body.appendChild(dr);
+  return dr;
+}
+
+function openAiCopilotDrawer() {
+  var r = (appState.user && appState.user.role ? appState.user.role : '').toUpperCase();
+  var allowed = (r === 'OWNER' || r === 'SUPERADMIN' || r === 'ADMIN' || r === 'ADMIN_OPERASIONAL' || r === 'ADMIN_ORDER' || r === 'OPERASIONAL');
+  if (!allowed) return;
+  var st = window._aiUiState;
+  if (!st.drawerChat.length) {
+    st.drawerChat = loadAiLocalHistory_('artees_ai_drawer_chat_' + (appState.user && appState.user.userId || 'u'));
+  }
+  st.drawerOpen = true;
+  var dr = ensureAiDrawerDom_();
+  dr.classList.add('open');
+  renderAiDrawerContent_();
+}
+
+function closeAiCopilotDrawer() {
+  window._aiUiState.drawerOpen = false;
+  var dr = document.getElementById('aiCopilotDrawer');
+  if (dr) dr.classList.remove('open');
+}
+
+function switchAiDrawerMode_(m) {
+  window._aiUiState.drawerMode = m;
+  renderAiDrawerContent_();
+}
+
+function renderAiDrawerContent_() {
+  var panel = document.getElementById('aiCopilotDrawerPanel');
+  if (!panel) return;
+  var st = window._aiUiState;
+  var r = (appState.user && appState.user.role ? appState.user.role : '').toUpperCase();
+  var isOwner = (r === 'OWNER' || r === 'SUPERADMIN');
+  var activeMode = st.drawerMode || 'cs';
+  var curTab = (appState && appState.currentTab) || 'dashboard';
+
+  var imgBox = st.pendingImageDrawer
+    ? '<div style="display:flex;align-items:center;gap:8px;background:#eef2ff;padding:6px 10px;border-radius:8px;margin-bottom:6px;">' +
+        '<img src="' + escAiHtml_(st.pendingImageDrawer.dataUrl) + '" style="width:36px;height:36px;object-fit:cover;border-radius:6px;">' +
+        '<span style="font-size:11px;font-weight:700;color:#3730a3;flex:1;">' + escAiHtml_(st.pendingImageDrawer.name) + '</span>' +
+        '<button type="button" class="btn btn-secondary btn-sm" onclick="clearAiPendingImg_(\'drawer\')">✕</button>' +
+      '</div>'
+    : '';
+
+  var quickChips = isOwner
+    ? '<button type="button" class="ai-chip-btn" onclick="sendAiDrawerPreset_(\'Rekap singkat order & omzet 7 hari terakhir.\', \'owner_consultant\')">📊 Rekap 7 Hari</button>' +
+      '<button type="button" class="ai-chip-btn" onclick="sendAiDrawerPreset_(\'Ada order dengan deadline dekat atau piutang besar?\', \'owner_consultant\')">⏰ Deadline &amp; Piutang</button>' +
+      '<button type="button" class="ai-chip-btn" onclick="sendAiDrawerPreset_(\'Jelaskan cara pakai halaman ' + escAiHtml_(curTab) + ' ini.\', \'sop_guide\')">📘 SOP Halaman Ini</button>'
+    : '<button type="button" class="ai-chip-btn" onclick="sendAiDrawerPreset_(\'Jelaskan cara memakai halaman/menu ' + escAiHtml_(curTab) + ' yang sedang saya buka beserta hal penting yang sering bikin bingung.\', \'sop_guide\')">📘 Cara Pakai Menu Ini</button>' +
+      '<button type="button" class="ai-chip-btn" onclick="sendAiDrawerPreset_(\'Kenapa di Lembar Kerja Produksi tombol DESAIN, SUBLIM, dan QC tidak bisa diklik oleh Admin?\', \'sop_guide\')">🔒 Kenapa Tombol Terkunci?</button>' +
+      '<button type="button" class="ai-chip-btn" onclick="sendAiDrawerPreset_(\'Cek order mana saja yang deadline dekat atau terlambat.\', \'admin_cs\')">⏰ Order Deadline Dekat</button>' +
+      '<button type="button" class="ai-chip-btn" onclick="sendAiDrawerPreset_(\'Buatkan draf chat WhatsApp/Shopee yang sopan untuk update ke pembeli bahwa pesanannya sedang proses QC dan segera dikirim.\', \'admin_cs\')">💬 Draf Chat Konsumen</button>';
+
+  var bodyInner = '';
+  if (activeMode === 'content') {
+    bodyInner = '<div style="padding:14px;overflow-y:auto;flex:1;">' + renderAiContentStudioHtml_('drawer') + '</div>';
+  } else {
+    bodyInner =
+      '<div style="padding:10px 14px;border-bottom:1px solid var(--border-color);background:#f8fafc;">' +
+        '<div style="font-size:11px;font-weight:700;color:#64748b;margin-bottom:6px;">Halaman Aktif: <strong>' + escAiHtml_(curTab) + '</strong> • Pintasan Cepat:</div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:5px;">' + quickChips + '</div>' +
+      '</div>' +
+      '<div class="ai-chat-feed" id="aiDrawerChatFeed" style="flex:1;max-height:none;border:none;border-radius:0;">' +
+        renderAiChatMessagesHtml_(st.drawerChat) +
+      '</div>' +
+      '<div style="padding:10px 12px;border-top:1px solid var(--border-color);background:#ffffff;">' +
+        imgBox +
+        '<div style="display:flex;gap:6px;align-items:flex-end;">' +
+          '<label class="btn btn-secondary btn-sm" style="cursor:pointer;" title="Upload / Paste Screenshot">📷<input type="file" accept="image/*" style="display:none;" onchange="handleAiFileSelect_(this, \'drawer\')"></label>' +
+          '<textarea id="aiDrawerInput" class="input-control" rows="2" style="flex:1;resize:none;font-size:12.5px;" placeholder="Tanya status order, cara pakai menu, draf chat CS, atau paste screenshot (Ctrl+V)..."></textarea>' +
+          '<button type="button" class="btn btn-primary" onclick="submitAiDrawerChat_()" ' + (st.busyDrawer ? 'disabled' : '') + '>' + (st.busyDrawer ? '...' : 'Kirim') + '</button>' +
+        '</div>' +
+      '</div>';
+  }
+
+  panel.innerHTML =
+    '<div style="padding:14px 16px;background:linear-gradient(135deg,#1e1b4b,#4f46e5);color:#ffffff;display:flex;justify-content:space-between;align-items:center;">' +
+      '<div>' +
+        '<div style="font-size:14px;font-weight:800;">✨ ARTEES AI Copilot</div>' +
+        '<div style="font-size:11px;opacity:0.85;">' + (isOwner ? 'Mode Owner + SOP + CS' : 'Asisten CS + Panduan SOP ARTEES + Konten') + '</div>' +
+      '</div>' +
+      '<button type="button" class="btn btn-secondary btn-sm" style="background:rgba(255,255,255,0.18);color:#fff;border:none;" onclick="closeAiCopilotDrawer()">✕</button>' +
+    '</div>' +
+    '<div style="display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--border-color);background:#ffffff;">' +
+      '<button type="button" class="ai-tab-pill ' + (activeMode === 'cs' ? 'active' : '') + '" style="flex:1;padding:6px 8px;font-size:11.5px;" onclick="switchAiDrawerMode_(\'cs\')">💬 Asisten &amp; SOP Sistem</button>' +
+      '<button type="button" class="ai-tab-pill ' + (activeMode === 'content' ? 'active' : '') + '" style="flex:1;padding:6px 8px;font-size:11.5px;" onclick="switchAiDrawerMode_(\'content\')">🎬 AI Content Studio</button>' +
+    '</div>' +
+    bodyInner;
+
+  var dInp = document.getElementById('aiDrawerInput');
+  if (dInp && !dInp._aiBound) {
+    dInp._aiBound = true;
+    dInp.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        submitAiDrawerChat_();
+      }
+    });
+    dInp.addEventListener('paste', function(e) {
+      var items = (e.clipboardData && e.clipboardData.items) || [];
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.indexOf('image/') === 0) {
+          var f = items[i].getAsFile();
+          if (f) {
+            e.preventDefault();
+            compressAiImageFile_(f, function(imgObj) {
+              window._aiUiState.pendingImageDrawer = imgObj;
+              renderAiDrawerContent_();
+            });
+          }
+          break;
+        }
+      }
+    });
+  }
+  var dFeed = document.getElementById('aiDrawerChatFeed');
+  if (dFeed) dFeed.scrollTop = dFeed.scrollHeight;
+}
+
+function sendAiDrawerPreset_(msg, modeOverride) {
+  sendAiDrawerMessage_(msg, modeOverride);
+}
+
+function submitAiDrawerChat_() {
+  var inp = document.getElementById('aiDrawerInput');
+  var msg = (inp && inp.value || '').trim();
+  if (!msg && !window._aiUiState.pendingImageDrawer) return;
+  if (inp) inp.value = '';
+  sendAiDrawerMessage_(msg || 'Tolong baca dan rapikan screenshot ini.');
+}
+
+function sendAiDrawerMessage_(msg, modeOverride) {
+  var st = window._aiUiState;
+  if (st.busyDrawer) return;
+  var r = (appState.user && appState.user.role ? appState.user.role : '').toUpperCase();
+  var isOwner = (r === 'OWNER' || r === 'SUPERADMIN');
+  var img = st.pendingImageDrawer;
+  st.pendingImageDrawer = null;
+  st.busyDrawer = true;
+
+  var history = st.drawerChat.slice(-6).map(function(x) { return { role: x.role, text: x.text }; });
+  st.drawerChat.push({ role: 'user', text: msg, imagePreview: img ? img.dataUrl : '' });
+  st.drawerChat.push({ role: 'assistant', text: 'Sedang memproses...', meta: 'Memproses...' });
+  renderAiDrawerContent_();
+
+  postAiAgent_({
+    mode: modeOverride || (isOwner ? 'owner_consultant' : 'admin_cs'),
+    message: msg,
+    currentTab: (appState && appState.currentTab) || 'dashboard',
+    history: history,
+    imageBase64: img ? img.base64 : undefined,
+    imageMime: img ? img.mime : undefined
+  }, function(err, data) {
+    st.busyDrawer = false;
+    st.drawerChat.pop();
+    if (err || !data) {
+      st.drawerChat.push({ role: 'assistant', text: 'Gagal menghubungi server AI. Coba lagi sebentar.', meta: 'Error' });
+    } else {
+      st.drawerChat.push({
+        role: 'assistant',
+        text: data.reply || data.error || 'Tidak ada jawaban.',
+        meta: (data.provider && data.provider !== 'none') ? (data.provider.toUpperCase() + ' • Sisa kuota: ' + data.quotaRemaining) : 'Info Sistem'
+      });
+    }
+    saveAiLocalHistory_('artees_ai_drawer_chat_' + (appState.user && appState.user.userId || 'u'), st.drawerChat);
+    renderAiDrawerContent_();
+  });
 }
 
 (function() {
