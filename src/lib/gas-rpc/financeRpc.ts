@@ -29,16 +29,21 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
 
   const periode = filters?.periode ? String(filters.periode) : 'all';
   const buku = filters?.buku ? String(filters.buku) : 'all';
+  const dateFrom = filters?.dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(String(filters.dateFrom).trim()) ? String(filters.dateFrom).trim() : '';
+  const dateTo = filters?.dateTo && /^\d{4}-\d{2}-\d{2}$/.test(String(filters.dateTo).trim()) ? String(filters.dateTo).trim() : '';
   const todayStr = formatWibDateOnly();
   const shiftDays = (d: number) => formatWibDateOnly(new Date(Date.now() + d * 86400000));
-  let minDateStr = '';
-  if (periode === 'today') minDateStr = todayStr;
-  else if (periode === '7d') minDateStr = shiftDays(-6);
-  else if (periode === '30d') minDateStr = shiftDays(-29);
-  else if (periode === '90d') minDateStr = shiftDays(-89);
+  let minDateStr = dateFrom;
+  const maxDateStr = dateTo;
+  if (!minDateStr && !maxDateStr) {
+    if (periode === 'today') minDateStr = todayStr;
+    else if (periode === '7d') minDateStr = shiftDays(-6);
+    else if (periode === '30d') minDateStr = shiftDays(-29);
+    else if (periode === '90d') minDateStr = shiftDays(-89);
+  }
 
   return withServerMicroCache(
-    `financeSummary:${periode}:${buku}:${isOwner ? 'owner' : 'adm'}`,
+    `financeSummary:${periode}:${buku}:${minDateStr}:${maxDateStr}:${isOwner ? 'owner' : 'adm'}`,
     ['finance', 'order', 'inventory', 'hrd'],
     60000,
     async () => {
@@ -85,14 +90,15 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
   let totalPengeluaran = 0;
   let pemasukanCount = 0;
   let pengeluaranCount = 0;
-  const dailyMap: Record<string, { pemasukan: number; pengeluaran: number }> = {};
-  const catOutMap: Record<string, number> = {};
-  const catInMap: Record<string, number> = {};
+  const dailyMap: Record<string, { pemasukan: number; pengeluaran: number; inCount: number; outCount: number }> = {};
+  const catOutMap: Record<string, { nominal: number; count: number }> = {};
+  const catInMap: Record<string, { nominal: number; count: number }> = {};
   const arusKasList: any[] = [];
 
   for (const b of biayaRows) {
     const tglStr = (b.tanggal || '').slice(0, 10);
-    if (minDateStr && tglStr && tglStr < minDateStr) continue;
+    if (minDateStr && (!tglStr || tglStr < minDateStr)) continue;
+    if (maxDateStr && (!tglStr || tglStr > maxDateStr)) continue;
 
     const nominal = b.nominal || 0;
     const jenis = b.jenisArus || '';
@@ -111,20 +117,30 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
     if (buku === 'pajak' && rowBuku === 'nonpajak') continue;
     if (buku === 'nonpajak' && rowBuku === 'pajak') continue;
 
-    if (tglStr && !dailyMap[tglStr]) dailyMap[tglStr] = { pemasukan: 0, pengeluaran: 0 };
+    if (tglStr && !dailyMap[tglStr]) dailyMap[tglStr] = { pemasukan: 0, pengeluaran: 0, inCount: 0, outCount: 0 };
     if (jenis === 'Pemasukan') {
       totalPemasukan += nominal;
       pemasukanCount++;
-      if (tglStr) dailyMap[tglStr].pemasukan += nominal;
-      catInMap[kat] = (catInMap[kat] || 0) + nominal;
+      if (tglStr) {
+        dailyMap[tglStr].pemasukan += nominal;
+        dailyMap[tglStr].inCount++;
+      }
+      if (!catInMap[kat]) catInMap[kat] = { nominal: 0, count: 0 };
+      catInMap[kat].nominal += nominal;
+      catInMap[kat].count++;
     } else if (jenis === 'Pengeluaran') {
       totalPengeluaran += nominal;
       pengeluaranCount++;
-      if (tglStr) dailyMap[tglStr].pengeluaran += nominal;
-      catOutMap[kat] = (catOutMap[kat] || 0) + nominal;
+      if (tglStr) {
+        dailyMap[tglStr].pengeluaran += nominal;
+        dailyMap[tglStr].outCount++;
+      }
+      if (!catOutMap[kat]) catOutMap[kat] = { nominal: 0, count: 0 };
+      catOutMap[kat].nominal += nominal;
+      catOutMap[kat].count++;
     }
 
-    if (arusKasList.length < 150) {
+    if (arusKasList.length < 400) {
       arusKasList.push({
         biayaId: b.id,
         noTransaksi: b.noTransaksi,
@@ -234,19 +250,29 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
     .sort()
     .map((dStr) => {
       const p = dStr.split('-');
+      const masuk = Math.round(dailyMap[dStr].pemasukan);
+      const keluar = Math.round(dailyMap[dStr].pengeluaran);
       return {
         date: dStr,
         label: p.length === 3 ? `${p[2]}/${p[1]}` : dStr,
-        pemasukan: Math.round(dailyMap[dStr].pemasukan),
-        pengeluaran: Math.round(dailyMap[dStr].pengeluaran),
+        pemasukan: masuk,
+        pengeluaran: keluar,
+        netto: masuk - keluar,
+        inCount: dailyMap[dStr].inCount || 0,
+        outCount: dailyMap[dStr].outCount || 0,
       };
     });
 
-  const buildCat = (mapObj: Record<string, number>, totalSum: number) =>
+  const buildCat = (mapObj: Record<string, { nominal: number; count: number }>, totalSum: number) =>
     Object.keys(mapObj)
       .map((k) => {
-        const val = Math.round(mapObj[k]);
-        return { kategori: k, nominal: val, pct: totalSum > 0 ? Math.round((val / totalSum) * 1000) / 10 : 0 };
+        const val = Math.round(mapObj[k].nominal);
+        return {
+          kategori: k,
+          nominal: val,
+          count: mapObj[k].count || 0,
+          pct: totalSum > 0 ? Math.round((val / totalSum) * 1000) / 10 : 0,
+        };
       })
       .sort((a, b) => b.nominal - a.nominal);
 

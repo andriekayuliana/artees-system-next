@@ -3147,7 +3147,7 @@ function buildOrdersTableHtml_(rows, tipeOrder, isMakloonList, isAdminOrOwner) {
       '<td style="padding:7px 10px;"><span class="status-pill sublim">' + it.statusOrder + '</span></td>' +
       '<td style="padding:7px 10px;">' +
         '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
-          (!isMakloonList && isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" onclick="openPaymentModal(\'' + it.orderId + '\', \'' + it.nomorOrder + '\', ' + it.sisaTagihan + ')">Bayar</button>' : '') +
+          (tipeOrder === 'Offline' && isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" onclick="openPaymentModal(\'' + it.orderId + '\', \'' + it.nomorOrder + '\', ' + it.sisaTagihan + ')">Bayar</button>' : '') +
           (!isMakloonList ? '<button class="btn btn-secondary btn-sm" onclick="openOrderDetailModal(\'' + it.orderId + '\', \'' + it.nomorOrder + '\')">Detail</button>' : '') +
           (isMakloonList ? '<button class="btn btn-primary btn-sm" style="background:#0f766e;border-color:#0f766e;font-weight:700;" onclick="openMakloonJobsheetPage(\'' + it.orderId + '\', \'orderMakloon\')">📋 Jobsheet</button>' : (tipeOrder === 'Offline' ? '<button class="btn btn-secondary btn-sm" style="color:#0f766e;border-color:#99f6e4;background:#f0fdfa;font-weight:700;" onclick="openOrderJobsheetPDF(\'' + it.orderId + '\')">📄 Jobsheet PDF</button>' : '')) +
           (isAdminOrOwner ? '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openEditOrderModal(\'' + it.orderId + '\')">Edit</button>' : '') +
@@ -7858,6 +7858,65 @@ function onFinanceBukuChange(bukuVal) {
 
 function onFinancePeriodeChange(val) {
   window.financeFilterState.periode = val || 'all';
+  window.financeFilterState.dateFrom = '';
+  window.financeFilterState.dateTo = '';
+  window.financeFilterState.page = 1;
+  loadFinanceView(document.getElementById('viewContainer'));
+}
+
+function onFinanceDateRangeChange() {
+  var fromEl = document.getElementById('finDateFrom');
+  var toEl = document.getElementById('finDateTo');
+  window.financeFilterState.dateFrom = fromEl ? String(fromEl.value || '').trim() : '';
+  window.financeFilterState.dateTo = toEl ? String(toEl.value || '').trim() : '';
+  if (window.financeFilterState.dateFrom || window.financeFilterState.dateTo) {
+    window.financeFilterState.periode = 'custom';
+  }
+  window.financeFilterState.page = 1;
+  loadFinanceView(document.getElementById('viewContainer'));
+}
+
+function resetFinanceDateRange_() {
+  window.financeFilterState.dateFrom = '';
+  window.financeFilterState.dateTo = '';
+  window.financeFilterState.periode = 'all';
+  window.financeFilterState.page = 1;
+  loadFinanceView(document.getElementById('viewContainer'));
+}
+
+function openFinanceMarketplaceQuick_() {
+  window.financeFilterState = window.financeFilterState || {};
+  window.financeFilterState.tab = 'marketplace';
+  window.financeFilterState.page = 1;
+  renderFinanceTablesFromCache();
+  var card = document.getElementById('financeBottomCard') || document.getElementById('financeArusKasBox');
+  if (card && card.scrollIntoView) {
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+function drillDownFinanceCategory_(jenis, kategori) {
+  window.financeFilterState = window.financeFilterState || {};
+  window.financeFilterState.tab = 'kas';
+  window.financeFilterState.jenis = jenis || 'all';
+  window.financeFilterState.kategori = kategori || 'all';
+  window.financeFilterState.page = 1;
+  var jEl = document.getElementById('finJenisFilter');
+  if (jEl) jEl.value = window.financeFilterState.jenis;
+  var kEl = document.getElementById('finKategoriFilter');
+  if (kEl) kEl.value = window.financeFilterState.kategori;
+  renderFinanceTablesFromCache();
+}
+
+function drillDownFinanceDate_(isoDate) {
+  if (!isoDate) return;
+  window.financeFilterState = window.financeFilterState || {};
+  window.financeFilterState.tab = 'kas';
+  window.financeFilterState.dateFrom = isoDate;
+  window.financeFilterState.dateTo = isoDate;
+  window.financeFilterState.periode = 'custom';
+  window.financeFilterState.jenis = 'all';
+  window.financeFilterState.kategori = 'all';
   window.financeFilterState.page = 1;
   loadFinanceView(document.getElementById('viewContainer'));
 }
@@ -7949,15 +8008,17 @@ function getFilteredFinanceKasList() {
 
 function loadFinanceView(container, silent) {
   if (!container) return Promise.resolve();
-  var st = window.financeFilterState || { periode: 'all', buku: 'all', jenis: 'all', kategori: 'all', search: '', tab: 'kas', chartMode: 'out' };
+  var st = window.financeFilterState || { periode: 'all', dateFrom: '', dateTo: '', buku: 'all', jenis: 'all', kategori: 'all', search: '', tab: 'kas', chartMode: 'out' };
+  window.financeFilterState = st;
   var curBuku = st.buku || 'all';
   var isSilent = !!(silent && document.getElementById('financeArusKasBox'));
 
   if (!isSilent) {
+    var hasCustomDates = !!(st.dateFrom || st.dateTo);
     container.innerHTML =
     '<div class="content-card" style="margin-bottom:16px;">' +
-      '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
-        '<div>' +
+      '<div class="card-header" style="flex-wrap:wrap;gap:12px;align-items:flex-start;">' +
+        '<div style="flex:1;min-width:280px;">' +
           '<h3 style="margin:0;">Keuangan, Arus Kas &amp; Piutang</h3>' +
           '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">Pantau arus kas masuk &amp; keluar, pemisahan Buku Pajak (Online) vs Non-Pajak (Offline &amp; Makloon), serta laba bersih.</p>' +
           '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">' +
@@ -7965,24 +8026,36 @@ function loadFinanceView(container, silent) {
             '<button type="button" class="btn btn-sm ' + (curBuku === 'pajak' ? 'btn-primary' : 'btn-secondary') + '" style="' + (curBuku === 'pajak' ? 'background:#0369a1;border-color:#0369a1;' : 'color:#0369a1;border-color:#bae6fd;background:#f0f9ff;') + '" onclick="onFinanceBukuChange(\'pajak\')">📘 Buku Pajak (Order Online)</button>' +
             '<button type="button" class="btn btn-sm ' + (curBuku === 'nonpajak' ? 'btn-primary' : 'btn-secondary') + '" style="' + (curBuku === 'nonpajak' ? 'background:#c2410c;border-color:#c2410c;' : 'color:#c2410c;border-color:#fed7aa;background:#fff7ed;') + '" onclick="onFinanceBukuChange(\'nonpajak\')">📙 Buku Non-Pajak (Offline &amp; Makloon)</button>' +
           '</div>' +
+          '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">' +
+            '<button type="button" class="btn btn-primary" style="background:linear-gradient(135deg,#059669,#10b981);border:none;padding:10px 18px;font-size:13px;font-weight:800;border-radius:10px;box-shadow:0 6px 16px rgba(5,150,105,0.25);" onclick="openCustomerBulkPaymentModal(\'\')">💰 Bayar Global Pelanggan (Reseller / Offline)</button>' +
+            '<button type="button" class="btn btn-primary" style="background:linear-gradient(135deg,#4338ca,#6366f1);border:none;padding:10px 18px;font-size:13px;font-weight:800;border-radius:10px;box-shadow:0 6px 16px rgba(67,56,202,0.24);" onclick="openFinanceMarketplaceQuick_()">📥 Rekon 4 Toko Marketplace (Shopee &amp; TikTok)</button>' +
+            '<button type="button" class="btn btn-secondary" style="padding:10px 14px;font-size:12.5px;font-weight:700;border-radius:10px;border-color:#c7d2fe;color:#4338ca;background:#eef2ff;" onclick="window.financeFilterState.tab=\'rekap\';renderFinanceTablesFromCache();var c=document.getElementById(\'financeBottomCard\');if(c&&c.scrollIntoView)c.scrollIntoView({behavior:\'smooth\'});">📊 Rekap Masuk &amp; Keluar</button>' +
+          '</div>' +
         '</div>' +
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
-          '<select class="select-control" onchange="onFinancePeriodeChange(this.value)" style="min-width:135px;">' +
-            '<option value="all"' + (st.periode === 'all' ? ' selected' : '') + '>Semua Periode</option>' +
-            '<option value="today"' + (st.periode === 'today' ? ' selected' : '') + '>Hari Ini</option>' +
-            '<option value="7d"' + (st.periode === '7d' ? ' selected' : '') + '>7 Hari Terakhir</option>' +
-            '<option value="30d"' + (st.periode === '30d' ? ' selected' : '') + '>30 Hari Terakhir</option>' +
-            '<option value="90d"' + (st.periode === '90d' ? ' selected' : '') + '>90 Hari Terakhir</option>' +
+          '<select class="select-control" onchange="onFinancePeriodeChange(this.value)" style="min-width:130px;">' +
+            '<option value="all"' + (!hasCustomDates && st.periode === 'all' ? ' selected' : '') + '>Semua Periode</option>' +
+            '<option value="today"' + (!hasCustomDates && st.periode === 'today' ? ' selected' : '') + '>Hari Ini</option>' +
+            '<option value="7d"' + (!hasCustomDates && st.periode === '7d' ? ' selected' : '') + '>7 Hari Terakhir</option>' +
+            '<option value="30d"' + (!hasCustomDates && st.periode === '30d' ? ' selected' : '') + '>30 Hari Terakhir</option>' +
+            '<option value="90d"' + (!hasCustomDates && st.periode === '90d' ? ' selected' : '') + '>90 Hari Terakhir</option>' +
+            (hasCustomDates ? '<option value="custom" selected>Rentang Custom</option>' : '') +
           '</select>' +
-          '<select id="finJenisFilter" class="select-control" onchange="onFinanceFilterChange(\'jenis\', this.value)" style="min-width:125px;">' +
+          '<div style="display:inline-flex;align-items:center;gap:4px;background:#f8fafc;border:1px solid var(--border-color);border-radius:8px;padding:3px 6px;">' +
+            '<input type="date" id="finDateFrom" class="input-control" style="border:none;background:transparent;padding:2px 4px;font-size:11.5px;width:120px;" value="' + escExcelHtml_(st.dateFrom || '') + '" onchange="onFinanceDateRangeChange()" title="Dari Tanggal">' +
+            '<span style="font-size:11px;color:#64748b;">s/d</span>' +
+            '<input type="date" id="finDateTo" class="input-control" style="border:none;background:transparent;padding:2px 4px;font-size:11.5px;width:120px;" value="' + escExcelHtml_(st.dateTo || '') + '" onchange="onFinanceDateRangeChange()" title="Sampai Tanggal">' +
+            (hasCustomDates ? '<button type="button" onclick="resetFinanceDateRange_()" style="border:none;background:#fee2e2;color:#dc2626;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;" title="Reset Tanggal">✕</button>' : '') +
+          '</div>' +
+          '<select id="finJenisFilter" class="select-control" onchange="onFinanceFilterChange(\'jenis\', this.value)" style="min-width:120px;">' +
             '<option value="all"' + (st.jenis === 'all' ? ' selected' : '') + '>Semua Arus</option>' +
             '<option value="Pemasukan"' + (st.jenis === 'Pemasukan' ? ' selected' : '') + '>Pemasukan</option>' +
             '<option value="Pengeluaran"' + (st.jenis === 'Pengeluaran' ? ' selected' : '') + '>Pengeluaran</option>' +
           '</select>' +
-          '<select id="finKategoriFilter" class="select-control" onchange="onFinanceFilterChange(\'kategori\', this.value)" style="min-width:145px;">' +
+          '<select id="finKategoriFilter" class="select-control" onchange="onFinanceFilterChange(\'kategori\', this.value)" style="min-width:140px;">' +
             '<option value="all">Semua Kategori</option>' +
           '</select>' +
-          '<input type="text" class="input-control" placeholder="Cari transaksi / pelanggan..." value="' + (st.search || '').replace(/"/g, '&quot;') + '" oninput="onFinanceFilterChange(\'search\', this.value)" style="width:185px;">' +
+          '<input type="text" class="input-control" placeholder="Cari transaksi / pelanggan..." value="' + (st.search || '').replace(/"/g, '&quot;') + '" oninput="onFinanceFilterChange(\'search\', this.value)" style="width:175px;">' +
           '<button class="btn btn-secondary" onclick="exportFinanceCsv()" title="Download rekap CSV">📥 Export CSV</button>' +
           '<button class="btn btn-primary" onclick="openBiayaManualModal()">' +
             '<svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Catat Pengeluaran / Pemasukan' +
@@ -7994,10 +8067,11 @@ function loadFinanceView(container, silent) {
       '<div class="metric-card"><div class="metric-title">Memuat data keuangan...</div></div>' +
     '</div>' +
     '<div id="financeChartsGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px;"></div>' +
-    '<div class="content-card">' +
+    '<div class="content-card" id="financeBottomCard">' +
       '<div class="card-header" style="padding-bottom:12px;flex-wrap:wrap;gap:10px;">' +
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
           '<button id="finTabBtnKas" class="btn btn-sm" onclick="switchFinanceSubTab(\'kas\')">📒 Buku Kas Operasional</button>' +
+          '<button id="finTabBtnRekap" class="btn btn-sm" onclick="switchFinanceSubTab(\'rekap\')">📊 Rekap Pemasukan &amp; Pengeluaran</button>' +
           '<button id="finTabBtnPiutang" class="btn btn-sm" onclick="switchFinanceSubTab(\'piutang\')">🧾 Daftar Piutang Pelanggan</button>' +
           '<button id="finTabBtnPoSupplier" class="btn btn-sm" onclick="switchFinanceSubTab(\'poSupplier\')">💳 Tagihan &amp; PO Supplier</button>' +
           '<button id="finTabBtnMarketplace" class="btn btn-sm" onclick="switchFinanceSubTab(\'marketplace\')">🏪 Rekonsiliasi 4 Toko MP</button>' +
@@ -8011,7 +8085,7 @@ function loadFinanceView(container, silent) {
     '</div>';
   }
 
-  return callBackend('apiGetFinanceSummary', { periode: st.periode, buku: curBuku }).then(function(res) {
+  return callBackend('apiGetFinanceSummary', { periode: st.periode, buku: curBuku, dateFrom: st.dateFrom || '', dateTo: st.dateTo || '' }).then(function(res) {
     if (!res) return;
     window.cachedFinanceDashboard = res;
     window.cachedFinanceList = res.arusKasList || [];
@@ -8197,10 +8271,12 @@ function renderFinanceTablesFromCache() {
 
   var st = window.financeFilterState || { tab: 'kas', search: '' };
   var btnKas = document.getElementById('finTabBtnKas');
+  var btnRekap = document.getElementById('finTabBtnRekap');
   var btnPiutang = document.getElementById('finTabBtnPiutang');
   var btnPoSup = document.getElementById('finTabBtnPoSupplier');
   var btnMp = document.getElementById('finTabBtnMarketplace');
   if (btnKas) btnKas.className = 'btn btn-sm ' + (st.tab === 'kas' ? 'btn-primary' : 'btn-secondary');
+  if (btnRekap) btnRekap.className = 'btn btn-sm ' + (st.tab === 'rekap' ? 'btn-primary' : 'btn-secondary');
   if (btnPiutang) {
     btnPiutang.className = 'btn btn-sm ' + (st.tab === 'piutang' ? 'btn-primary' : 'btn-secondary');
     btnPiutang.innerHTML = '🧾 Daftar Piutang Pelanggan (' + (res.piutangCount || 0) + ')';
@@ -8222,6 +8298,11 @@ function renderFinanceTablesFromCache() {
 
   if (st.tab === 'marketplace') {
     renderFinanceMarketplaceTab_(res, arusBox, countInfo);
+    return;
+  }
+
+  if (st.tab === 'rekap') {
+    renderFinanceRekapMasukKeluar_(res, arusBox, countInfo);
     return;
   }
 
@@ -8444,6 +8525,198 @@ function renderFinanceTablesFromCache() {
       }
     });
   arusBox.innerHTML = tHtml;
+}
+
+function renderFinanceRekapMasukKeluar_(res, arusBox, countInfo) {
+  var st = window.financeFilterState || {};
+  var inTotal = Math.round(Number(res.totalPemasukan) || 0);
+  var outTotal = Math.round(Number(res.totalPengeluaran) || 0);
+  var netTotal = inTotal - outTotal;
+  var inCats = Array.isArray(res.incomeByCategory) ? res.incomeByCategory : [];
+  var outCats = Array.isArray(res.expenseByCategory) ? res.expenseByCategory : [];
+  var daily = Array.isArray(res.dailyCashflow) ? res.dailyCashflow.slice().reverse() : [];
+
+  if (countInfo) {
+    countInfo.textContent = daily.length + ' hari aktif • ' + (res.pemasukanCount || 0) + ' masuk, ' + (res.pengeluaranCount || 0) + ' keluar';
+  }
+
+  var escJs = function(s) { return String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"); };
+
+  var buildCatRows = function(list, jenis, barColor) {
+    if (!list.length) {
+      return '<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:18px;">Belum ada data pada periode ini.</td></tr>';
+    }
+    return list.map(function(c) {
+      var safeKat = escJs(c.kategori);
+      return '<tr style="cursor:pointer;" onclick="drillDownFinanceCategory_(\'' + jenis + '\', \'' + safeKat + '\')" title="Klik untuk lihat daftar transaksi kategori ini">' +
+        '<td>' +
+          '<div style="font-weight:700;color:var(--text-main);">' + escExcelHtml_(c.kategori) + '</div>' +
+          '<div style="height:5px;background:#f1f5f9;border-radius:999px;overflow:hidden;margin-top:4px;">' +
+            '<div style="height:100%;width:' + Math.min(100, c.pct || 0) + '%;background:' + barColor + ';"></div>' +
+          '</div>' +
+        '</td>' +
+        '<td style="text-align:center;">' + (c.count || 0) + 'x</td>' +
+        '<td style="text-align:right;font-weight:800;color:' + barColor + ';">Rp ' + (c.nominal || 0).toLocaleString('id-ID') + '</td>' +
+        '<td style="text-align:right;font-size:11px;color:#64748b;">' + (c.pct || 0) + '%</td>' +
+      '</tr>';
+    }).join('');
+  };
+
+  var dailyRowsHtml = !daily.length
+    ? '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:20px;">Belum ada aktivitas kas harian pada periode/filter ini.</td></tr>'
+    : daily.map(function(d) {
+        var net = (d.pemasukan || 0) - (d.pengeluaran || 0);
+        var totTrx = (d.inCount || 0) + (d.outCount || 0);
+        return '<tr>' +
+          '<td><strong>' + escExcelHtml_(d.date) + '</strong></td>' +
+          '<td style="text-align:center;">' + totTrx + ' trx <small style="color:#64748b;">(' + (d.inCount || 0) + ' in / ' + (d.outCount || 0) + ' out)</small></td>' +
+          '<td style="text-align:right;color:#16a34a;font-weight:700;">+ Rp ' + (d.pemasukan || 0).toLocaleString('id-ID') + '</td>' +
+          '<td style="text-align:right;color:#dc2626;font-weight:700;">- Rp ' + (d.pengeluaran || 0).toLocaleString('id-ID') + '</td>' +
+          '<td style="text-align:right;font-weight:900;color:' + (net >= 0 ? '#0f766e' : '#dc2626') + ';">' + (net >= 0 ? '+ ' : '- ') + 'Rp ' + Math.abs(net).toLocaleString('id-ID') + '</td>' +
+          '<td style="text-align:center;"><button type="button" class="btn btn-secondary btn-sm" style="padding:2px 8px;font-size:11px;" onclick="drillDownFinanceDate_(\'' + escJs(d.date) + '\')">Lihat Trx</button></td>' +
+        '</tr>';
+      }).join('');
+
+  var rangeText = (st.dateFrom || st.dateTo)
+    ? ((st.dateFrom || 'Awal') + ' s/d ' + (st.dateTo || 'Sekarang'))
+    : (st.periode === 'today' ? 'Hari Ini' : st.periode === '7d' ? '7 Hari Terakhir' : st.periode === '30d' ? '30 Hari Terakhir' : st.periode === '90d' ? '90 Hari Terakhir' : 'Semua Periode');
+
+  arusBox.innerHTML =
+    '<div style="padding:14px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;padding:10px 14px;background:#f8fafc;border:1px solid var(--border-color);border-radius:10px;">' +
+        '<div style="font-size:12px;color:#334155;">' +
+          '<strong>Tracking Rekap Pemasukan &amp; Pengeluaran</strong> • Periode: <strong>' + escExcelHtml_(rangeText) + '</strong>' +
+          ' • Buku: <strong>' + (st.buku === 'pajak' ? 'Pajak (Online)' : st.buku === 'nonpajak' ? 'Non-Pajak (Offline & Makloon)' : 'Gabungan Semua') + '</strong>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" onclick="exportFinanceRekapCsv_()">📥 Export CSV Rekap</button>' +
+          '<button type="button" class="btn btn-primary btn-sm" onclick="printFinanceRekapPdf_()">🖨️ Cetak Laporan PDF</button>' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:16px;">' +
+        '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px 14px;">' +
+          '<div style="font-size:11px;font-weight:800;color:#15803d;">TOTAL PEMASUKAN (+)</div>' +
+          '<div style="font-size:20px;font-weight:900;color:#16a34a;margin:3px 0;">+ Rp ' + inTotal.toLocaleString('id-ID') + '</div>' +
+          '<div style="font-size:11px;color:#166534;">' + (res.pemasukanCount || 0) + ' transaksi masuk • ' + inCats.length + ' kategori</div>' +
+        '</div>' +
+        '<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:12px 14px;">' +
+          '<div style="font-size:11px;font-weight:800;color:#991b1b;">TOTAL PENGELUARAN (-)</div>' +
+          '<div style="font-size:20px;font-weight:900;color:#dc2626;margin:3px 0;">- Rp ' + outTotal.toLocaleString('id-ID') + '</div>' +
+          '<div style="font-size:11px;color:#991b1b;">' + (res.pengeluaranCount || 0) + ' transaksi keluar • ' + outCats.length + ' kategori</div>' +
+        '</div>' +
+        '<div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:12px;padding:12px 14px;">' +
+          '<div style="font-size:11px;font-weight:800;color:#3730a3;">SELISIH KAS BERSIH (NETTO)</div>' +
+          '<div style="font-size:20px;font-weight:900;color:' + (netTotal >= 0 ? '#4338ca' : '#dc2626') + ';margin:3px 0;">' + (netTotal >= 0 ? '+ ' : '- ') + 'Rp ' + Math.abs(netTotal).toLocaleString('id-ID') + '</div>' +
+          '<div style="font-size:11px;color:#3730a3;">Pemasukan dikurangi Pengeluaran</div>' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:16px;">' +
+        '<div style="border:1px solid var(--border-color);border-radius:12px;overflow:hidden;background:#fff;">' +
+          '<div style="padding:10px 14px;background:#f0fdf4;border-bottom:1px solid #dcfce7;font-size:12.5px;font-weight:800;color:#15803d;">💵 Rincian Pemasukan per Kategori <small style="font-weight:500;">(Klik baris untuk lihat transaksi)</small></div>' +
+          '<table class="data-table" style="font-size:12px;"><thead><tr><th>Kategori Pemasukan</th><th style="text-align:center;">Trx</th><th style="text-align:right;">Total</th><th style="text-align:right;">Porsi</th></tr></thead><tbody>' +
+            buildCatRows(inCats, 'Pemasukan', '#16a34a') +
+          '</tbody></table>' +
+        '</div>' +
+        '<div style="border:1px solid var(--border-color);border-radius:12px;overflow:hidden;background:#fff;">' +
+          '<div style="padding:10px 14px;background:#fef2f2;border-bottom:1px solid #fee2e2;font-size:12.5px;font-weight:800;color:#991b1b;">💸 Rincian Pengeluaran per Kategori <small style="font-weight:500;">(Klik baris untuk lihat transaksi)</small></div>' +
+          '<table class="data-table" style="font-size:12px;"><thead><tr><th>Kategori Pengeluaran</th><th style="text-align:center;">Trx</th><th style="text-align:right;">Total</th><th style="text-align:right;">Porsi</th></tr></thead><tbody>' +
+            buildCatRows(outCats, 'Pengeluaran', '#dc2626') +
+          '</tbody></table>' +
+        '</div>' +
+      '</div>' +
+      '<div style="border:1px solid var(--border-color);border-radius:12px;overflow:hidden;background:#fff;">' +
+        '<div style="padding:10px 14px;background:#f8fafc;border-bottom:1px solid var(--border-color);font-size:12.5px;font-weight:800;color:#0f172a;">📅 Rekap Arus Kas Harian (Masuk vs Keluar per Tanggal)</div>' +
+        '<div class="table-responsive"><table class="data-table" style="font-size:12px;">' +
+          '<thead><tr><th>Tanggal</th><th style="text-align:center;">Aktivitas</th><th style="text-align:right;">Pemasukan (+)</th><th style="text-align:right;">Pengeluaran (-)</th><th style="text-align:right;">Selisih Netto</th><th style="text-align:center;">Detail</th></tr></thead>' +
+          '<tbody>' + dailyRowsHtml + '</tbody>' +
+        '</table></div>' +
+      '</div>' +
+    '</div>';
+}
+
+function exportFinanceRekapCsv_() {
+  var res = window.cachedFinanceDashboard;
+  if (!res) return;
+  var daily = Array.isArray(res.dailyCashflow) ? res.dailyCashflow.slice().reverse() : [];
+  if (daily.length === 0) {
+    showToast('Belum ada data rekap harian untuk diexport.', 'warning');
+    return;
+  }
+  var st = window.financeFilterState || {};
+  var bukuLabel = st.buku === 'pajak' ? 'Buku Pajak (Online)' : st.buku === 'nonpajak' ? 'Buku Non-Pajak (Offline & Makloon)' : 'Gabungan Semua';
+  var totIn = 0, totOut = 0;
+  var rows = daily.map(function(d, idx) {
+    var masuk = Math.round(d.pemasukan || 0);
+    var keluar = Math.round(d.pengeluaran || 0);
+    totIn += masuk;
+    totOut += keluar;
+    return [idx + 1, d.date, (d.inCount || 0) + (d.outCount || 0), masuk, keluar, masuk - keluar];
+  });
+  downloadProfessionalExcelReport({
+    filename: 'Rekap_Masuk_Keluar_Artees_' + (new Date().toISOString().slice(0, 10)),
+    sheetName: 'Rekap Harian',
+    title: 'REKAP PEMASUKAN & PENGELUARAN HARIAN — ARTEES SYSTEM',
+    subtitle: bukuLabel + ' • Total Hari Aktif: ' + rows.length,
+    summary: [
+      { label: 'Total Pemasukan', value: 'Rp ' + totIn.toLocaleString('id-ID'), color: '#15803d', bg: '#f0fdf4' },
+      { label: 'Total Pengeluaran', value: 'Rp ' + totOut.toLocaleString('id-ID'), color: '#dc2626', bg: '#fef2f2' },
+      { label: 'Selisih Netto', value: 'Rp ' + (totIn - totOut).toLocaleString('id-ID'), color: '#1e1b4b', bg: '#eef2ff' }
+    ],
+    headers: ['No', 'Tanggal', 'Jml Transaksi', 'Pemasukan (Rp)', 'Pengeluaran (Rp)', 'Selisih Netto (Rp)'],
+    colTypes: ['number', 'center', 'number', 'currency', 'currency', 'currency'],
+    rows: rows,
+    totalRow: ['', 'TOTAL', '', totIn, totOut, totIn - totOut]
+  });
+}
+
+function printFinanceRekapPdf_() {
+  var res = window.cachedFinanceDashboard;
+  if (!res) return;
+  var st = window.financeFilterState || {};
+  var inCats = Array.isArray(res.incomeByCategory) ? res.incomeByCategory : [];
+  var outCats = Array.isArray(res.expenseByCategory) ? res.expenseByCategory : [];
+  var daily = Array.isArray(res.dailyCashflow) ? res.dailyCashflow.slice().reverse() : [];
+  var inTot = Math.round(res.totalPemasukan || 0);
+  var outTot = Math.round(res.totalPengeluaran || 0);
+  var netTot = inTot - outTot;
+  var rangeText = (st.dateFrom || st.dateTo)
+    ? ((st.dateFrom || 'Awal') + ' s/d ' + (st.dateTo || 'Sekarang'))
+    : (st.periode || 'Semua Periode');
+
+  var catTable = function(title, list, color) {
+    var rws = list.map(function(c) {
+      return '<tr><td>' + escExcelHtml_(c.kategori) + '</td><td style="text-align:center;">' + (c.count || 0) + '</td><td style="text-align:right;font-weight:700;color:' + color + ';">Rp ' + (c.nominal || 0).toLocaleString('id-ID') + '</td><td style="text-align:right;">' + (c.pct || 0) + '%</td></tr>';
+    }).join('') || '<tr><td colspan="4" style="text-align:center;color:#64748b;">Tidak ada data</td></tr>';
+    return '<h3 style="font-size:13px;margin:14px 0 6px;">' + title + '</h3>' +
+      '<table><thead><tr><th>Kategori</th><th style="text-align:center;">Trx</th><th style="text-align:right;">Nominal</th><th style="text-align:right;">Porsi</th></tr></thead><tbody>' + rws + '</tbody></table>';
+  };
+
+  var dRows = daily.map(function(d) {
+    var net = (d.pemasukan || 0) - (d.pengeluaran || 0);
+    return '<tr><td>' + escExcelHtml_(d.date) + '</td><td style="text-align:right;color:#15803d;">Rp ' + (d.pemasukan || 0).toLocaleString('id-ID') + '</td><td style="text-align:right;color:#dc2626;">Rp ' + (d.pengeluaran || 0).toLocaleString('id-ID') + '</td><td style="text-align:right;font-weight:700;">Rp ' + net.toLocaleString('id-ID') + '</td></tr>';
+  }).join('');
+
+  var win = window.open('', '_blank', 'width=900,height=820');
+  if (!win) return;
+  win.document.write(
+    '<!DOCTYPE html><html><head><title>Rekap Keuangan ARTEES</title>' +
+    '<style>@page{size:A4 portrait;margin:12mm;}body{font-family:Arial,sans-serif;font-size:11.5px;color:#0f172a;}table{width:100%;border-collapse:collapse;margin-bottom:10px;}th,td{border:1px solid #cbd5e1;padding:6px 8px;}th{background:#f1f5f9;text-align:left;}@media print{.no-print{display:none;}}</style></head><body>' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:8px;margin-bottom:12px;">' +
+      '<div><h2 style="margin:0;font-size:17px;">LAPORAN REKAP PEMASUKAN &amp; PENGELUARAN — ARTEES</h2><div style="font-size:11px;color:#475569;">Periode: ' + escExcelHtml_(rangeText) + ' • Dicetak: ' + new Date().toLocaleString('id-ID') + '</div></div>' +
+      '<button class="no-print" onclick="window.print()" style="padding:8px 14px;background:#4f46e5;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:700;">🖨️ Cetak / PDF</button>' +
+    '</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px;">' +
+      '<div style="border:1px solid #bbf7d0;background:#f0fdf4;padding:8px 10px;border-radius:6px;"><div style="font-size:10px;color:#15803d;font-weight:700;">TOTAL PEMASUKAN</div><strong style="font-size:14px;color:#16a34a;">Rp ' + inTot.toLocaleString('id-ID') + '</strong></div>' +
+      '<div style="border:1px solid #fecaca;background:#fef2f2;padding:8px 10px;border-radius:6px;"><div style="font-size:10px;color:#991b1b;font-weight:700;">TOTAL PENGELUARAN</div><strong style="font-size:14px;color:#dc2626;">Rp ' + outTot.toLocaleString('id-ID') + '</strong></div>' +
+      '<div style="border:1px solid #c7d2fe;background:#eef2ff;padding:8px 10px;border-radius:6px;"><div style="font-size:10px;color:#3730a3;font-weight:700;">SELISIH KAS BERSIH</div><strong style="font-size:14px;color:#3730a3;">Rp ' + netTot.toLocaleString('id-ID') + '</strong></div>' +
+    '</div>' +
+    catTable('💵 Rincian Pemasukan per Kategori', inCats, '#16a34a') +
+    catTable('💸 Rincian Pengeluaran per Kategori', outCats, '#dc2626') +
+    '<h3 style="font-size:13px;margin:14px 0 6px;">📅 Rekap Harian per Tanggal</h3>' +
+    '<table><thead><tr><th>Tanggal</th><th style="text-align:right;">Pemasukan</th><th style="text-align:right;">Pengeluaran</th><th style="text-align:right;">Selisih Netto</th></tr></thead><tbody>' + dRows + '</tbody></table>' +
+    '</body></html>'
+  );
+  win.document.close();
 }
 
 function openOpeningReceivableModal(editOrderId) {
