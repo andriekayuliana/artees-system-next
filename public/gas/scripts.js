@@ -19218,9 +19218,145 @@ function handleDeleteMasterKonveksi(nama) {
 }
 
 // EDIT & HAPUS SURAT JALAN KONVEKSI
+function buildEditSjReadyCandidates_() {
+  var ready = (window.cachedSJData && window.cachedSJData.readyOrders) || [];
+  var out = [];
+  ready.forEach(function(ord) {
+    var specs = Array.isArray(ord.specLines) && ord.specLines.length > 0 ? ord.specLines : [{
+      specKey: '',
+      namaModel: ord.defaultModel || 'Jersey V-Neck Pendek',
+      material: '-',
+      lengan: ord.defaultLengan || 'Pendek',
+      ukuran: '-',
+      warnaAuto: '-',
+      jmlPcs: ord.sisaSiapKirim || 1
+    }];
+    specs.forEach(function(sp, spIdx) {
+      var pcs = parseInt(sp.jmlPcs, 10) || 0;
+      if (pcs <= 0) return;
+      out.push({
+        key: ord.orderId + '::' + (sp.specKey || spIdx),
+        orderId: ord.orderId,
+        nomorOrder: ord.nomorOrder,
+        namaPelanggan: ord.namaPelanggan || '-',
+        tipeOrder: ord.tipeOrder || 'Online',
+        namaModel: sp.namaModel || ord.defaultModel || 'Jersey V-Neck Pendek',
+        lengan: sp.lengan || ord.defaultLengan || 'Pendek',
+        material: sp.material || '-',
+        ukuran: sp.ukuran || '-',
+        warna: sp.warnaAuto || '-',
+        specKey: sp.specKey || '',
+        jmlPcs: pcs,
+        maxPcs: pcs
+      });
+    });
+  });
+  return out;
+}
+
+function updateEditSjTotals_() {
+  var badge = document.getElementById('editSjTotalBadge');
+  if (!badge) return;
+  var st = window._editSjState || { existingCount: 0, addedLines: [] };
+  var total = 0;
+  for (var i = 0; i < st.existingCount; i++) {
+    var el = document.getElementById('editSjPcs_' + i);
+    total += Math.max(0, parseInt(el ? el.value : 0, 10) || 0);
+  }
+  (st.addedLines || []).forEach(function(ad, idx) {
+    var el = document.getElementById('editSjAddPcs_' + idx);
+    var p = el ? (parseInt(el.value, 10) || 0) : (parseInt(ad.jmlPcs, 10) || 0);
+    ad.jmlPcs = p;
+    total += Math.max(0, p);
+  });
+  var addedCnt = (st.addedLines || []).length;
+  badge.textContent = 'Total: ' + total + ' PCS' + (addedCnt > 0 ? ' (+' + addedCnt + ' order baru)' : '');
+}
+
+function renderEditSjAddOptions_() {
+  var sel = document.getElementById('editSjAddSelect');
+  if (!sel) return;
+  var q = ((document.getElementById('editSjAddSearch') || {}).value || '').toLowerCase().trim();
+  var st = window._editSjState || { candidates: [], addedLines: [] };
+  var addedKeys = {};
+  (st.addedLines || []).forEach(function(a) { addedKeys[a.key] = true; });
+  var list = (st.candidates || []).filter(function(c) {
+    if (addedKeys[c.key]) return false;
+    if (!q) return true;
+    var hay = (c.nomorOrder + ' ' + c.namaPelanggan + ' ' + c.namaModel + ' ' + c.ukuran + ' ' + c.warna).toLowerCase();
+    return hay.indexOf(q) !== -1;
+  });
+  if (list.length === 0) {
+    sel.innerHTML = '<option value="">' + (st.candidates.length === 0 ? '-- Semua order siap kirim sudah masuk SJ --' : '-- Tidak ada yang cocok / sudah ditambahkan --') + '</option>';
+    return;
+  }
+  sel.innerHTML = list.map(function(c) {
+    var specTxt = [c.namaModel, c.ukuran && c.ukuran !== '-' ? 'Size ' + c.ukuran : '', c.warna && c.warna !== '-' ? c.warna : ''].filter(Boolean).join(' • ');
+    return '<option value="' + escExcelHtml_(c.key) + '">' + escExcelHtml_(c.nomorOrder + ' • ' + c.namaPelanggan + ' — ' + specTxt + ' (' + c.jmlPcs + ' PCS)') + '</option>';
+  }).join('');
+}
+
+function renderEditSjAddedRows_() {
+  var box = document.getElementById('editSjAddedList');
+  if (!box) return;
+  var st = window._editSjState || { addedLines: [] };
+  var list = st.addedLines || [];
+  if (list.length === 0) {
+    box.innerHTML = '';
+    box.style.display = 'none';
+    renderEditSjAddOptions_();
+    updateEditSjTotals_();
+    return;
+  }
+  box.style.display = 'block';
+  box.innerHTML = list.map(function(ad, idx) {
+    var subInfo = [ad.namaPelanggan, ad.ukuran && ad.ukuran !== '-' ? 'Size ' + ad.ukuran : '', ad.lengan && ad.lengan !== '-' ? ad.lengan : ''].filter(Boolean).join(' • ');
+    return '<div style="display:grid;grid-template-columns:1.2fr 1.3fr 80px 32px;gap:8px;align-items:center;padding:8px 10px;border-top:1px dashed #bbf7d0;background:#f0fdf4;">' +
+      '<div style="font-size:12px;"><strong>' + escExcelHtml_(ad.nomorOrder) + '</strong> <span style="background:#16a34a;color:#fff;font-size:9.5px;font-weight:800;padding:1px 5px;border-radius:4px;">BARU</span><br><small style="color:var(--text-muted);">' + escExcelHtml_(subInfo) + '</small></div>' +
+      '<div>' +
+        '<select id="editSjAddModel_' + idx + '" class="select-control" style="width:100%;font-size:11px;padding:4px 6px;" onchange="window._editSjState.addedLines[' + idx + '].namaModel=this.value">' +
+          buildMasterModelOptions(ad.namaModel) +
+        '</select>' +
+      '</div>' +
+      '<div>' +
+        '<input type="number" id="editSjAddPcs_' + idx + '" class="input-control" style="width:100%;font-size:12px;padding:4px 6px;" min="1" max="' + (ad.maxPcs || 999) + '" value="' + ad.jmlPcs + '" oninput="updateEditSjTotals_()">' +
+      '</div>' +
+      '<button type="button" class="btn-icon btn-secondary" style="width:28px;height:28px;font-size:12px;color:#dc2626;" onclick="removeEditSjAddedLine_(' + idx + ')" title="Batal tambah">✕</button>' +
+    '</div>';
+  }).join('');
+  renderEditSjAddOptions_();
+  updateEditSjTotals_();
+}
+
+function addOrderToEditSj_() {
+  var sel = document.getElementById('editSjAddSelect');
+  var key = sel ? sel.value : '';
+  if (!key) return;
+  var st = window._editSjState;
+  if (!st) return;
+  var cand = (st.candidates || []).find(function(c) { return c.key === key; });
+  if (!cand) return;
+  st.addedLines.push(Object.assign({}, cand));
+  renderEditSjAddedRows_();
+}
+
+function removeEditSjAddedLine_(idx) {
+  var st = window._editSjState;
+  if (!st || !Array.isArray(st.addedLines)) return;
+  st.addedLines.splice(idx, 1);
+  renderEditSjAddedRows_();
+}
+
 function openEditSuratJalanModal(noSJ) {
   var sj = (window.cachedSJData && window.cachedSJData.suratJalanList || []).find(function(x) { return x.noSuratJalan === noSJ; });
   if (!sj) return;
+
+  window._editSjState = {
+    noSJ: noSJ,
+    existingCount: sj.lines.length,
+    candidates: buildEditSjReadyCandidates_(),
+    addedLines: []
+  };
 
   var rowsHtml = sj.lines.map(function(ln, idx) {
     var subInfo = [ln.namaPelanggan, ln.ukuran && ln.ukuran !== '-' ? 'Size ' + ln.ukuran : '', ln.lengan && ln.lengan !== '-' ? ln.lengan : ''].filter(Boolean).join(' • ');
@@ -19232,17 +19368,17 @@ function openEditSuratJalanModal(noSJ) {
         '</select>' +
       '</div>' +
       '<div>' +
-        '<input type="number" id="editSjPcs_' + idx + '" class="input-control" style="width:100%;font-size:12px;padding:4px 6px;" min="1" value="' + ln.jmlKirim + '">' +
+        '<input type="number" id="editSjPcs_' + idx + '" class="input-control" style="width:100%;font-size:12px;padding:4px 6px;" min="1" value="' + ln.jmlKirim + '" oninput="updateEditSjTotals_()">' +
       '</div>' +
     '</div>';
   }).join('');
 
   var content =
-    '<div class="modal-card" style="max-width:720px;width:95vw;">' +
+    '<div class="modal-card" style="max-width:760px;width:95vw;">' +
       '<div class="modal-header">' +
         '<div>' +
           '<h3 style="margin:0;">Edit Surat Jalan: ' + sj.noSuratJalan + '</h3>' +
-          '<small style="color:var(--text-muted);">Perbarui Mitra Konveksi, Tanggal, Model Jersey, atau Jumlah PCS</small>' +
+          '<small style="color:var(--text-muted);">Perbarui Mitra Konveksi, Tanggal, Model/PCS, atau Tambah Order Siap Kirim</small>' +
         '</div>' +
         '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
       '</div>' +
@@ -19269,8 +19405,21 @@ function openEditSuratJalanModal(noSJ) {
               '</select>' +
             '</div>' +
           '</div>' +
-          '<div style="border:1px solid var(--border-color);border-radius:10px;max-height:260px;overflow-y:auto;margin-bottom:12px;background:#fff;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
+            '<span style="font-size:12px;font-weight:700;color:var(--text-main);">Daftar Item di Surat Jalan (' + sj.lines.length + ' baris awal)</span>' +
+            '<span id="editSjTotalBadge" style="font-size:11.5px;font-weight:800;color:#1d4ed8;background:#dbeafe;padding:2px 10px;border-radius:999px;">Total: ' + (sj.totalKirim || 0) + ' PCS</span>' +
+          '</div>' +
+          '<div style="border:1px solid var(--border-color);border-radius:10px;max-height:240px;overflow-y:auto;margin-bottom:12px;background:#fff;">' +
             rowsHtml +
+            '<div id="editSjAddedList" style="display:none;"></div>' +
+          '</div>' +
+          '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px 12px;margin-bottom:12px;">' +
+            '<div style="font-size:12px;font-weight:800;color:#166534;margin-bottom:6px;">➕ Tambah Order Siap Kirim ke Surat Jalan Ini (' + window._editSjState.candidates.length + ' item tersedia)</div>' +
+            '<div style="display:grid;grid-template-columns:0.8fr 1.6fr auto;gap:8px;align-items:center;">' +
+              '<input type="text" id="editSjAddSearch" class="input-control" style="font-size:12px;padding:6px 8px;" placeholder="Cari no. order / pelanggan..." oninput="renderEditSjAddOptions_()">' +
+              '<select id="editSjAddSelect" class="select-control" style="font-size:12px;padding:6px 8px;"></select>' +
+              '<button type="button" class="btn btn-primary btn-sm" style="background:#16a34a;border-color:#16a34a;font-weight:700;white-space:nowrap;" onclick="addOrderToEditSj_()">+ Tambah Order</button>' +
+            '</div>' +
           '</div>' +
           '<div style="margin-bottom:12px;">' +
             '<label style="font-size:12px;font-weight:600;">Catatan Surat Jalan</label>' +
@@ -19284,6 +19433,8 @@ function openEditSuratJalanModal(noSJ) {
       '</div>' +
     '</div>';
   openModal(content);
+  renderEditSjAddOptions_();
+  updateEditSjTotals_();
 }
 
 function handleSaveEditSuratJalan(e, noSJ) {
@@ -19299,6 +19450,21 @@ function handleSaveEditSuratJalan(e, noSJ) {
     };
   });
 
+  var addedLines = ((window._editSjState && window._editSjState.addedLines) || []).map(function(ad, idx) {
+    var mdlEl = document.getElementById('editSjAddModel_' + idx);
+    var pcsEl = document.getElementById('editSjAddPcs_' + idx);
+    return {
+      orderId: ad.orderId,
+      namaModel: mdlEl ? mdlEl.value : ad.namaModel,
+      lengan: ad.lengan || 'Pendek',
+      material: ad.material || '-',
+      ukuran: ad.ukuran || '-',
+      warna: ad.warna || '-',
+      specKey: ad.specKey || '',
+      jmlPcs: Math.max(1, parseInt(pcsEl ? pcsEl.value : ad.jmlPcs, 10) || ad.jmlPcs || 1)
+    };
+  });
+
   var btn = document.getElementById('btnSaveEditSJ');
   var editSesiEl = document.getElementById('editSjSesiKirim');
   var editSesiVal = editSesiEl ? editSesiEl.value : 'KLOTER 1';
@@ -19309,7 +19475,8 @@ function handleSaveEditSuratJalan(e, noSJ) {
     sesiKirim: editSesiVal,
     isTambahanSore: editSesiVal === 'SORE',
     catatan: document.getElementById('editSjCatatan').value.trim() || '-',
-    lines: lines
+    lines: lines,
+    addedLines: addedLines
   }, btn).then(function(res) {
     showToast(res.message, 'success');
     closeModal();

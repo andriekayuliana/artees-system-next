@@ -2717,6 +2717,73 @@ function getNextKloterNumberForPrefix(rows: Array<{ noSuratJalan: string }>): nu
   return Math.max(maxNum, uniqueNumbers.size) + 1;
 }
 
+function buildSuratJalanKirimLines_(opts: {
+  lines: any[];
+  noSuratJalan: string;
+  namaKonveksi: string;
+  tanggal: string;
+  jam: string;
+  petugas: string;
+  catatan: string;
+  tglCompact: string;
+  tarifMap: Record<string, number>;
+  sjLenganMap: Record<string, string>;
+  sjSpecMap: Record<string, any>;
+}) {
+  const {
+    lines,
+    noSuratJalan,
+    namaKonveksi,
+    tanggal,
+    jam,
+    petugas,
+    catatan,
+    tglCompact,
+    tarifMap,
+    sjLenganMap,
+    sjSpecMap,
+  } = opts;
+  let totalPcsAll = 0;
+  const toCreate: any[] = [];
+  const randSalt = makeRand3();
+
+  lines.forEach((ln: any, i: number) => {
+    const pcs = parseInt(ln.jmlPcs, 10) || 0;
+    if (pcs <= 0 || !ln.orderId) return;
+    totalPcsAll += pcs;
+    const kirimId = `KNV-${tglCompact}-${randSalt}-${Math.floor(1000 + Math.random() * 9000)}-${i}`;
+    const modelName = ln.namaModel || 'Jersey V-Neck Pendek';
+    if (ln.lengan) sjLenganMap[kirimId] = String(ln.lengan).trim();
+    if (ln.specKey || ln.ukuran || ln.material || ln.warna || ln.lengan) {
+      sjSpecMap[kirimId] = {
+        specKey: ln.specKey ? String(ln.specKey) : '',
+        material: ln.material ? String(ln.material).trim() : '',
+        ukuran: ln.ukuran ? String(ln.ukuran).trim() : '',
+        lengan: ln.lengan ? String(ln.lengan).trim() : '',
+        warna: ln.warna ? String(ln.warna).trim() : '',
+      };
+    }
+    const tarif = tarifMap[modelName.toLowerCase().trim()] || 0;
+    toCreate.push({
+      id: kirimId,
+      noSuratJalan,
+      orderId: ln.orderId,
+      namaKonveksi,
+      tanggal,
+      jam,
+      model: modelName,
+      jmlQc: pcs,
+      jmlKirim: pcs,
+      tarifPcs: tarif,
+      totalEstimasi: pcs * tarif,
+      petugas,
+      catatan,
+    });
+  });
+
+  return { toCreate, totalPcsAll };
+}
+
 export async function handleCreateSuratJalanBatch(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   if (!isProductionSupervisorOrAdminRole(user.role) && user.role !== 'QC') {
@@ -2755,41 +2822,18 @@ export async function handleCreateSuratJalanBatch(payload: any, token?: string |
   const isTambahanSore = Boolean(payload?.isTambahanSore) || String(payload?.sesiKirim || '').toUpperCase() === 'SORE';
   const sesiKirim = normalizeSjSesiKirim(payload?.sesiKirim) || (isTambahanSore ? 'SORE' : '');
   const catatanFinal = buildSuratJalanCatatanStr(payload?.catatan, isTambahanSore, sesiKirim);
-  let totalPcsAll = 0;
-  const toCreate: any[] = [];
-
-  lines.forEach((ln: any, i: number) => {
-    const pcs = parseInt(ln.jmlPcs, 10) || 0;
-    if (pcs <= 0) return;
-    totalPcsAll += pcs;
-    const kirimId = `KNV-${tglCompact}-${Math.floor(1000 + Math.random() * 9000)}-${i}`;
-    const modelName = ln.namaModel || 'Jersey V-Neck Pendek';
-    if (ln.lengan) sjLenganMap[kirimId] = String(ln.lengan).trim();
-    if (ln.specKey || ln.ukuran || ln.material || ln.warna || ln.lengan) {
-      sjSpecMap[kirimId] = {
-        specKey: ln.specKey ? String(ln.specKey) : '',
-        material: ln.material ? String(ln.material).trim() : '',
-        ukuran: ln.ukuran ? String(ln.ukuran).trim() : '',
-        lengan: ln.lengan ? String(ln.lengan).trim() : '',
-        warna: ln.warna ? String(ln.warna).trim() : '',
-      };
-    }
-    const tarif = tarifMap[modelName.toLowerCase().trim()] || 0;
-    toCreate.push({
-      id: kirimId,
-      noSuratJalan,
-      orderId: ln.orderId,
-      namaKonveksi: canonicalKonveksi,
-      tanggal: tgl,
-      jam,
-      model: modelName,
-      jmlQc: pcs,
-      jmlKirim: pcs,
-      tarifPcs: tarif,
-      totalEstimasi: pcs * tarif,
-      petugas: user.namaLengkap,
-      catatan: catatanFinal,
-    });
+  const { toCreate, totalPcsAll } = buildSuratJalanKirimLines_({
+    lines,
+    noSuratJalan,
+    namaKonveksi: canonicalKonveksi,
+    tanggal: tgl,
+    jam,
+    petugas: user.namaLengkap,
+    catatan: catatanFinal,
+    tglCompact,
+    tarifMap,
+    sjLenganMap,
+    sjSpecMap,
   });
 
   await prisma.konveksiKirim.createMany({ data: toCreate });
@@ -2797,6 +2841,7 @@ export async function handleCreateSuratJalanBatch(payload: any, token?: string |
     setSettingJson('SJ_LINE_LENGAN_JSON', sjLenganMap),
     setSettingJson('SJ_LINE_SPEC_JSON', sjSpecMap),
   ]);
+  await bumpSyncDomains(['stage', 'order', 'finance']);
   await logGasActivity(user.userId, user.username, 'Terbit Surat Jalan Konveksi', 'Konveksi', noSuratJalan, '-', `${canonicalKonveksi} (${totalPcsAll} PCS)`, 'QC terbitkan Surat Jalan');
   return { success: true, noSuratJalan, message: `Surat Jalan ${noSuratJalan} (${totalPcsAll} PCS) berhasil diterbitkan!` };
 }
@@ -2985,14 +3030,29 @@ export async function handleUpdateSuratJalanBatch(payload: any, token?: string |
   const lineMap: Record<string, any> = {};
   for (const l of payload.lines || []) lineMap[l.kirimId] = l;
 
+  const prevMetaFirst = parseSuratJalanCatatanMeta(rows[0].catatan);
+  const hasSesiInPayload = payload?.sesiKirim !== undefined;
+  const reqSesi = hasSesiInPayload ? normalizeSjSesiKirim(payload.sesiKirim) : prevMetaFirst.sesiKirim;
+  const batchIsSore =
+    typeof payload?.isTambahanSore === 'boolean'
+      ? payload.isTambahanSore
+      : reqSesi
+        ? reqSesi === 'SORE'
+        : prevMetaFirst.isTambahanSore;
+  const batchSesi = hasSesiInPayload ? reqSesi : batchIsSore ? 'SORE' : prevMetaFirst.sesiKirim;
+  const shouldUpdateCatatan = payload?.catatan !== undefined || typeof payload?.isTambahanSore === 'boolean' || hasSesiInPayload;
+  const batchCatatan = buildSuratJalanCatatanStr(
+    payload?.catatan !== undefined ? payload.catatan : prevMetaFirst.cleanCatatan,
+    batchIsSore,
+    batchSesi,
+  );
+
   for (const r of rows) {
     const upd = lineMap[r.id];
     const newModel = upd?.namaModel || r.model || 'Jersey V-Neck Pendek';
     const newPcs = upd ? parseInt(upd.jmlKirim, 10) || 1 : r.jmlKirim;
     const newTarif = tarifMap[newModel.toLowerCase().trim()] ?? r.tarifPcs;
     const prevMeta = parseSuratJalanCatatanMeta(r.catatan);
-    const hasSesiInPayload = payload?.sesiKirim !== undefined;
-    const reqSesi = hasSesiInPayload ? normalizeSjSesiKirim(payload.sesiKirim) : prevMeta.sesiKirim;
     const nextIsSore =
       typeof payload?.isTambahanSore === 'boolean'
         ? payload.isTambahanSore
@@ -3000,7 +3060,6 @@ export async function handleUpdateSuratJalanBatch(payload: any, token?: string |
           ? reqSesi === 'SORE'
           : prevMeta.isTambahanSore;
     const nextSesi = hasSesiInPayload ? reqSesi : nextIsSore ? 'SORE' : prevMeta.sesiKirim;
-    const shouldUpdateCatatan = payload?.catatan !== undefined || typeof payload?.isTambahanSore === 'boolean' || hasSesiInPayload;
     const nextCatatan = buildSuratJalanCatatanStr(
       payload?.catatan !== undefined ? payload.catatan : prevMeta.cleanCatatan,
       nextIsSore,
@@ -3016,8 +3075,58 @@ export async function handleUpdateSuratJalanBatch(payload: any, token?: string |
       },
     });
   }
-  await logGasActivity(user.userId, user.username, 'Edit Surat Jalan Konveksi', 'Konveksi', noSJ, '-', finalKonveksiName || '-', 'Perubahan data Surat Jalan');
-  return { success: true, message: `Surat Jalan ${noSJ} berhasil diperbarui!` };
+
+  const rawAddedLines = Array.isArray(payload?.addedLines) ? payload.addedLines : [];
+  let addedPcsCount = 0;
+  let addedLinesCount = 0;
+  if (rawAddedLines.length > 0) {
+    const [sjLenganMap, sjSpecMap] = await Promise.all([
+      getSettingJson<Record<string, string>>('SJ_LINE_LENGAN_JSON', {}),
+      getSettingJson<Record<string, any>>('SJ_LINE_SPEC_JSON', {}),
+    ]);
+    const batchTanggal = payload?.tanggal ? String(payload.tanggal).trim() : rows[0].tanggal;
+    const tglCompact = batchTanggal.replace(/[^0-9]/g, '').slice(0, 8) || formatWibCompactDate();
+    const { toCreate, totalPcsAll } = buildSuratJalanKirimLines_({
+      lines: rawAddedLines,
+      noSuratJalan: noSJ,
+      namaKonveksi: finalKonveksiName || rows[0].namaKonveksi,
+      tanggal: batchTanggal,
+      jam: rows[0].jam || formatWibTimeOnly().slice(0, 5),
+      petugas: user.namaLengkap,
+      catatan: shouldUpdateCatatan ? batchCatatan : (rows[0].catatan || batchCatatan),
+      tglCompact,
+      tarifMap,
+      sjLenganMap,
+      sjSpecMap,
+    });
+    if (toCreate.length > 0) {
+      await prisma.konveksiKirim.createMany({ data: toCreate });
+      await Promise.all([
+        setSettingJson('SJ_LINE_LENGAN_JSON', sjLenganMap),
+        setSettingJson('SJ_LINE_SPEC_JSON', sjSpecMap),
+      ]);
+      addedPcsCount = totalPcsAll;
+      addedLinesCount = toCreate.length;
+    }
+  }
+
+  await bumpSyncDomains(['stage', 'order', 'finance']);
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Edit Surat Jalan Konveksi',
+    'Konveksi',
+    noSJ,
+    '-',
+    finalKonveksiName || '-',
+    addedLinesCount > 0 ? `Perubahan data & +${addedLinesCount} order (${addedPcsCount} PCS)` : 'Perubahan data Surat Jalan',
+  );
+  return {
+    success: true,
+    message: addedLinesCount > 0
+      ? `Surat Jalan ${noSJ} berhasil diperbarui (+${addedLinesCount} order / +${addedPcsCount} PCS ditambahkan)!`
+      : `Surat Jalan ${noSJ} berhasil diperbarui!`,
+  };
 }
 
 export async function handleDeleteSuratJalanBatch(noSuratJalan: string, token?: string | null, cookieUser?: GasUser | null) {
