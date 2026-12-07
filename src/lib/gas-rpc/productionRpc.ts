@@ -2855,6 +2855,16 @@ export async function handleBayarInvoiceJahit(payload: any, token?: string | nul
     grandTotal += sub;
     const kRow = await prisma.konveksiKirim.findUnique({ where: { id: ln.kirimId } });
     if (kRow) {
+      const retAgg = await prisma.konveksiKembali.aggregate({
+        where: { kirimId: kRow.id },
+        _sum: { jmlKembali: true },
+      });
+      const returnedTotal = retAgg._sum.jmlKembali || 0;
+      if (returnedTotal < (kRow.jmlKirim || 0)) {
+        throw new Error(
+          `Item ${kRow.model || 'Jersey'} pada ${kRow.noSuratJalan} masih berstatus PARSIAL (${returnedTotal}/${kRow.jmlKirim} PCS). Tunggu penerimaan lengkap sebelum ditandai LUNAS.`
+        );
+      }
       const cleanCat = (kRow.catatan || '').replace(/\[LUNAS:[^\]]+\]/g, '').trim();
       await prisma.konveksiKirim.update({
         where: { id: kRow.id },

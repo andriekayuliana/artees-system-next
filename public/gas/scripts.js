@@ -17265,6 +17265,13 @@ function renderRekapInvoiceSabtuTab() {
             '<option value="paid">Sudah Lunas</option>' +
           '</select>' +
         '</div>' +
+        '<div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Kelengkapan Item</label>' +
+          '<select id="invFilterKelengkapan" class="select-control" style="font-size:12px;padding:5px 10px;" onchange="computeRekapInvoiceSabtu()">' +
+            '<option value="lengkap" selected>Hanya Item ✅ Lengkap</option>' +
+            '<option value="all_received">Semua Diterima (Lengkap + Parsial)</option>' +
+            '<option value="parsial">Hanya Item ⏳ Parsial</option>' +
+          '</select>' +
+        '</div>' +
         '<div><label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Periode Surat Jalan</label>' +
           '<select id="invFilterPeriode" class="select-control" style="font-size:12px;padding:5px 10px;" onchange="computeRekapInvoiceSabtu()">' +
             '<option value="all" selected>Semua Periode</option>' +
@@ -17660,7 +17667,10 @@ function buildGroupedRekapJahitLines_(rekapLines) {
         tanggal: tgl || '-',
         tipeOrder: rl.tipeOrder || 'Online',
         sesiKirim: rl.sesiKirim || '',
+        sjStatus: rl.sjStatus || 'LENGKAP',
         jmlKembali: 0,
+        sisaBelum: 0,
+        hasPartialLine: false,
         tarifPcs: tarif,
         isLunas: !!rl.isLunas,
         invoiceNo: rl.invoiceNo || ''
@@ -17668,6 +17678,8 @@ function buildGroupedRekapJahitLines_(rekapLines) {
       grp.sjDetails.push(grp._sjMap[sjNo]);
     }
     grp._sjMap[sjNo].jmlKembali += qty;
+    grp._sjMap[sjNo].sisaBelum += (parseInt(rl.sisaBelum, 10) || 0);
+    if (!rl.isItemLengkap) grp._sjMap[sjNo].hasPartialLine = true;
   });
 
   grouped.forEach(function(grp) {
@@ -17713,6 +17725,8 @@ function computeRekapInvoiceSabtu(keepPage) {
 
   var konv = document.getElementById('invFilterKonveksi').value;
   var stat = document.getElementById('invFilterStatus').value;
+  var kelEl = document.getElementById('invFilterKelengkapan');
+  var kelengkapan = kelEl ? kelEl.value : 'lengkap';
   var periodeEl = document.getElementById('invFilterPeriode');
   var periode = periodeEl ? periodeEl.value : 'all';
   var searchEl = document.getElementById('invSearchInput');
@@ -17720,27 +17734,48 @@ function computeRekapInvoiceSabtu(keepPage) {
   var list = window.cachedSJData.suratJalanList || [];
 
   var rekapLines = [];
+  var heldPartialCount = 0;
+  var heldPartialPcs = 0;
+  var partialSjIncludedCount = 0;
+
   list.forEach(function(sj) {
     if (konv !== 'all' && sj.namaKonveksi !== konv) return;
     if (!matchesRekapPeriode_(sj.tanggal, periode)) return;
     sj.lines.forEach(function(ln) {
-      if (ln.jmlKembali <= 0) return; // Hanya tagihkan baju yg sudah diterima Packing!
+      var jmlKembali = parseInt(ln.jmlKembali, 10) || 0;
+      if (jmlKembali <= 0) return; // Hanya tagihkan baju yg sudah diterima Packing!
       if (stat === 'unpaid' && ln.isLunas) return;
       if (stat === 'paid' && !ln.isLunas) return;
       if (query) {
         var hay = (String(sj.namaKonveksi || '') + ' ' + String(ln.namaModel || '') + ' ' + String(sj.noSuratJalan || '')).toLowerCase();
         if (hay.indexOf(query) === -1) return;
       }
+      var sisaBelum = Math.max(0, parseInt(ln.sisaBelum, 10) || 0);
+      var isItemLengkap = (sisaBelum <= 0);
+      if (kelengkapan === 'lengkap' && !isItemLengkap) {
+        heldPartialCount++;
+        heldPartialPcs += jmlKembali;
+        return;
+      }
+      if (kelengkapan === 'parsial' && isItemLengkap) {
+        return;
+      }
+      if (isItemLengkap && sj.statusPenerimaan && sj.statusPenerimaan !== 'LENGKAP') {
+        partialSjIncludedCount++;
+      }
       rekapLines.push({
         kirimId: ln.kirimId,
         noSuratJalan: sj.noSuratJalan,
         isTambahanSore: !!sj.isTambahanSore,
         sesiKirim: resolveSjSesiKey_(sj),
+        sjStatus: sj.statusPenerimaan || 'LENGKAP',
         tanggal: sj.tanggal,
         namaKonveksi: sj.namaKonveksi,
         tipeOrder: ln.tipeOrder || 'Online',
         namaModel: ln.namaModel,
-        jmlKembali: ln.jmlKembali,
+        jmlKembali: jmlKembali,
+        sisaBelum: sisaBelum,
+        isItemLengkap: isItemLengkap,
         tarifPcs: ln.tarifPcs || 0,
         isLunas: ln.isLunas,
         invoiceNo: ln.invoiceNo
@@ -17754,8 +17789,26 @@ function computeRekapInvoiceSabtu(keepPage) {
 
   renderRekapJahitDashboard_(groupedLines);
 
+  var infoNotes = [];
+  if (partialSjIncludedCount > 0) {
+    infoNotes.push('✅ <strong>' + partialSjIncludedCount + ' baris item status Lengkap</strong> dari Surat Jalan yang status induknya masih <strong>PARSIAL</strong> otomatis dimasukkan ke rekap.');
+  }
+  if (heldPartialCount > 0) {
+    infoNotes.push('⏳ Ada <strong>' + heldPartialCount + ' baris (' + heldPartialPcs + ' PCS)</strong> masih berstatus <strong>Parsial</strong> yang ditahan sampai lengkap <button type="button" class="btn btn-secondary btn-sm" style="padding:1px 8px;font-size:11px;margin-left:4px;" onclick="document.getElementById(\'invFilterKelengkapan\').value=\'parsial\';computeRekapInvoiceSabtu()">Lihat Item Parsial</button>');
+  }
+  var infoBannerHtml = infoNotes.length > 0
+    ? '<div style="margin-bottom:10px;padding:9px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;font-size:12px;color:#92400e;display:flex;flex-direction:column;gap:4px;">' +
+        infoNotes.map(function(n) { return '<div>' + n + '</div>'; }).join('') +
+      '</div>'
+    : '';
+
   if (groupedLines.length === 0) {
-    box.innerHTML = '<p style="text-align:center;color:var(--text-muted);padding:32px;">Tidak ada tagihan jasa jahit untuk filter ini (Pastikan Packing sudah klik Cek & Terima Jahitan).</p>';
+    box.innerHTML = infoBannerHtml +
+      '<p style="text-align:center;color:var(--text-muted);padding:32px;">' +
+        (heldPartialCount > 0
+          ? 'Belum ada item berstatus ✅ Lengkap untuk filter ini (semua penerimaan saat ini masih berstatus Parsial).'
+          : 'Tidak ada tagihan jasa jahit untuk filter ini (Pastikan Packing sudah klik Cek &amp; Terima Jahitan).') +
+      '</p>';
     return;
   }
 
@@ -17773,6 +17826,7 @@ function computeRekapInvoiceSabtu(keepPage) {
 
   var rSlice = getClientPageSlice(groupedLines, window.sjRekapPageState);
   var html =
+    infoBannerHtml +
     '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;padding:9px 14px;background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;">' +
       '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
         '<label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer;margin:0;color:#3730a3;">' +
@@ -17917,17 +17971,23 @@ function openRekapGroupDetailModal(groupIdx) {
   if (!grp) return;
   var rowsHtml = (grp.sjDetails || []).map(function(d, i) {
     var rLbl = getSjSesiLabel_(d.sesiKirim);
+    var statBadge = d.hasPartialLine || (parseInt(d.sisaBelum, 10) || 0) > 0
+      ? '<span class="status-pill warning">⏳ Parsial (Sisa ' + (parseInt(d.sisaBelum, 10) || 0) + ')</span>'
+      : (d.sjStatus && d.sjStatus !== 'LENGKAP'
+          ? '<span class="status-pill success">✅ Item Lengkap</span> <small style="color:#b45309;font-weight:700;">(SJ Parsial)</small>'
+          : '<span class="status-pill success">✅ SJ Lengkap</span>');
     return '<tr>' +
       '<td style="text-align:center;">' + (i + 1) + '</td>' +
       '<td><strong>' + escExcelHtml_(d.noSuratJalan) + '</strong>' + (rLbl ? ' <small style="color:var(--text-muted);">(' + escExcelHtml_(rLbl) + ')</small>' : '') + '</td>' +
       '<td>' + escExcelHtml_(d.tanggal) + '</td>' +
       '<td>Order ' + escExcelHtml_(d.tipeOrder) + '</td>' +
       '<td style="text-align:center;"><strong>' + d.jmlKembali + ' PCS</strong></td>' +
+      '<td>' + statBadge + '</td>' +
     '</tr>';
   }).join('');
 
   openModal(
-    '<div class="modal-card" style="max-width:680px;">' +
+    '<div class="modal-card" style="max-width:740px;">' +
       '<div class="modal-header">' +
         '<div>' +
           '<h3 style="margin:0;">📋 Rincian Surat Jalan: ' + escExcelHtml_(grp.namaModel) + '</h3>' +
@@ -17937,7 +17997,7 @@ function openRekapGroupDetailModal(groupIdx) {
       '</div>' +
       '<div class="modal-body">' +
         '<div class="table-responsive"><table class="data-table" style="font-size:12px;">' +
-          '<thead><tr><th style="width:40px;text-align:center;">No</th><th>No. Surat Jalan</th><th>Tanggal</th><th>Tipe</th><th style="text-align:center;">PCS Selesai</th></tr></thead>' +
+          '<thead><tr><th style="width:40px;text-align:center;">No</th><th>No. Surat Jalan</th><th>Tanggal</th><th>Tipe</th><th style="text-align:center;">PCS Selesai</th><th>Status</th></tr></thead>' +
           '<tbody>' + rowsHtml + '</tbody>' +
         '</table></div>' +
       '</div>' +
@@ -17993,6 +18053,7 @@ function handleBayarInvoiceSabtu() {
   }
 
   var lines = [];
+  var partialLines = [];
   var konvSet = {};
   var grand = 0;
   var totPcs = 0;
@@ -18001,12 +18062,20 @@ function handleBayarInvoiceSabtu() {
     if (g.namaKonveksi) konvSet[g.namaKonveksi] = true;
     (g.rawLines || []).forEach(function(raw) {
       if (raw.isLunas) return;
+      if ((parseInt(raw.sisaBelum, 10) || 0) > 0 || raw.isItemLengkap === false) {
+        partialLines.push(raw);
+      }
       lines.push(raw);
       var q = parseInt(raw.jmlKembali, 10) || 0;
       totPcs += q;
       grand += (q * (parseFloat(raw.tarifPcs) || 0));
     });
   });
+
+  if (partialLines.length > 0) {
+    showToast('Ada ' + partialLines.length + ' baris masih berstatus Parsial (belum lengkap). Ubah filter ke "Hanya Item Lengkap" sebelum membayar agar sisa PCS minggu depan tidak tertutup LUNAS.', 'error');
+    return;
+  }
 
   if (lines.length === 0 || grand <= 0) {
     showToast('Nominal pembayaran harus lebih besar dari Rp 0.', 'error');
