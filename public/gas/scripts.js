@@ -19235,6 +19235,7 @@ function buildEditSjReadyCandidates_() {
       var pcs = parseInt(sp.jmlPcs, 10) || 0;
       if (pcs <= 0) return;
       out.push({
+        _idx: out.length,
         key: ord.orderId + '::' + (sp.specKey || spIdx),
         orderId: ord.orderId,
         nomorOrder: ord.nomorOrder,
@@ -19275,25 +19276,44 @@ function updateEditSjTotals_() {
 
 function renderEditSjAddOptions_() {
   var sel = document.getElementById('editSjAddSelect');
+  var countLbl = document.getElementById('editSjAddCountLabel');
   if (!sel) return;
   var q = ((document.getElementById('editSjAddSearch') || {}).value || '').toLowerCase().trim();
   var st = window._editSjState || { candidates: [], addedLines: [] };
   var addedKeys = {};
   (st.addedLines || []).forEach(function(a) { addedKeys[a.key] = true; });
-  var list = (st.candidates || []).filter(function(c) {
-    if (addedKeys[c.key]) return false;
+  var remaining = (st.candidates || []).filter(function(c) { return !addedKeys[c.key]; });
+  if (countLbl) {
+    countLbl.textContent = '➕ Tambah Order Siap Kirim ke Surat Jalan Ini (' + remaining.length + ' item tersedia)';
+  }
+  var list = remaining.filter(function(c) {
     if (!q) return true;
     var hay = (c.nomorOrder + ' ' + c.namaPelanggan + ' ' + c.namaModel + ' ' + c.ukuran + ' ' + c.warna).toLowerCase();
     return hay.indexOf(q) !== -1;
   });
   if (list.length === 0) {
-    sel.innerHTML = '<option value="">' + (st.candidates.length === 0 ? '-- Semua order siap kirim sudah masuk SJ --' : '-- Tidak ada yang cocok / sudah ditambahkan --') + '</option>';
+    sel.innerHTML = '<option value="">' + (remaining.length === 0 ? '-- Semua order siap kirim sudah masuk SJ --' : '-- Tidak ada yang cocok dengan pencarian --') + '</option>';
     return;
   }
   sel.innerHTML = list.map(function(c) {
     var specTxt = [c.namaModel, c.ukuran && c.ukuran !== '-' ? 'Size ' + c.ukuran : '', c.warna && c.warna !== '-' ? c.warna : ''].filter(Boolean).join(' • ');
-    return '<option value="' + escExcelHtml_(c.key) + '">' + escExcelHtml_(c.nomorOrder + ' • ' + c.namaPelanggan + ' — ' + specTxt + ' (' + c.jmlPcs + ' PCS)') + '</option>';
+    return '<option value="' + c._idx + '">' + escExcelHtml_(c.nomorOrder + ' • ' + c.namaPelanggan + ' — ' + specTxt + ' (' + c.jmlPcs + ' PCS)') + '</option>';
   }).join('');
+}
+
+function refreshEditSjCandidates_(showFeedback) {
+  var btn = document.getElementById('btnRefreshEditSjCand');
+  callBackend('apiGetSuratJalanData', {}, showFeedback ? btn : undefined).then(function(res) {
+    if (!res) return;
+    window.cachedSJData = res;
+    if (window._editSjState) {
+      window._editSjState.candidates = buildEditSjReadyCandidates_();
+      renderEditSjAddOptions_();
+      if (showFeedback) {
+        showToast('Daftar siap kirim diperbarui (' + window._editSjState.candidates.length + ' item).', 'info');
+      }
+    }
+  });
 }
 
 function renderEditSjAddedRows_() {
@@ -19330,14 +19350,22 @@ function renderEditSjAddedRows_() {
 
 function addOrderToEditSj_() {
   var sel = document.getElementById('editSjAddSelect');
-  var key = sel ? sel.value : '';
-  if (!key) return;
+  var rawIdx = sel ? sel.value : '';
+  if (rawIdx === '') {
+    showToast('Belum ada order siap kirim yang dipilih / antrean masih kosong.', 'warning');
+    return;
+  }
   var st = window._editSjState;
   if (!st) return;
-  var cand = (st.candidates || []).find(function(c) { return c.key === key; });
-  if (!cand) return;
+  var candIdx = parseInt(rawIdx, 10);
+  var cand = (st.candidates || []).find(function(c) { return c._idx === candIdx; });
+  if (!cand) {
+    showToast('Data order tidak ditemukan di daftar, klik Refresh Antrean.', 'warning');
+    return;
+  }
   st.addedLines.push(Object.assign({}, cand));
   renderEditSjAddedRows_();
+  showToast('➕ ' + cand.nomorOrder + ' (' + cand.jmlPcs + ' PCS) masuk daftar. Jangan lupa klik Simpan Perubahan!', 'success');
 }
 
 function removeEditSjAddedLine_(idx) {
@@ -19414,11 +19442,16 @@ function openEditSuratJalanModal(noSJ) {
             '<div id="editSjAddedList" style="display:none;"></div>' +
           '</div>' +
           '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px 12px;margin-bottom:12px;">' +
-            '<div style="font-size:12px;font-weight:800;color:#166534;margin-bottom:6px;">➕ Tambah Order Siap Kirim ke Surat Jalan Ini (' + window._editSjState.candidates.length + ' item tersedia)</div>' +
-            '<div style="display:grid;grid-template-columns:0.8fr 1.6fr auto;gap:8px;align-items:center;">' +
-              '<input type="text" id="editSjAddSearch" class="input-control" style="font-size:12px;padding:6px 8px;" placeholder="Cari no. order / pelanggan..." oninput="renderEditSjAddOptions_()">' +
-              '<select id="editSjAddSelect" class="select-control" style="font-size:12px;padding:6px 8px;"></select>' +
-              '<button type="button" class="btn btn-primary btn-sm" style="background:#16a34a;border-color:#16a34a;font-weight:700;white-space:nowrap;" onclick="addOrderToEditSj_()">+ Tambah Order</button>' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">' +
+              '<div id="editSjAddCountLabel" style="font-size:12px;font-weight:800;color:#166534;">➕ Tambah Order Siap Kirim ke Surat Jalan Ini (' + window._editSjState.candidates.length + ' item tersedia)</div>' +
+              '<button type="button" id="btnRefreshEditSjCand" class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;" onclick="refreshEditSjCandidates_(true)">🔄 Refresh Antrean</button>' +
+            '</div>' +
+            '<div style="margin-bottom:6px;">' +
+              '<input type="text" id="editSjAddSearch" class="input-control" style="width:100%;font-size:12px;padding:6px 10px;" placeholder="Cari no. order / pelanggan / warna..." oninput="renderEditSjAddOptions_()">' +
+            '</div>' +
+            '<div style="display:flex;gap:8px;align-items:center;flex-wrap:nowrap;">' +
+              '<select id="editSjAddSelect" class="select-control" style="flex:1 1 0;min-width:0;width:100%;max-width:100%;font-size:12px;padding:7px 8px;overflow:hidden;text-overflow:ellipsis;"></select>' +
+              '<button type="button" id="btnAddOrderToEditSj" class="btn btn-primary btn-sm" style="flex:0 0 auto;background:#16a34a;border-color:#16a34a;font-weight:800;white-space:nowrap;padding:8px 12px;position:relative;z-index:2;" onclick="addOrderToEditSj_()">+ Tambah Order</button>' +
             '</div>' +
           '</div>' +
           '<div style="margin-bottom:12px;">' +
@@ -19435,6 +19468,7 @@ function openEditSuratJalanModal(noSJ) {
   openModal(content);
   renderEditSjAddOptions_();
   updateEditSjTotals_();
+  refreshEditSjCandidates_(false);
 }
 
 function handleSaveEditSuratJalan(e, noSJ) {
