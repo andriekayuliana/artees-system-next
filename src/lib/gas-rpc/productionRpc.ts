@@ -479,7 +479,7 @@ function summarizeOfflineNamesetProgress(
   };
 }
 
-function resolveReadyStockIdForWorksheetItem(
+export function resolveReadyStockIdForWorksheetItem(
   savedReadyLines: any[],
   itemId: string,
   idx: number
@@ -489,11 +489,10 @@ function resolveReadyStockIdForWorksheetItem(
     (rl: any) => rl?.itemId || typeof rl?.itemIndex === 'number'
   );
   const matched =
-    savedReadyLines.find(
-      (rl: any) =>
-        (rl?.itemId && rl.itemId === itemId) ||
-        (typeof rl?.itemIndex === 'number' && rl.itemIndex === idx)
-    ) || (!hasExplicitKeys ? savedReadyLines[idx] : undefined);
+    savedReadyLines.find((rl: any) => {
+      if (rl?.itemId) return rl.itemId === itemId;
+      return typeof rl?.itemIndex === 'number' && rl.itemIndex === idx;
+    }) || (!hasExplicitKeys ? savedReadyLines[idx] : undefined);
   return String(matched?.barangId || '').trim();
 }
 
@@ -760,7 +759,7 @@ export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
     prisma.order.findFirst({
       where: { OR: [{ id: orderId }, { nomorOrder: orderId }] },
       include: {
-        items: { select: ORDER_ITEM_LIGHT_SELECT },
+        items: { select: ORDER_ITEM_LIGHT_SELECT, orderBy: { id: 'asc' } },
         namesets: true,
         sublim: true,
         qc: true,
@@ -803,7 +802,7 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
           where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
           orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }],
           include: {
-            items: { select: ORDER_ITEM_LIGHT_SELECT },
+            items: { select: ORDER_ITEM_LIGHT_SELECT, orderBy: { id: 'asc' } },
             namesets: true,
             sublim: true,
             qc: true,

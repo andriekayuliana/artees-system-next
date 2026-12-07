@@ -15,7 +15,12 @@ import {
   getSettingJson,
   setSettingJson,
 } from './context';
-import { buildItemUnitStates, buildSafeWorksheetOrderSnapshot, DesainFlagMeta } from './productionRpc';
+import {
+  buildItemUnitStates,
+  buildSafeWorksheetOrderSnapshot,
+  DesainFlagMeta,
+  resolveReadyStockIdForWorksheetItem,
+} from './productionRpc';
 import {
   getMakloonKainCatalog,
   sanitizeMakloonKainUsageForRole,
@@ -351,9 +356,9 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
     isMakloonOrd ? getSettingJson<Record<string, MakloonKainUsageRecord>>('WORKSHEET_MAKLOON_KAIN_JSON', {}) : Promise.resolve({} as Record<string, MakloonKainUsageRecord>),
     isMakloonOrd ? getSettingJson<Record<string, Array<{ id: string; label: string; url: string }>>>('MAKLOON_EXTRA_PHOTOS_JSON', {}) : Promise.resolve({} as Record<string, Array<{ id: string; label: string; url: string }>>),
     isMakloonOrd && canSeeFinance ? getMakloonKainCatalog(isOwnerUser) : Promise.resolve([]),
-    isReadyStockOrd ? getSettingJson<Record<string, Array<{ barangId: string; qty: number }>>>(READY_ORDER_ITEMS_KEY, {}) : Promise.resolve({} as Record<string, Array<{ barangId: string; qty: number }>>),
+    getSettingJson<Record<string, any[]>>(READY_ORDER_ITEMS_KEY, {}),
   ]);
-  const savedReadyLines = isReadyStockOrd && Array.isArray(readyOrderMap[ord.id]) ? readyOrderMap[ord.id] : [];
+  const savedReadyLines = Array.isArray(readyOrderMap[ord.id]) ? readyOrderMap[ord.id] : [];
 
   const items = ord.items.map((it, idx) => {
     let sizeBreakdown: any = {};
@@ -367,6 +372,7 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
     const parsedUnits = buildItemUnitStates(ord.id, !!ord.desainSent, it, desainMap, desainMetaMap);
     const pMeta = photoMetaMap[it.id];
     const itemMeta = desainMetaMap?.[`${ord.id}__${it.id}`] || desainMetaMap?.[ord.id];
+    const readyStockId = resolveReadyStockIdForWorksheetItem(savedReadyLines, it.id, idx);
     return {
       itemId: it.id,
       desainSent: parsedUnits.unitStates[0]?.desainSent ?? !!(ord.desainSent || desainMap[ord.id + '__' + it.id] || desainMap[ord.id]),
@@ -391,16 +397,8 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
       stageProgress: parsedUnits.base,
       unitStates: parsedUnits.unitStates,
       catatanItem: it.catatanItem || '',
-      readyStockId: (
-        savedReadyLines.find(
-          (rl: any) =>
-            (rl?.itemId && rl.itemId === it.id) ||
-            (typeof rl?.itemIndex === 'number' && rl.itemIndex === idx)
-        ) ||
-        (!savedReadyLines.some((rl: any) => rl?.itemId || typeof rl?.itemIndex === 'number')
-          ? savedReadyLines[idx]
-          : undefined)
-      )?.barangId || '',
+      readyStockId,
+      isReadyStock: isReadyStockOrd || !!readyStockId,
     };
   });
 
