@@ -2473,7 +2473,10 @@ function renderDashReceivablesTable() {
           '<div style="height:100%;width:' + pct + '%;background:linear-gradient(90deg,#6366f1,#22c55e);"></div>' +
         '</div>' +
       '</div>' +
-      '<div style="display:flex;padding-top:4px;">' + waLink + '</div>' +
+      '<div style="display:flex;gap:6px;padding-top:4px;">' +
+        '<div style="flex:1;">' + waLink + '</div>' +
+        '<button type="button" class="btn btn-primary btn-sm" style="flex:1;font-weight:700;" onclick="openCustomerBulkPaymentModal(\'' + escCust + '\')">💰 Bayar Global</button>' +
+      '</div>' +
     '</div>';
   });
 
@@ -8317,6 +8320,7 @@ function renderFinanceTablesFromCache() {
         '<button type="button" class="floor-filter-pill ' + (pSeg === 'all' ? 'active' : '') + '" onclick="setFinancePiutangSegment(\'all\')">Semua (' + allPiutang.length + ')</button>' +
       '</div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+        '<button type="button" class="btn btn-sm btn-primary" style="background:#059669;border-color:#059669;font-weight:700;" onclick="openCustomerBulkPaymentModal(\'\')">💰 Bayar Global Pelanggan</button>' +
         '<button type="button" class="btn btn-sm btn-primary" style="background:#7c3aed;border-color:#7c3aed;" onclick="openOpeningReceivableModal()">+ Input Piutang Awal</button>' +
         '<button type="button" class="btn btn-sm btn-secondary" style="color:#4338ca;border-color:#c7d2fe;background:#eef2ff;font-weight:700;" onclick="switchFinanceSubTab(\'marketplace\')">📥 Rekon 4 Toko MP</button>' +
       '</div>' +
@@ -8350,6 +8354,7 @@ function renderFinanceTablesFromCache() {
       var noteSub = (isOpRec && p.catatan && p.catatan !== '-')
         ? '<div style="font-size:10.5px;color:var(--text-muted);margin-top:2px;">' + escExcelHtml_(p.catatan) + '</div>'
         : ((p.nomorMarketplace && p.nomorMarketplace !== '-') ? '<div style="font-size:10.5px;color:#4338ca;margin-top:2px;">MP: ' + escExcelHtml_(p.nomorMarketplace) + '</div>' : '');
+      var escRowCust = String(p.pelanggan || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
       pHtml += '<tr>' +
         '<td class="cell-highlight"><strong>' + escExcelHtml_(p.nomorOrder) + '</strong> <small style="color:var(--text-muted);">(' + escExcelHtml_(p.tipeOrder) + ')</small>' + rowBadge + noteSub + '</td>' +
         '<td>' + escExcelHtml_(p.tanggalOrder) + '</td>' +
@@ -8361,6 +8366,7 @@ function renderFinanceTablesFromCache() {
         '<td>' +
           '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
             '<button class="btn btn-primary btn-sm" onclick="openPaymentModal(\'' + p.orderId + '\', \'' + safeNo + '\', ' + p.sisaTagihan + ')">Bayar / Cicil</button>' +
+            (!p.isPrivateMarketplace ? '<button class="btn btn-secondary btn-sm" style="color:#059669;border-color:#a7f3d0;background:#ecfdf5;font-weight:700;" onclick="openCustomerBulkPaymentModal(\'' + escRowCust + '\')" title="Bayar global otomatis per pelanggan">Global</button>' : '') +
             (isOpRec
               ? '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openOpeningReceivableModal(\'' + p.orderId + '\')">Edit</button>' +
                 '<button class="btn btn-secondary btn-sm" style="color:#dc2626;" onclick="handleDeleteOpeningReceivable(\'' + p.orderId + '\', \'' + safeNo + '\')">Hapus</button>'
@@ -12834,6 +12840,371 @@ function handleSavePayment(e, orderId) {
 }
 
 // ============================================================================
+// BAYAR GLOBAL / PELUNASAN BERTAHAP PER PELANGGAN (ORDER MINGGUAN DULU -> PIUTANG AWAL)
+// ============================================================================
+window._bulkPayState = window._bulkPayState || {
+  customerGroups: [],
+  selectedCustomer: '',
+  strategy: 'orders_first_fifo',
+  manualSelectedIds: {}
+};
+
+function openCustomerBulkPaymentModal(preselectCustomer) {
+  var targetCust = String(preselectCustomer || '').trim();
+  openModal(
+    '<div class="modal-card" style="max-width:740px;width:96vw;">' +
+      '<div class="modal-header">' +
+        '<div>' +
+          '<h3 style="margin:0;">💰 Bayar Global Pelanggan (Auto-Alokasi)</h3>' +
+          '<small style="color:var(--text-muted);">1x input uang masuk otomatis memotong nota order &amp; piutang awal pelanggan</small>' +
+        '</div>' +
+        '<button type="button" class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
+      '</div>' +
+      '<div class="modal-body" id="bulkPayModalBody" style="max-height:80vh;overflow-y:auto;">' +
+        '<div style="padding:28px;text-align:center;color:var(--text-muted);"><span class="spinner"></span> Memuat data piutang pelanggan...</div>' +
+      '</div>' +
+    '</div>'
+  );
+
+  callBackend('apiGetFinanceData', { buku: 'all' }).then(function(res) {
+    window.cachedFinanceData = res;
+    var allP = Array.isArray(res && res.piutang) ? res.piutang : [];
+    var nonMp = allP.filter(function(p) { return !p.isPrivateMarketplace && (parseFloat(p.sisaTagihan) || 0) > 0; });
+
+    var map = {};
+    var groups = [];
+    nonMp.forEach(function(p) {
+      var name = String(p.pelanggan || '-').trim();
+      var key = name.toLowerCase();
+      if (!map[key]) {
+        map[key] = { key: key, pelanggan: name, totalSisa: 0, orderCount: 0, ptgCount: 0, bills: [] };
+        groups.push(map[key]);
+      }
+      var isOp = !!p.isOpeningReceivable || p.jenisPesanan === 'Piutang Awal' || String(p.nomorOrder || '').indexOf('PTG-') === 0;
+      map[key].totalSisa += Math.round(parseFloat(p.sisaTagihan) || 0);
+      if (isOp) map[key].ptgCount++;
+      else map[key].orderCount++;
+      map[key].bills.push({
+        orderId: p.orderId,
+        nomorOrder: p.nomorOrder,
+        tanggalOrder: String(p.tanggalOrder || '-').slice(0, 10),
+        isOpening: isOp,
+        sisaTagihan: Math.round(parseFloat(p.sisaTagihan) || 0),
+        catatan: p.catatan || ''
+      });
+    });
+    groups.sort(function(a, b) { return b.totalSisa - a.totalSisa; });
+
+    var st = window._bulkPayState;
+    st.customerGroups = groups;
+    st.strategy = 'orders_first_fifo';
+    st.manualSelectedIds = {};
+
+    if (groups.length === 0) {
+      var bEl = document.getElementById('bulkPayModalBody');
+      if (bEl) bEl.innerHTML = '<div style="padding:28px;text-align:center;color:#16a34a;font-weight:700;">✅ Tidak ada pelanggan Reseller / Offline yang memiliki piutang saat ini.</div>';
+      return;
+    }
+
+    var matched = targetCust
+      ? groups.find(function(g) { return g.key === targetCust.toLowerCase(); })
+      : null;
+    st.selectedCustomer = matched ? matched.pelanggan : groups[0].pelanggan;
+    renderCustomerBulkPaymentBody_();
+  });
+}
+
+function getSortedBulkBills_(grp, strategy) {
+  var arr = (grp && grp.bills ? grp.bills : []).slice();
+  if (strategy === 'orders_first_fifo') {
+    arr.sort(function(a, b) {
+      var ao = a.isOpening ? 1 : 0;
+      var bo = b.isOpening ? 1 : 0;
+      if (ao !== bo) return ao - bo;
+      var dc = a.tanggalOrder.localeCompare(b.tanggalOrder);
+      return dc !== 0 ? dc : a.nomorOrder.localeCompare(b.nomorOrder);
+    });
+  } else {
+    arr.sort(function(a, b) {
+      var dc = a.tanggalOrder.localeCompare(b.tanggalOrder);
+      return dc !== 0 ? dc : a.nomorOrder.localeCompare(b.nomorOrder);
+    });
+  }
+  return arr;
+}
+
+function renderCustomerBulkPaymentBody_() {
+  var bodyEl = document.getElementById('bulkPayModalBody');
+  if (!bodyEl) return;
+  var st = window._bulkPayState;
+  var groups = st.customerGroups || [];
+  var grp = groups.find(function(g) { return g.key === String(st.selectedCustomer || '').toLowerCase(); }) || groups[0];
+  if (!grp) return;
+  st.selectedCustomer = grp.pelanggan;
+
+  var regTotal = 0;
+  var ptgTotal = 0;
+  grp.bills.forEach(function(b) {
+    if (b.isOpening) ptgTotal += b.sisaTagihan;
+    else regTotal += b.sisaTagihan;
+  });
+
+  var todayIso = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  var custOpts = groups.map(function(g) {
+    return '<option value="' + escExcelHtml_(g.pelanggan) + '"' + (g.key === grp.key ? ' selected' : '') + '>' +
+      escExcelHtml_(g.pelanggan) + ' (Total Rp ' + g.totalSisa.toLocaleString('id-ID') + ' • ' + g.bills.length + ' nota)' +
+    '</option>';
+  }).join('');
+
+  bodyEl.innerHTML =
+    '<form id="formCustomerBulkPay" onsubmit="submitCustomerBulkPayment_(event)">' +
+      '<div style="display:grid;grid-template-columns:1.2fr 1fr;gap:10px;margin-bottom:12px;">' +
+        '<div>' +
+          '<label style="font-size:11.5px;font-weight:700;">Pilih Pelanggan *</label>' +
+          '<select id="bulkPayCustomerSel" class="select-control" style="width:100%;font-weight:700;" onchange="onBulkPayCustomerChange_(this.value)">' + custOpts + '</select>' +
+        '</div>' +
+        '<div>' +
+          '<label style="font-size:11.5px;font-weight:700;">Aturan Alokasi Otomatis</label>' +
+          '<select id="bulkPayStrategy" class="select-control" style="width:100%;" onchange="onBulkPayStrategyChange_(this.value)">' +
+            '<option value="orders_first_fifo"' + (st.strategy === 'orders_first_fifo' ? ' selected' : '') + '>Order Mingguan Dulu → Sisa Potong Piutang Awal</option>' +
+            '<option value="fifo_oldest"' + (st.strategy === 'fifo_oldest' ? ' selected' : '') + '>Terlama Dulu (FIFO: Piutang Awal Dulu)</option>' +
+            '<option value="manual"' + (st.strategy === 'manual' ? ' selected' : '') + '>Pilih Nota Manual (Centang Sendiri)</option>' +
+          '</select>' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px;">' +
+        '<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:8px 10px;">' +
+          '<div style="font-size:10.5px;font-weight:700;color:#991b1b;">TOTAL SALDO PIUTANG</div>' +
+          '<div style="font-size:16px;font-weight:900;color:#dc2626;">Rp ' + grp.totalSisa.toLocaleString('id-ID') + '</div>' +
+        '</div>' +
+        '<div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;padding:8px 10px;">' +
+          '<div style="font-size:10.5px;font-weight:700;color:#3730a3;">ORDER MINGGUAN (' + grp.orderCount + ')</div>' +
+          '<div style="font-size:15px;font-weight:800;color:#4338ca;">Rp ' + regTotal.toLocaleString('id-ID') + '</div>' +
+        '</div>' +
+        '<div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;padding:8px 10px;">' +
+          '<div style="font-size:10.5px;font-weight:700;color:#5b21b6;">PIUTANG AWAL (' + grp.ptgCount + ')</div>' +
+          '<div style="font-size:15px;font-weight:800;color:#6d28d9;">Rp ' + ptgTotal.toLocaleString('id-ID') + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:1.2fr 0.9fr 0.9fr;gap:8px;margin-bottom:8px;">' +
+        '<div>' +
+          '<label style="font-size:11.5px;font-weight:700;">Nominal Transfer Diterima (Rp) *</label>' +
+          '<input type="number" id="bulkPayNominal" class="input-control" style="width:100%;font-weight:800;font-size:14px;" min="1" max="' + grp.totalSisa + '" required placeholder="Contoh: 2000000" oninput="updateBulkPayPreview_()">' +
+        '</div>' +
+        '<div>' +
+          '<label style="font-size:11.5px;font-weight:700;">Metode Bayar</label>' +
+          '<select id="bulkPayMetode" class="select-control" style="width:100%;"><option value="Transfer Bank">Transfer Bank</option><option value="Tunai / Cash">Tunai / Cash</option><option value="QRIS">QRIS</option></select>' +
+        '</div>' +
+        '<div>' +
+          '<label style="font-size:11.5px;font-weight:700;">Tanggal Bayar</label>' +
+          '<input type="date" id="bulkPayTanggal" class="input-control" style="width:100%;" value="' + todayIso + '">' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">' +
+        '<span style="font-size:11px;color:var(--text-muted);font-weight:700;">Isi Cepat:</span>' +
+        (regTotal > 0 ? '<button type="button" class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;" onclick="setBulkPayNominalPreset_(' + regTotal + ')">Tutup Order Mingguan (Rp ' + regTotal.toLocaleString('id-ID') + ')</button>' : '') +
+        '<button type="button" class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;" onclick="setBulkPayNominalPreset_(' + grp.totalSisa + ')">Lunasi Semua (Rp ' + grp.totalSisa.toLocaleString('id-ID') + ')</button>' +
+      '</div>' +
+      '<div style="margin-bottom:10px;">' +
+        '<label style="font-size:11.5px;font-weight:700;">Catatan / Keterangan Transfer (Opsional)</label>' +
+        '<input type="text" id="bulkPayCatatan" class="input-control" style="width:100%;font-size:12px;" placeholder="Contoh: TF BCA an ARC tgl 7 Des">' +
+      '</div>' +
+      '<div id="bulkPayPreviewBox" style="margin-bottom:12px;"></div>' +
+      '<div class="modal-footer" style="padding:10px 0 0 0;background:transparent;">' +
+        '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
+        '<button type="submit" id="btnBulkPaySubmit" class="btn btn-primary" style="background:#059669;border-color:#059669;font-weight:800;">✅ Proses &amp; Catat Pembayaran</button>' +
+      '</div>' +
+    '</form>';
+
+  updateBulkPayPreview_();
+}
+
+function onBulkPayCustomerChange_(val) {
+  window._bulkPayState.selectedCustomer = val;
+  window._bulkPayState.manualSelectedIds = {};
+  renderCustomerBulkPaymentBody_();
+}
+
+function onBulkPayStrategyChange_(val) {
+  window._bulkPayState.strategy = val;
+  updateBulkPayPreview_();
+}
+
+function setBulkPayNominalPreset_(amount) {
+  var el = document.getElementById('bulkPayNominal');
+  if (!el) return;
+  el.value = Math.round(amount || 0);
+  updateBulkPayPreview_();
+}
+
+function toggleBulkManualBill_(orderId, checked) {
+  window._bulkPayState.manualSelectedIds = window._bulkPayState.manualSelectedIds || {};
+  if (checked) window._bulkPayState.manualSelectedIds[orderId] = true;
+  else delete window._bulkPayState.manualSelectedIds[orderId];
+  updateBulkPayPreview_();
+}
+
+function updateBulkPayPreview_() {
+  var box = document.getElementById('bulkPayPreviewBox');
+  if (!box) return;
+  var st = window._bulkPayState;
+  var grp = (st.customerGroups || []).find(function(g) { return g.key === String(st.selectedCustomer || '').toLowerCase(); });
+  if (!grp) return;
+
+  var nomEl = document.getElementById('bulkPayNominal');
+  var nominal = Math.round(parseFloat(nomEl ? nomEl.value : 0) || 0);
+  var bills = getSortedBulkBills_(grp, st.strategy);
+  var isManual = st.strategy === 'manual';
+
+  var eligibleBills = isManual
+    ? bills.filter(function(b) { return !!st.manualSelectedIds[b.orderId]; })
+    : bills;
+  var eligibleTotal = eligibleBills.reduce(function(s, b) { return s + b.sisaTagihan; }, 0);
+
+  var rem = Math.min(nominal, eligibleTotal);
+  var allocMap = {};
+  eligibleBills.forEach(function(b) {
+    if (rem <= 0) return;
+    var a = Math.min(rem, b.sisaTagihan);
+    rem -= a;
+    allocMap[b.orderId] = a;
+  });
+
+  var rowsHtml = bills.map(function(b) {
+    var a = allocMap[b.orderId] || 0;
+    var sisaAkhir = Math.max(0, b.sisaTagihan - a);
+    var statHtml = a > 0
+      ? (sisaAkhir === 0 ? '<span class="status-pill success">LUNAS</span>' : '<span class="status-pill warning">CICIL</span>')
+      : '<span style="color:#94a3b8;font-size:11px;">Belum</span>';
+    var chkCell = isManual
+      ? '<td style="text-align:center;"><input type="checkbox" ' + (st.manualSelectedIds[b.orderId] ? 'checked ' : '') + 'onchange="toggleBulkManualBill_(\'' + b.orderId + '\', this.checked)" style="width:16px;height:16px;cursor:pointer;"></td>'
+      : '';
+    return '<tr style="' + (a > 0 ? 'background:#f0fdf4;' : '') + '">' +
+      chkCell +
+      '<td><strong>' + escExcelHtml_(b.nomorOrder) + '</strong>' +
+        (b.isOpening ? ' <span style="background:#ede9fe;color:#5b21b6;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;">Piutang Awal</span>' : '') +
+      '</td>' +
+      '<td>' + escExcelHtml_(b.tanggalOrder) + '</td>' +
+      '<td style="text-align:right;">Rp ' + b.sisaTagihan.toLocaleString('id-ID') + '</td>' +
+      '<td style="text-align:right;font-weight:800;color:' + (a > 0 ? '#059669' : '#94a3b8') + ';">' + (a > 0 ? '- Rp ' + a.toLocaleString('id-ID') : '-') + '</td>' +
+      '<td style="text-align:right;font-weight:700;color:' + (sisaAkhir === 0 ? '#16a34a' : '#dc2626') + ';">Rp ' + sisaAkhir.toLocaleString('id-ID') + '</td>' +
+      '<td style="text-align:center;">' + statHtml + '</td>' +
+    '</tr>';
+  }).join('');
+
+  var warnMsg = '';
+  if (nominal > eligibleTotal && eligibleTotal > 0) {
+    warnMsg = '<div style="margin-bottom:8px;padding:7px 10px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:11.5px;font-weight:700;">⚠️ Nominal melebihi total tagihan terpilih (Maks: Rp ' + eligibleTotal.toLocaleString('id-ID') + ').</div>';
+  } else if (isManual && eligibleBills.length === 0) {
+    warnMsg = '<div style="margin-bottom:8px;padding:7px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:11.5px;font-weight:700;">Centang minimal 1 nota di tabel bawah untuk mode pilih manual.</div>';
+  }
+
+  var sisaSetelah = Math.max(0, grp.totalSisa - Math.min(nominal, eligibleTotal));
+  box.innerHTML =
+    warnMsg +
+    '<div style="font-size:11.5px;font-weight:800;color:#0f172a;margin-bottom:6px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">' +
+      '<span>Simulasi Pemotongan Otomatis (' + bills.length + ' Tagihan):</span>' +
+      '<span style="color:#059669;">Saldo Akhir Pelanggan: Rp ' + sisaSetelah.toLocaleString('id-ID') + '</span>' +
+    '</div>' +
+    '<div class="table-responsive" style="max-height:220px;overflow-y:auto;border:1px solid var(--border-color);border-radius:10px;">' +
+      '<table class="data-table" style="font-size:11.5px;"><thead><tr>' +
+        (isManual ? '<th style="width:32px;text-align:center;">✓</th>' : '') +
+        '<th>No. Nota</th><th>Tanggal</th><th style="text-align:right;">Sisa Awal</th><th style="text-align:right;">Dipotong</th><th style="text-align:right;">Sisa Akhir</th><th style="text-align:center;">Status</th>' +
+      '</tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
+    '</div>';
+}
+
+function submitCustomerBulkPayment_(e) {
+  e.preventDefault();
+  var st = window._bulkPayState;
+  var grp = (st.customerGroups || []).find(function(g) { return g.key === String(st.selectedCustomer || '').toLowerCase(); });
+  if (!grp) return;
+
+  var nominal = Math.round(parseFloat((document.getElementById('bulkPayNominal') || {}).value) || 0);
+  var strategy = (document.getElementById('bulkPayStrategy') || {}).value || 'orders_first_fifo';
+  var metodeBayar = (document.getElementById('bulkPayMetode') || {}).value || 'Transfer Bank';
+  var tanggalBayar = (document.getElementById('bulkPayTanggal') || {}).value || '';
+  var catatan = (document.getElementById('bulkPayCatatan') || {}).value || '';
+  var manualIds = strategy === 'manual' ? Object.keys(st.manualSelectedIds || {}) : [];
+
+  if (nominal <= 0) {
+    showToast('Masukkan nominal pembayaran lebih dari Rp 0.', 'error');
+    return;
+  }
+  if (strategy === 'manual' && manualIds.length === 0) {
+    showToast('Centang minimal 1 nota untuk alokasi manual.', 'error');
+    return;
+  }
+
+  var btn = document.getElementById('btnBulkPaySubmit');
+  callBackend('apiSaveCustomerBulkPayment', {
+    pelanggan: grp.pelanggan,
+    nominal: nominal,
+    strategy: strategy,
+    manualOrderIds: manualIds,
+    metodeBayar: metodeBayar,
+    tanggalBayar: tanggalBayar,
+    catatan: catatan
+  }, btn).then(function(res) {
+    showToast(res.message, 'success');
+    showBulkPayReceiptModal_(res);
+    renderActiveView(appState.currentTab);
+  });
+}
+
+function showBulkPayReceiptModal_(res) {
+  var allocRows = (res.allocations || []).map(function(a) {
+    return '<tr>' +
+      '<td><strong>' + escExcelHtml_(a.nomorOrder) + '</strong>' + (a.isOpening ? ' <small style="color:#6d28d9;">(Piutang Awal)</small>' : '') + '</td>' +
+      '<td style="text-align:right;color:#059669;font-weight:700;">Rp ' + (a.dialokasikan || 0).toLocaleString('id-ID') + '</td>' +
+      '<td style="text-align:right;">Rp ' + (a.sisaSesudah || 0).toLocaleString('id-ID') + '</td>' +
+      '<td style="text-align:center;"><span class="status-pill ' + (a.sisaSesudah <= 0 ? 'success' : 'warning') + '">' + escExcelHtml_(a.statusBayar) + '</span></td>' +
+    '</tr>';
+  }).join('');
+
+  var waLines = (res.allocations || []).map(function(a) {
+    return '• ' + a.nomorOrder + ': Rp ' + (a.dialokasikan || 0).toLocaleString('id-ID') + (a.sisaSesudah <= 0 ? ' (LUNAS)' : ' (Sisa Rp ' + (a.sisaSesudah || 0).toLocaleString('id-ID') + ')');
+  }).join('\n');
+
+  var waText =
+    '*BUKTI TERIMA PEMBAYARAN BERTAHAP – ARTEES*\n' +
+    'Pelanggan: ' + res.pelanggan + '\n' +
+    'Ref: ' + res.groupRef + ' (' + res.tanggalBayar + ')\n' +
+    'Saldo Sebelum: Rp ' + (res.totalSisaSebelum || 0).toLocaleString('id-ID') + '\n' +
+    'Pembayaran Diterima: Rp ' + (res.totalAllocated || 0).toLocaleString('id-ID') + ' (' + res.metodeBayar + ')\n' +
+    '--------------------------------\n' +
+    waLines + '\n' +
+    '--------------------------------\n' +
+    '*Sisa Piutang Saat Ini: Rp ' + (res.totalSisaSesudah || 0).toLocaleString('id-ID') + '*';
+
+  openModal(
+    '<div class="modal-card" style="max-width:600px;width:95vw;">' +
+      '<div class="modal-header">' +
+        '<div>' +
+          '<h3 style="margin:0;color:#059669;">✅ Pembayaran Global Berhasil Dicatat</h3>' +
+          '<small style="color:var(--text-muted);">Ref: <strong>' + escExcelHtml_(res.groupRef) + '</strong> • ' + escExcelHtml_(res.pelanggan) + '</small>' +
+        '</div>' +
+        '<button type="button" class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
+      '</div>' +
+      '<div class="modal-body">' +
+        '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;text-align:center;">' +
+          '<div style="background:#f8fafc;padding:8px;border-radius:8px;border:1px solid #e2e8f0;"><div style="font-size:10px;color:#64748b;">SALDO AWAL</div><strong>Rp ' + (res.totalSisaSebelum || 0).toLocaleString('id-ID') + '</strong></div>' +
+          '<div style="background:#ecfdf5;padding:8px;border-radius:8px;border:1px solid #a7f3d0;"><div style="font-size:10px;color:#065f46;">DIBAYAR</div><strong style="color:#059669;">Rp ' + (res.totalAllocated || 0).toLocaleString('id-ID') + '</strong></div>' +
+          '<div style="background:#fef2f2;padding:8px;border-radius:8px;border:1px solid #fecaca;"><div style="font-size:10px;color:#991b1b;">SISA PIUTANG</div><strong style="color:#dc2626;">Rp ' + (res.totalSisaSesudah || 0).toLocaleString('id-ID') + '</strong></div>' +
+        '</div>' +
+        '<div class="table-responsive" style="max-height:220px;overflow-y:auto;margin-bottom:12px;">' +
+          '<table class="data-table" style="font-size:12px;"><thead><tr><th>Nota</th><th style="text-align:right;">Dialokasikan</th><th style="text-align:right;">Sisa</th><th style="text-align:center;">Status</th></tr></thead><tbody>' + allocRows + '</tbody></table>' +
+        '</div>' +
+        '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary" style="color:#15803d;border-color:#bbf7d0;background:#f0fdf4;font-weight:700;" onclick="copyAiText_(this, \'' + encodeURIComponent(waText) + '\')">📋 Salin Ringkasan Saldo untuk WA</button>' +
+          '<button type="button" class="btn btn-primary" onclick="closeModal()">Tutup</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>'
+  );
+}
+
+// ============================================================================
 // ORDER DETAIL & GOOGLE DRIVE PHOTO UPLOAD (4 SISI JERSEY)
 // ============================================================================
 function openOrderDetailModal(orderId, nomorOrder) {
@@ -13936,13 +14307,13 @@ var TAB_MUTATION_FN_MAP = {
   cutting: ['apiCuttingKain', 'apiSaveInventoryItem', 'apiDeleteInventoryItem', 'apiAdjustInventoryStock', 'apiUpdateInventoryMutasi', 'apiDeleteInventoryMutasi', 'apiTerimaPO', 'apiSaveOrder', 'apiToggleCuttingFlag'],
   inventory: ['apiSaveInventoryItem', 'apiDeleteInventoryItem', 'apiAdjustInventoryStock', 'apiUpdateInventoryMutasi', 'apiDeleteInventoryMutasi', 'apiSaveReadyJerseyItem', 'apiAdjustReadyJerseyStock', 'apiDeleteReadyJerseyItem', 'apiCuttingKain', 'apiTerimaPO', 'apiSaveOrder', 'apiSoftDeleteOrder', 'apiReturOrder', 'apiJualUlangRetur', 'apiMarkReturRusak', 'apiUploadReturPhoto'],
   purchasing: ['apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO', 'apiTerimaPO', 'apiLunasiPO', 'apiSaveSupplier', 'apiSaveInventoryItem', 'apiAdjustInventoryStock', 'apiCuttingKain'],
-  finance: ['apiRecordBiaya', 'apiDeleteBiaya', 'apiSavePayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiLunasiPO', 'apiBayarInvoiceJahit', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice', 'apiProsesKasbon', 'apiLunasiKasbon', 'apiMarkSlipGajiLunas', 'apiBayarCicilan', 'apiSaveOrder', 'apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO'],
-  invoices: ['apiSaveOrder', 'apiSavePayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiCreateSuratJalanBatch', 'apiUpdateSuratJalanBatch', 'apiDeleteSuratJalanBatch', 'apiTerimaSuratJalan', 'apiBayarInvoiceJahit', 'apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO', 'apiLunasiPO', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice'],
+  finance: ['apiRecordBiaya', 'apiDeleteBiaya', 'apiSavePayment', 'apiSaveCustomerBulkPayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiLunasiPO', 'apiBayarInvoiceJahit', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice', 'apiProsesKasbon', 'apiLunasiKasbon', 'apiMarkSlipGajiLunas', 'apiBayarCicilan', 'apiSaveOrder', 'apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO'],
+  invoices: ['apiSaveOrder', 'apiSavePayment', 'apiSaveCustomerBulkPayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiCreateSuratJalanBatch', 'apiUpdateSuratJalanBatch', 'apiDeleteSuratJalanBatch', 'apiTerimaSuratJalan', 'apiBayarInvoiceJahit', 'apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO', 'apiLunasiPO', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice'],
   hpp: ['apiSaveHPP', 'apiDeleteHPP', 'apiSavePricelistRule', 'apiDeletePricelistRule', 'apiSaveMasterModel', 'apiDeleteMasterModel'],
   hrd: ['apiAbsenMasuk', 'apiAbsenPulang', 'apiRecordLembur', 'apiUpdateLembur', 'apiAjukanKasbon', 'apiProsesKasbon', 'apiLunasiKasbon', 'apiSaveAdminAbsensiBatch', 'apiDeleteAbsensi', 'apiSaveKaryawan', 'apiDeleteKaryawan', 'apiSaveSlipGaji', 'apiMarkSlipGajiLunas', 'apiDeleteSlipGaji', 'apiSaveCicilan', 'apiBayarCicilan', 'apiDeleteCicilan'],
-  customers: ['apiSaveCustomer', 'apiDeleteCustomer', 'apiSaveOrder', 'apiSavePayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment'],
+  customers: ['apiSaveCustomer', 'apiDeleteCustomer', 'apiSaveOrder', 'apiSavePayment', 'apiSaveCustomerBulkPayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment'],
   pricelist: ['apiSavePricelistRule', 'apiDeletePricelistRule', 'apiSaveMasterModel', 'apiDeleteMasterModel'],
-  report: ['apiSaveOrder', 'apiSavePayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiRecordBiaya', 'apiDeleteBiaya', 'apiSaveRejectReport', 'apiDeleteRejectReport', 'apiCreateSuratJalanBatch', 'apiTerimaSuratJalan', 'apiBayarInvoiceJahit', 'apiLunasiPO']
+  report: ['apiSaveOrder', 'apiSavePayment', 'apiSaveCustomerBulkPayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiRecordBiaya', 'apiDeleteBiaya', 'apiSaveRejectReport', 'apiDeleteRejectReport', 'apiCreateSuratJalanBatch', 'apiTerimaSuratJalan', 'apiBayarInvoiceJahit', 'apiLunasiPO']
 };
 
 function shouldRefreshTabForMutation_(tab, domains, fnName) {

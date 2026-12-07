@@ -1084,6 +1084,220 @@ export async function handleSavePayment(payload: any, token?: string | null, coo
   };
 }
 
+export async function handleSaveCustomerBulkPayment(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat mencatat pembayaran global pelanggan.');
+  }
+
+  const pelanggan = String(payload?.pelanggan || '').trim();
+  if (!pelanggan) throw new Error('Nama pelanggan wajib dipilih.');
+
+  const nominal = Math.round(parseFloat(payload?.nominal) || 0);
+  if (nominal <= 0) throw new Error('Nominal pembayaran harus lebih besar dari Rp 0.');
+
+  const strategyRaw = String(payload?.strategy || 'orders_first_fifo').trim();
+  const strategy =
+    strategyRaw === 'fifo_oldest' || strategyRaw === 'manual'
+      ? strategyRaw
+      : 'orders_first_fifo';
+  const manualIds: string[] = Array.isArray(payload?.manualOrderIds)
+    ? payload.manualOrderIds.map((x: any) => String(x || '').trim()).filter(Boolean)
+    : [];
+
+  const compactDate = formatWibCompactDate();
+  const todayDate = formatWibDateOnly();
+  const tglBayar = String(payload?.tanggalBayar || todayDate).trim() || todayDate;
+  const metodeBayar = String(payload?.metodeBayar || 'Transfer Bank').trim() || 'Transfer Bank';
+  const rawCatatan = String(payload?.catatan || '').trim();
+  const groupRef = `GBY-${compactDate}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+
+  const result = await prisma.$transaction(async (tx) => {
+    const rawCandidates = await tx.order.findMany({
+      where: {
+        isDeleted: false,
+        statusOrder: { notIn: ['Dibatalkan', 'Retur'] },
+        sisaTagihan: { gt: 0 },
+        namaPelanggan: { contains: pelanggan, mode: 'insensitive' },
+      },
+      orderBy: [{ tanggalOrder: 'asc' }, { nomorOrder: 'asc' }],
+    });
+
+    const pKey = pelanggan.toLowerCase();
+    let candidates = rawCandidates.filter(
+      (o) =>
+        String(o.namaPelanggan || '').trim().toLowerCase() === pKey &&
+        (Number(o.sisaTagihan) || 0) > 0 &&
+        !resolvePrivateMarketplaceShop(o)
+    );
+
+    if (strategy === 'manual') {
+      if (manualIds.length === 0) {
+        throw new Error('Pilih minimal 1 nota/order yang akan dibayar.');
+      }
+      const idSet = new Set(manualIds);
+      candidates = candidates.filter((o) => idSet.has(o.id) || idSet.has(o.nomorOrder));
+    }
+
+    if (candidates.length === 0) {
+      throw new Error(`Tidak ditemukan tagihan belum lunas untuk pelanggan "${pelanggan}".`);
+    }
+
+    if (strategy === 'orders_first_fifo') {
+      candidates.sort((a, b) => {
+        const aOp = isOpeningReceivableOrder(a) ? 1 : 0;
+        const bOp = isOpeningReceivableOrder(b) ? 1 : 0;
+        if (aOp !== bOp) return aOp - bOp; // Order mingguan/reguler dulu, Piutang Awal belakangan
+        const dCmp = String(a.tanggalOrder || '').localeCompare(String(b.tanggalOrder || ''));
+        if (dCmp !== 0) return dCmp;
+        return String(a.nomorOrder || '').localeCompare(String(b.nomorOrder || ''));
+      });
+    } else {
+      candidates.sort((a, b) => {
+        const dCmp = String(a.tanggalOrder || '').localeCompare(String(b.tanggalOrder || ''));
+        if (dCmp !== 0) return dCmp;
+        return String(a.nomorOrder || '').localeCompare(String(b.nomorOrder || ''));
+      });
+    }
+
+    const totalCandidateSisa = Math.round(
+      candidates.reduce((sum, o) => sum + Math.max(0, Number(o.sisaTagihan) || 0), 0)
+    );
+    if (nominal > totalCandidateSisa) {
+      throw new Error(
+        `Nominal Rp ${nominal.toLocaleString('id-ID')} melebihi total sisa tagihan terpilih (Rp ${totalCandidateSisa.toLocaleString('id-ID')}).`
+      );
+    }
+
+    let remaining = nominal;
+    const allocations: Array<{
+      orderId: string;
+      nomorOrder: string;
+      isOpening: boolean;
+      tanggalOrder: string;
+      sisaSebelum: number;
+      dialokasikan: number;
+      sisaSesudah: number;
+      statusBayar: string;
+      noPayment: string;
+    }> = [];
+
+    const basePayCount = await tx.orderPayment.count();
+    let idx = 0;
+
+    for (const ord of candidates) {
+      if (remaining <= 0) break;
+      const curSisa = Math.round(Math.max(0, Number(ord.sisaTagihan) || 0));
+      if (curSisa <= 0) continue;
+
+      const alloc = Math.min(remaining, curSisa);
+      remaining -= alloc;
+
+      const newPaid = (Number(ord.totalBayar) || 0) + alloc;
+      const newSisa = Math.max(0, Math.round((Number(ord.totalTagihan) || 0) - newPaid));
+      const newStatus =
+        newPaid >= (Number(ord.totalTagihan) || 0) && (Number(ord.totalTagihan) || 0) > 0
+          ? 'Lunas'
+          : 'DP / Sebagian';
+      const tahap = newSisa <= 0 ? 'Pelunasan' : 'Pembayaran Bertahap';
+      const noPayment = `PAY-${compactDate}-${String(basePayCount + idx + 1).padStart(4, '0')}`;
+      const paymentId = `PAY-ID-${compactDate}-${Math.floor(Math.random() * 10000)}-${idx}`;
+      const noteText = `[BAYAR-GLOBAL:${groupRef}]${rawCatatan && rawCatatan !== '-' ? ' ' + rawCatatan : ''}`;
+
+      await tx.orderPayment.create({
+        data: {
+          id: paymentId,
+          noPayment,
+          orderId: ord.id,
+          tanggal: tglBayar,
+          tahap,
+          metode: metodeBayar,
+          nominal: alloc,
+          buktiUrl: String(payload?.buktiUrl || ''),
+          catatan: noteText,
+          createdBy: user.namaLengkap,
+        },
+      });
+
+      await tx.order.update({
+        where: { id: ord.id },
+        data: {
+          totalBayar: newPaid,
+          sisaTagihan: newSisa,
+          statusBayar: newStatus,
+        },
+      });
+
+      await tx.financeBiaya.create({
+        data: {
+          id: `BIAYA-${compactDate}-${Math.floor(Math.random() * 10000)}-${idx}`,
+          noTransaksi: noPayment,
+          tanggal: tglBayar,
+          jenisArus: 'Pemasukan',
+          kategori: 'Pemasukan Order Pelanggan',
+          nominal: alloc,
+          refId: ord.id,
+          keterangan: `[BAYAR-GLOBAL:${groupRef}] ${tahap} (${ord.nomorOrder}) dari ${ord.namaPelanggan}`,
+          createdBy: user.namaLengkap,
+        },
+      });
+
+      allocations.push({
+        orderId: ord.id,
+        nomorOrder: ord.nomorOrder,
+        isOpening: isOpeningReceivableOrder(ord),
+        tanggalOrder: String(ord.tanggalOrder || '-').slice(0, 10),
+        sisaSebelum: curSisa,
+        dialokasikan: alloc,
+        sisaSesudah: newSisa,
+        statusBayar: newStatus,
+        noPayment,
+      });
+      idx++;
+    }
+
+    const totalAllUnpaidRows = rawCandidates.filter(
+      (o) =>
+        String(o.namaPelanggan || '').trim().toLowerCase() === pKey &&
+        (Number(o.sisaTagihan) || 0) > 0 &&
+        !resolvePrivateMarketplaceShop(o)
+    );
+    const totalAllSebelum = Math.round(
+      totalAllUnpaidRows.reduce((s, o) => s + Math.max(0, Number(o.sisaTagihan) || 0), 0)
+    );
+    const totalAllocated = allocations.reduce((s, a) => s + a.dialokasikan, 0);
+    const totalAllSesudah = Math.max(0, totalAllSebelum - totalAllocated);
+
+    return {
+      groupRef,
+      pelanggan,
+      tanggalBayar: tglBayar,
+      metodeBayar,
+      totalAllocated,
+      totalSisaSebelum: totalAllSebelum,
+      totalSisaSesudah: totalAllSesudah,
+      allocations,
+    };
+  });
+
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Bayar Global Pelanggan',
+    'Finance',
+    result.groupRef,
+    `Saldo Rp ${result.totalSisaSebelum}`,
+    `Bayar Rp ${result.totalAllocated} -> Sisa Rp ${result.totalSisaSesudah}`,
+    `Alokasi otomatis ke ${result.allocations.length} nota untuk ${pelanggan}`
+  );
+
+  return {
+    success: true,
+    ...result,
+    message: `Pembayaran global ${result.groupRef} sebesar Rp ${result.totalAllocated.toLocaleString('id-ID')} berhasil dialokasikan ke ${result.allocations.length} nota (${pelanggan})!`,
+  };
+}
+
 async function recalculateOrderPaymentTotals(tx: any, orderId: string, totalTagihan: number) {
   const allPayments = await tx.orderPayment.findMany({ where: { orderId } });
   const totalBayar = allPayments.reduce((sum: number, p: any) => sum + (Number(p.nominal) || 0), 0);
