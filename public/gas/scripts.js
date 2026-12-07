@@ -4271,6 +4271,30 @@ function isRealOnlineNameset(ns, itemModel) {
   return true;
 }
 
+function buildReadyStockXWatermarkHtml_() {
+  return '<div class="ready-stock-x-watermark" aria-hidden="true">' +
+    '<span class="ready-stock-x-arm ready-stock-x-arm-a"><span>STOCK</span><span>STOCK</span></span>' +
+    '<span class="ready-stock-x-arm ready-stock-x-arm-b"><span>STOCK</span><span>STOCK</span></span>' +
+    '<span class="ready-stock-x-center">STOCK</span>' +
+  '</div>';
+}
+
+function isFloorItemReadyStock_(ord, itm) {
+  var isFullReady = !!(ord && (ord.isReadyStock || String(ord.jenisPesanan || '').toLowerCase() === 'ready stock'));
+  if (isFullReady) return true;
+  return !!(itm && (itm.isReadyStock || (itm.readyStockId && String(itm.readyStockId).trim())));
+}
+
+function isFloorOrderMixedReady_(ord) {
+  if (!ord) return false;
+  if (ord.isReadyStock || String(ord.jenisPesanan || '').toLowerCase() === 'ready stock') return false;
+  if (ord.isMixedReadyStock || ord.hasReadyStock) return true;
+  if (String(ord.jenisPesanan || '').toLowerCase().indexOf('campuran (ready') !== -1) return true;
+  return Array.isArray(ord.allItems) && ord.allItems.some(function(a) {
+    return !!(a && (a.isReadyStock || (a.readyStockId && String(a.readyStockId).trim())));
+  });
+}
+
 function renderFloorCardsGrid(orders) {
   var container = document.getElementById('floorCardsContainer');
   if (!container) return;
@@ -4346,10 +4370,12 @@ function renderFloorCardsGrid(orders) {
       var grpModelText = (itemDet.namaModel || 'Jersey Custom (' + ord.totalPcs + ' Item)') + ((ord.allItems && ord.allItems.length > 1) ? (' (+' + (ord.allItems.length - 1) + ')') : '');
       var grpMpNo = (ord.nomorMarketplace && ord.nomorMarketplace !== '-') ? String(ord.nomorMarketplace).trim() : '';
 
+      var isMixedReadyCard = isFloorOrderMixedReady_(ord);
       html += 
         '<div class="floor-card" style="border:2px solid #c7d2fe;background:#fbfbfe;">' +
           '<div class="floor-card-img-box">' +
             (p1 ? buildArteesImgTag(p1, 'Desain Utama', 'w480', 'onclick="openLightbox(\'' + p1 + '\', \'Desain Utama: ' + ord.nomorOrder + '\')"') : '<div style="color:#94a3b8;font-size:12px;">Belum ada foto</div>') +
+            (isReadyCard ? buildReadyStockXWatermarkHtml_() : '') +
             '<span class="channel-tag" style="background:#ea580c;">' + platformTag + ' TIM</span>' +
             '<button class="btn-card-zoom" onclick="openOrderDetailModal(\'' + ord.orderId + '\', \'' + ord.nomorOrder + '\')">👁 Detail</button>' +
           '</div>' +
@@ -4357,9 +4383,11 @@ function renderFloorCardsGrid(orders) {
             (isOnlineOrd
               ? '<span class="floor-card-code" style="color:#dc2626;" title="' + escExcelHtml_(grpModelText) + '">' + escExcelHtml_(grpModelText) + '</span>'
               : '<span class="floor-card-code">' + ord.nomorOrder + '</span>') +
-            ((ord.isReadyStock || String(ord.jenisPesanan || '').toLowerCase() === 'ready stock')
+            (isReadyCard
               ? '<span class="floor-card-badge" style="background:#dcfce7;color:#15803d;font-weight:800;">📦 READY STOCK</span>'
-              : '<span class="floor-card-badge" style="background:#e0e7ff;color:#4338ca;font-weight:700;">Group Order</span>') +
+              : (isMixedReadyCard
+                ? '<span class="floor-card-badge" style="background:#fef3c7;color:#b45309;font-weight:800;">📦 CAMPURAN (ADA READY)</span>'
+                : '<span class="floor-card-badge" style="background:#e0e7ff;color:#4338ca;font-weight:700;">Group Order</span>')) +
           '</div>' +
           '<div class="floor-card-cust">' + ord.namaPelanggan + '</div>' +
           (isOnlineOrd && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#ef4444;margin:2px 0 4px;">Penerima: ' + ord.akunToko + '</div>' : (ord.tipeOrder === 'Offline' && ord.akunToko && ord.akunToko !== '-' ? '<div style="font-size:12px;font-weight:800;color:#4338ca;margin:2px 0 4px;">PO: ' + ord.akunToko + '</div>' : '')) +
@@ -4392,10 +4420,12 @@ function renderFloorCardsGrid(orders) {
     var regModelText = itemDet.namaModel || 'Jersey Custom';
     var regMpNo = (ord.nomorMarketplace && ord.nomorMarketplace !== '-') ? String(ord.nomorMarketplace).trim() : '';
     var regSizeText = (itemDet.ukuran && itemDet.ukuran !== '{}' ? itemDet.ukuran : 'Standar');
+    var isSingleItemReady = isReadyCard || isFloorItemReadyStock_(ord, itemDet);
     html += 
       '<div class="floor-card">' +
         '<div class="floor-card-img-box">' +
           (photoUrl ? buildArteesImgTag(photoUrl, 'Mockup', 'w480') : '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11px;">Belum Ada Foto</div>') +
+          (isSingleItemReady ? buildReadyStockXWatermarkHtml_() : '') +
           '<span class="channel-tag ' + platformClass + '">' + platformTag + '</span>' +
           (photoUrl ? '<button class="btn-card-zoom" onclick="openLightbox(\'' + photoUrl + '\', \'Jersey ' + ord.nomorOrder + '\')">🔍 Zoom</button>' : '<button class="btn-card-zoom" onclick="openOrderDetailModal(\'' + ord.orderId + '\', \'' + ord.nomorOrder + '\')">👁 Detail</button>') +
         '</div>' +
@@ -4403,7 +4433,7 @@ function renderFloorCardsGrid(orders) {
           (isOnlineOrd
             ? '<span class="floor-card-code" style="color:#dc2626;" title="' + escExcelHtml_(regModelText) + '">' + escExcelHtml_(regModelText) + '</span>'
             : '<span class="floor-card-code">' + ord.nomorOrder + '</span>') +
-          ((ord.isReadyStock || String(ord.jenisPesanan || '').toLowerCase() === 'ready stock')
+          (isSingleItemReady
             ? '<span class="floor-card-badge" style="background:#dcfce7;color:#15803d;font-weight:800;">📦 READY STOCK</span>'
             : '<span class="floor-card-badge">' + (ord.statusOrder || 'Siap Produksi') + '</span>') +
         '</div>' +
@@ -13676,12 +13706,14 @@ function renderOrderDetailContent(res) {
                     : '';
                   var unitCat = (itm.catatanItem && itm.catatanItem !== '-') ? itm.catatanItem : (unitRows.length === 1 ? orderCatatan : '');
                   var unitStatusTxt = prog.packing ? 'Selesai (Siap Ambil)' : (prog.qc ? 'Siap Kirim' : 'Proses');
+                  var isUnitReady = isReadyOrd || isFloorItemReadyStock_(rawOrd, itm);
 
                   return '<div class="floor-card item-prod-row" id="itemRow_' + rowKey + '" style="margin:0;">' +
                     '<div class="floor-card-img-box">' +
                       (unitPhotoUrl
                         ? buildArteesImgTag(unitPhotoUrl, unitModelText, 'w480')
                         : '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11px;">Belum Ada Foto</div>') +
+                      (isUnitReady ? buildReadyStockXWatermarkHtml_() : '') +
                       '<span class="channel-tag ' + platformClass + '">' + escExcelHtml_(platformTag) + '</span>' +
                       (unitPhotoUrl ? '<button type="button" class="btn-card-zoom" onclick="openLightbox(\'' + unitPhotoUrl + '\', \'Baju #' + (rowIdx + 1) + ' • ' + escExcelHtml_(unitModelText) + '\')">🔍 Zoom</button>' : '') +
                     '</div>' +
@@ -13689,7 +13721,7 @@ function renderOrderDetailContent(res) {
                       (isOnlineOrd
                         ? '<span class="floor-card-code" style="color:#dc2626;" title="' + escExcelHtml_(unitModelText) + '">' + escExcelHtml_(unitModelText) + '</span>'
                         : '<span class="floor-card-code">' + escExcelHtml_(noOrder) + '</span>') +
-                      '<span class="floor-card-badge" style="background:' + (isReadyOrd ? '#dcfce7;color:#15803d;' : '#ede9fe;color:#7c3aed;') + 'font-weight:800;">' + (isReadyOrd ? '📦 READY #' : 'Baju #') + (rowIdx + 1) + '</span>' +
+                      '<span class="floor-card-badge" style="background:' + (isUnitReady ? '#dcfce7;color:#15803d;' : '#ede9fe;color:#7c3aed;') + 'font-weight:800;">' + (isUnitReady ? '📦 READY #' : 'Baju #') + (rowIdx + 1) + '</span>' +
                     '</div>' +
                     '<div class="floor-card-cust">' + escExcelHtml_(namaPelanggan) + '</div>' +
                     (isOnlineOrd && akunToko

@@ -1316,6 +1316,78 @@
     transform: scale(1.05);
   }
 
+  .floor-card-img-box > .ready-stock-x-watermark {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.14);
+  }
+
+  .ready-stock-x-arm {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 155%;
+    height: 28px;
+    background: rgba(0, 0, 0, 0.54);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 17%;
+    box-sizing: border-box;
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    user-select: none;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+  }
+
+  .ready-stock-x-arm-a {
+    transform: translate(-50%, -50%) rotate(45deg);
+  }
+
+  .ready-stock-x-arm-b {
+    transform: translate(-50%, -50%) rotate(-45deg);
+  }
+
+  .ready-stock-x-center {
+    position: relative;
+    z-index: 2;
+    background: rgba(0, 0, 0, 0.74);
+    color: rgba(255, 255, 255, 0.95);
+    font-size: 20px;
+    font-weight: 900;
+    letter-spacing: 4px;
+    padding: 4px 14px;
+    border-radius: 6px;
+    border: 1.5px solid rgba(255, 255, 255, 0.35);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+    text-transform: uppercase;
+    line-height: 1.1;
+    user-select: none;
+  }
+
+  @media (max-width: 640px) {
+    .ready-stock-x-arm {
+      height: 22px;
+      font-size: 9px;
+      letter-spacing: 2px;
+      padding: 0 15%;
+    }
+    .ready-stock-x-center {
+      font-size: 15px;
+      letter-spacing: 3px;
+      padding: 3px 10px;
+    }
+  }
+
   /* 2x2 Split Gallery for Multi-Item / Group Orders (Persis Referensi Screenshot) */
   .floor-img-grid-2x2 {
     display: grid;
@@ -1417,7 +1489,7 @@
     position: absolute;
     bottom: 8px;
     left: 8px;
-    z-index: 2;
+    z-index: 4;
     font-size: 9px;
     font-weight: 800;
     padding: 2px 8px;
@@ -1448,7 +1520,7 @@
     position: absolute;
     top: 8px;
     right: 8px;
-    z-index: 2;
+    z-index: 4;
     background: rgba(15, 23, 42, 0.7);
     backdrop-filter: blur(4px);
     color: #fff;

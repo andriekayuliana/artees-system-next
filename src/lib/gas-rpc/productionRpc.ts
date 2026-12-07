@@ -479,6 +479,24 @@ function summarizeOfflineNamesetProgress(
   };
 }
 
+function resolveReadyStockIdForWorksheetItem(
+  savedReadyLines: any[],
+  itemId: string,
+  idx: number
+): string {
+  if (!Array.isArray(savedReadyLines) || savedReadyLines.length === 0) return '';
+  const hasExplicitKeys = savedReadyLines.some(
+    (rl: any) => rl?.itemId || typeof rl?.itemIndex === 'number'
+  );
+  const matched =
+    savedReadyLines.find(
+      (rl: any) =>
+        (rl?.itemId && rl.itemId === itemId) ||
+        (typeof rl?.itemIndex === 'number' && rl.itemIndex === idx)
+    ) || (!hasExplicitKeys ? savedReadyLines[idx] : undefined);
+  return String(matched?.barangId || '').trim();
+}
+
 function formatWorksheetOrderRecord(
   ord: any,
   opts: {
@@ -489,9 +507,19 @@ function formatWorksheetOrderRecord(
     makloonPartsMap: Record<string, any>;
     makloonKainMap?: Record<string, any>;
     photoMetaMap?: Record<string, OrderItemPhotoUrls>;
+    readyOrderMap?: Record<string, any[]>;
   }
 ) {
-  const { canSeeFinance, desainMap, desainMetaMap, cuttingMap, makloonPartsMap, makloonKainMap, photoMetaMap } = opts;
+  const {
+    canSeeFinance,
+    desainMap,
+    desainMetaMap,
+    cuttingMap,
+    makloonPartsMap,
+    makloonKainMap,
+    photoMetaMap,
+    readyOrderMap,
+  } = opts;
   const ordPcs = ord.totalPcs || 0;
   const ordId = ord.id;
   const subInfo = ord.sublim
@@ -525,10 +553,13 @@ function formatWorksheetOrderRecord(
     tarif: canSeeFinance ? k.tarifPcs : 0,
   }));
 
+  const isReadyStockOrd = String(ord.jenisPesanan || '').toLowerCase() === 'ready stock';
+  const savedReadyLines = Array.isArray(readyOrderMap?.[ordId]) ? readyOrderMap[ordId] : [];
   const rawItems = Array.isArray(ord.items) ? ord.items : [];
   const allItems = rawItems.length
-    ? rawItems.map((it: any) => {
+    ? rawItems.map((it: any, idx: number) => {
       const parsedUnits = buildItemUnitStates(ord.id, !!ord.desainSent, it, desainMap, desainMetaMap);
+      const readyStockId = resolveReadyStockIdForWorksheetItem(savedReadyLines, it.id, idx);
       let ukuranStr = 'Standar';
       if (it.ukuran) {
         try {
@@ -555,6 +586,8 @@ function formatWorksheetOrderRecord(
         unitStates: parsedUnits.unitStates,
         unitCounts: parsedUnits.counts,
         catatanItem: it.catatanItem || '',
+        readyStockId,
+        isReadyStock: isReadyStockOrd || !!readyStockId,
       };
     })
     : [
@@ -575,6 +608,8 @@ function formatWorksheetOrderRecord(
         unitStates: [],
         unitCounts: { sublim: 0, qc: 0, packing: 0, any: false },
         catatanItem: '',
+        readyStockId: '',
+        isReadyStock: isReadyStockOrd,
       },
     ];
 
@@ -612,7 +647,12 @@ function formatWorksheetOrderRecord(
 
   const statusOrd = ord.statusOrder;
   const isMakloonOrd = String(ord.tipeOrder || '').toLowerCase() === 'makloon';
-  const isReadyStockOrd = String(ord.jenisPesanan || '').toLowerCase() === 'ready stock';
+  const hasReadyStockItems =
+    isReadyStockOrd ||
+    allItems.some((a: any) => !!(a.isReadyStock || a.readyStockId)) ||
+    String(ord.jenisPesanan || '').toLowerCase().includes('campuran (ready');
+  const isMixedReadyOrd =
+    !isReadyStockOrd && hasReadyStockItems && allItems.some((a: any) => !a.isReadyStock);
   const isQcOk =
     isReadyStockOrd ||
     (qcInfo.siapJahit >= ordPcs && ordPcs > 0) ||
@@ -691,6 +731,8 @@ function formatWorksheetOrderRecord(
       sumberPesanan: ord.sumberPesanan || '-',
       jenisPesanan: ord.jenisPesanan || 'Full Order',
       isReadyStock: isReadyStockOrd,
+      hasReadyStock: hasReadyStockItems,
+      isMixedReadyStock: isMixedReadyOrd,
       makloonParts: mp || { print: {}, qc: {} },
       makloonKain: isMakloonOrd && makloonKainMap?.[ordId]
         ? {
@@ -714,7 +756,7 @@ function formatWorksheetOrderRecord(
 }
 
 export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
-  const [ord, desainMap, desainMetaMap, cuttingMap, makloonPartsMap, makloonKainMap] = await Promise.all([
+  const [ord, desainMap, desainMetaMap, cuttingMap, makloonPartsMap, makloonKainMap, readyOrderMap] = await Promise.all([
     prisma.order.findFirst({
       where: { OR: [{ id: orderId }, { nomorOrder: orderId }] },
       include: {
@@ -731,6 +773,7 @@ export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
     getSettingJson<Record<string, boolean>>('WORKSHEET_CUTTING_FLAGS_JSON', {}),
     getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}),
     getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_KAIN_JSON', {}),
+    getSettingJson<Record<string, any[]>>(READY_ORDER_ITEMS_KEY, {}),
   ]);
   if (!ord || ord.isDeleted || ord.statusOrder === 'Dibatalkan') return null;
   const photoMetaMap = await getOrderItemPhotoMetaMap([ord.id]);
@@ -742,6 +785,7 @@ export async function buildSafeWorksheetOrderSnapshot(orderId: string) {
     makloonPartsMap,
     makloonKainMap,
     photoMetaMap,
+    readyOrderMap,
   }).record;
 }
 
@@ -754,7 +798,7 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
     ['stage', 'order'],
     60000,
     async () => {
-      const [orders, photoMetaMap, desainMap, desainMetaMap, cuttingMap, makloonPartsMap, makloonKainMap] = await Promise.all([
+      const [orders, photoMetaMap, desainMap, desainMetaMap, cuttingMap, makloonPartsMap, makloonKainMap, readyOrderMap] = await Promise.all([
         prisma.order.findMany({
           where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
           orderBy: [{ tanggalOrder: 'desc' }, { createdAt: 'desc' }],
@@ -773,6 +817,7 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
         getSettingJson<Record<string, boolean>>('WORKSHEET_CUTTING_FLAGS_JSON', {}),
         getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_PARTS_JSON', {}),
         getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_KAIN_JSON', {}),
+        getSettingJson<Record<string, any[]>>(READY_ORDER_ITEMS_KEY, {}),
       ]);
 
       let countTotalOrders = 0;
@@ -797,6 +842,7 @@ export async function handleGetProductionWorksheet(token?: string | null, cookie
             makloonPartsMap,
             makloonKainMap,
             photoMetaMap,
+            readyOrderMap,
           });
           if (String(ord.tipeOrder || '').toLowerCase() !== 'makloon') {
             const ordPcs = formatted.ordPcs;
