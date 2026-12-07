@@ -12866,9 +12866,8 @@ function openCustomerBulkPaymentModal(preselectCustomer) {
     '</div>'
   );
 
-  callBackend('apiGetFinanceData', { buku: 'all' }).then(function(res) {
-    window.cachedFinanceData = res;
-    var allP = Array.isArray(res && res.piutang) ? res.piutang : [];
+  callBackend('apiGetFinanceSummary', { periode: 'all', buku: 'all' }).then(function(res) {
+    var allP = Array.isArray(res && res.piutangList) ? res.piutangList : [];
     var nonMp = allP.filter(function(p) { return !p.isPrivateMarketplace && (parseFloat(p.sisaTagihan) || 0) > 0; });
 
     var map = {};
@@ -12911,6 +12910,11 @@ function openCustomerBulkPaymentModal(preselectCustomer) {
       : null;
     st.selectedCustomer = matched ? matched.pelanggan : groups[0].pelanggan;
     renderCustomerBulkPaymentBody_();
+  }).catch(function(err) {
+    var bEl = document.getElementById('bulkPayModalBody');
+    if (bEl) {
+      bEl.innerHTML = '<div style="padding:24px;text-align:center;color:#dc2626;font-weight:700;">Gagal memuat data piutang: ' + escExcelHtml_((err && err.message) || 'Terjadi kesalahan') + '</div>';
+    }
   });
 }
 
