@@ -11300,7 +11300,11 @@ function openOrderModal(tipeOrder, editData) {
   var isOnline = (tipeOrder === 'Online');
   var isMakloon = (tipeOrder === 'Makloon');
   window.currentOrderTipe = tipeOrder || (editOrd && editOrd.tipeOrder) || 'Online';
-  window.currentOrderReadyMode = !!(!isMakloon && isEditMode && editOrd && String(editOrd.jenisPesanan || '').toLowerCase() === 'ready stock');
+  window.currentOrderReadyMode = !!(!isMakloon && isEditMode && editOrd && (
+    String(editOrd.jenisPesanan || '').toLowerCase().indexOf('ready') !== -1 ||
+    String(editOrd.jenisPesanan || '').toLowerCase().indexOf('campuran') !== -1 ||
+    (editData.items || []).some(function(it) { return !!it.readyStockId; })
+  ));
   window.currentMakloonExtraPhotos = (isMakloon && isEditMode && Array.isArray(editData.makloonExtraPhotos))
     ? JSON.parse(JSON.stringify(editData.makloonExtraPhotos))
     : [];
@@ -12284,15 +12288,22 @@ function buildReadyJerseyPickerHtml_(i, it) {
     return (Number(r.stokPcs) || 0) > 0 || (it.readyStockId && r.barangId === it.readyStockId);
   });
 
-  var rowsHtml = '';
+  var clearOptHtml = '<div class="ready-jersey-opt" data-search="tidak pakai stok produksi baru custom kosong" ' +
+    'onclick="selectReadyJerseyForItem(' + i + ', \'\')" ' +
+    'style="padding:8px 10px;cursor:pointer;border-bottom:1px dashed #cbd5e1;background:' + (!it.readyStockId ? '#fefce8' : '#f8fafc') + ';font-size:11.5px;font-weight:700;color:#475569;" ' +
+    'onmouseover="this.style.background=\'#fef9c3\'" onmouseout="this.style.background=\'' + (!it.readyStockId ? '#fefce8' : '#f8fafc') + '\'">' +
+    '🏭 Tidak Pakai Stok Ready — Masuk Produksi Baru (Sublim / QC)' +
+  '</div>';
+
+  var rowsHtml = clearOptHtml;
   if (visibleList.length === 0) {
-    rowsHtml = '<div style="padding:14px 12px;text-align:center;font-size:11.5px;color:#64748b;">' +
+    rowsHtml += '<div style="padding:14px 12px;text-align:center;font-size:11.5px;color:#64748b;">' +
       (readyList.length === 0
         ? 'Belum ada stok jersey ready di gudang.'
         : 'Semua stok jersey ready saat ini sedang habis (0 Pcs).') +
     '</div>';
   } else {
-    rowsHtml = visibleList.map(function(r) {
+    rowsHtml += visibleList.map(function(r) {
       var isSel = it.readyStockId === r.barangId;
       var safeId = String(r.barangId || '').replace(/'/g, "\\'");
       var searchBlob = [r.namaModel || '', r.kodeBarang || '', r.ukuran || ''].join(' ').toLowerCase();
@@ -12307,11 +12318,11 @@ function buildReadyJerseyPickerHtml_(i, it) {
 
   var triggerInner = selRdy
     ? buildReadyJerseyOptionContentHtml_(selRdy, true)
-    : '<span style="color:#64748b;font-weight:600;font-size:12px;">-- Pilih Stok Jersey Ready dari Gudang --</span>';
+    : '<span style="color:#475569;font-weight:700;font-size:12px;">🏭 Tidak Pakai Stok (Produksi Baru) — Klik bila ingin ambil Stok Ready</span>';
 
-  return '<div class="ready-jersey-picker-wrap" style="position:relative;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:8px 10px;margin-bottom:8px;">' +
+  return '<div class="ready-jersey-picker-wrap" style="position:relative;background:' + (selRdy ? '#f0fdf4' : '#f8fafc') + ';border:1px solid ' + (selRdy ? '#86efac' : '#cbd5e1') + ';border-radius:8px;padding:8px 10px;margin-bottom:8px;">' +
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:8px;flex-wrap:wrap;">' +
-      '<label style="font-size:11px;font-weight:800;color:#166534;">👕 Pilih dari Stok Jersey Ready (Otomatis Potong Stok &amp; Tanpa Surat Jalan Konveksi) *</label>' +
+      '<label style="font-size:11px;font-weight:800;color:' + (selRdy ? '#166534' : '#334155') + ';">' + (selRdy ? '👕 Ambil dari Stok Jersey Ready (Otomatis Potong Stok)' : '🏭 Baju Ini Masuk Produksi Baru (Atau Pilih Stok Ready di Bawah)') + '</label>' +
       '<a href="#" onclick="refreshOrderReadyCatalog_(true);return false;" style="font-size:10.5px;color:#0f766e;font-weight:700;">🔄 Muat Ulang Stok</a>' +
     '</div>' +
     '<button type="button" id="ordReadySel_' + i + '" onclick="toggleReadyJerseyPicker_(' + i + ', event)" ' +
@@ -12774,18 +12785,27 @@ function handleSaveOrder(e, tipeOrder, editOrderId) {
   var isReadySave = (!isMakloonSave && !!window.currentOrderReadyMode);
   if (isReadySave) {
     var readyListChk = window.cachedReadyJerseyList || [];
+    var readyCount = 0;
+    var reqByBarang = {};
     for (var ri = 0; ri < window.currentOrderItems.length; ri++) {
       var chkIt = window.currentOrderItems[ri];
-      if (!chkIt.readyStockId) {
-        showToast('Pilih Stok Jersey Ready pada Baju #' + (ri + 1) + ' terlebih dahulu.', 'warning');
-        var selEl = document.getElementById('ordReadySel_' + ri);
-        if (selEl) selEl.focus();
-        return;
-      }
-      var rMatch = readyListChk.find(function(x) { return x.barangId === chkIt.readyStockId; });
+      if (!chkIt.readyStockId) continue; // Diizinkan campuran: baju lain tanpa readyStockId masuk antrean produksi baru
+      readyCount++;
       var reqQ = Math.max(1, parseInt(chkIt.totalPcs, 10) || 1);
-      if (!editOrderId && rMatch && reqQ > rMatch.stokPcs) {
-        showToast('Stok "' + rMatch.namaModel + ' (' + rMatch.ukuran + ')" tersisa ' + rMatch.stokPcs + ' Pcs (order butuh ' + reqQ + ' Pcs).', 'warning');
+      reqByBarang[chkIt.readyStockId] = (reqByBarang[chkIt.readyStockId] || 0) + reqQ;
+    }
+    if (readyCount === 0) {
+      showToast('Pilih minimal 1 Stok Jersey Ready pada salah satu baju (atau klik mode Order Custom Baru).', 'warning');
+      var selEl = document.getElementById('ordReadySel_0');
+      if (selEl) selEl.focus();
+      return;
+    }
+    var reqKeys = Object.keys(reqByBarang);
+    for (var rk = 0; rk < reqKeys.length; rk++) {
+      var bId = reqKeys[rk];
+      var rMatch = readyListChk.find(function(x) { return x.barangId === bId; });
+      if (!editOrderId && rMatch && reqByBarang[bId] > rMatch.stokPcs) {
+        showToast('Stok "' + rMatch.namaModel + ' (' + rMatch.ukuran + ')" tersisa ' + rMatch.stokPcs + ' Pcs (total butuh ' + reqByBarang[bId] + ' Pcs).', 'warning');
         return;
       }
     }

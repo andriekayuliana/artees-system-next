@@ -391,7 +391,16 @@ export async function handleGetOrderDetails(orderId: string, token?: string | nu
       stageProgress: parsedUnits.base,
       unitStates: parsedUnits.unitStates,
       catatanItem: it.catatanItem || '',
-      readyStockId: savedReadyLines[idx]?.barangId || '',
+      readyStockId: (
+        savedReadyLines.find(
+          (rl: any) =>
+            (rl?.itemId && rl.itemId === it.id) ||
+            (typeof rl?.itemIndex === 'number' && rl.itemIndex === idx)
+        ) ||
+        (!savedReadyLines.some((rl: any) => rl?.itemId || typeof rl?.itemIndex === 'number')
+          ? savedReadyLines[idx]
+          : undefined)
+      )?.barangId || '',
     };
   });
 
@@ -616,10 +625,17 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
     nomorOrder = 'ORD-' + compactDate + '-' + String(cnt + 1).padStart(4, '0');
   }
 
-  const isReadyStockOrder =
-    String(payload.jenisPesanan || '').toLowerCase() === 'ready stock' ||
-    itemsToSave.some((it) => Boolean(it && String(it.readyStockId || '').trim()));
-  const resolvedJenisPesanan = isReadyStockOrder ? 'Ready Stock' : (payload.jenisPesanan || 'Full Order');
+  const itemHasReady = (it: any) => Boolean(it && String(it.readyStockId || '').trim());
+  const readyItemsCount = itemsToSave.filter(itemHasReady).length;
+  const legacyFullReady =
+    String(payload.jenisPesanan || '').toLowerCase() === 'ready stock' && readyItemsCount === 0;
+  const isAllReadyStock =
+    (itemsToSave.length > 0 && readyItemsCount === itemsToSave.length) || legacyFullReady;
+  const resolvedJenisPesanan = isAllReadyStock
+    ? 'Ready Stock'
+    : readyItemsCount > 0
+      ? 'Campuran (Ready + Produksi)'
+      : payload.jenisPesanan || 'Full Order';
 
   const preparedItems: any[] = [];
   const preparedNamesets: any[] = [];
@@ -628,6 +644,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
   itemsToSave.forEach((it, m) => {
     const itmPcs = Math.max(1, parseInt(it.totalPcs, 10) || 1);
     const itmHrg = parseFloat(it.hargaSatuan) || (totalPcs > 0 ? hargaKotor / totalPcs : 0);
+    const isItemReady = legacyFullReady || itemHasReady(it);
     const pDepan = resolvePhoto(it.fotoDepan || '', it.fotoDepanBase64);
     if (it.fotoDepanRef && pDepan) uploadedByRef[it.fotoDepanRef] = pDepan;
     const pBelakang = resolvePhoto(it.fotoBelakang || '', it.fotoBelakangBase64);
@@ -641,7 +658,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
     const resolvedWarna = wRaw || extractSuratJalanColors((it.catatanItem || '') + ' ' + (payload.catatan || '')) || 'Custom';
     const resolvedUkuran = it.ukuran || (it.sizeBreakdown ? JSON.stringify(it.sizeBreakdown) : 'Standar');
     const unitItemId = it.itemId || `ITM-${compactDate}-${Math.floor(1000 + Math.random() * 9000)}-${m + 1}`;
-    const readyStageJson = isReadyStockOrder ? JSON.stringify({ sublim: true, qc: true, packing: false }) : '';
+    const readyStageJson = isItemReady ? JSON.stringify({ sublim: true, qc: true, packing: false }) : '';
 
     preparedItems.push({
       id: unitItemId,
@@ -676,7 +693,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
           namaPemain: it.namaPemain || '',
           nomorPunggung: it.noPunggung || '',
           ukuran: it.ukuran || 'L (Dewasa)',
-          keterangan: (isReadyStockOrder ? '[S:OK] [Q:OK] ' : '') + (it.keterangan || it.namaModel || '-'),
+          keterangan: (isItemReady ? '[S:OK] [Q:OK] ' : '') + (it.keterangan || it.namaModel || '-'),
         });
       }
     } else if ((payload.tipeOrder || 'Online') !== 'Online') {
@@ -689,7 +706,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
           namaPemain: (it.namaModel || 'Jersey Custom') + (itmPcs > 1 ? ` #${u + 1}` : ''),
           nomorPunggung: '-',
           ukuran: resolvedUkuran,
-          keterangan: (isReadyStockOrder ? '[S:OK] [Q:OK] ' : '') + (it.catatanItem || it.namaModel || '-'),
+          keterangan: (isItemReady ? '[S:OK] [Q:OK] ' : '') + (it.catatanItem || it.namaModel || '-'),
         });
       }
     }
@@ -704,7 +721,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
         namaPemain: ns.namaPemain || '',
         nomorPunggung: ns.nomorPunggung || '',
         ukuran: ns.ukuran || 'L',
-        keterangan: (isReadyStockOrder ? '[S:OK] [Q:OK] ' : '') + (ns.keterangan || '-'),
+        keterangan: (isAllReadyStock ? '[S:OK] [Q:OK] ' : '') + (ns.keterangan || '-'),
       });
     });
   }
@@ -752,7 +769,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
     }
 
     if (!payload.preserveItems) {
-      const nextReadyLines: Array<{ barangId: string; namaModel: string; ukuran: string; qty: number; hargaModal: number }> = [];
+      const nextReadyLines: Array<{ itemId?: string; itemIndex?: number; barangId: string; namaModel: string; ukuran: string; qty: number; hargaModal: number }> = [];
       for (let m = 0; m < itemsToSave.length; m++) {
         const rawIt = itemsToSave[m];
         const readyId = String(rawIt?.readyStockId || '').trim();
@@ -793,6 +810,8 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
           },
         });
         nextReadyLines.push({
+          itemId: prepIt?.id,
+          itemIndex: m,
           barangId: inv.id,
           namaModel: meta?.namaModel || inv.nama,
           ukuran: meta?.ukuran || prepIt?.ukuran || 'L (Dewasa)',
@@ -827,7 +846,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
           nomorMarketplace: normalizedMpNo || '-',
           sumberPesanan: payload.sumberPesanan || '-',
           jenisPesanan: resolvedJenisPesanan,
-          ...(isReadyStockOrder && existingOrder.statusOrder === 'Siap Produksi' ? { statusOrder: 'Siap Kirim', desainSent: true } : {}),
+          ...(isAllReadyStock && existingOrder.statusOrder === 'Siap Produksi' ? { statusOrder: 'Siap Kirim', desainSent: true } : {}),
           totalPcs,
           hargaKotor,
           diskon,
@@ -868,8 +887,8 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
           totalBayar,
           sisaTagihan,
           statusBayar,
-          statusOrder: isReadyStockOrder ? 'Siap Kirim' : 'Siap Produksi',
-          desainSent: isReadyStockOrder,
+          statusOrder: isAllReadyStock ? 'Siap Kirim' : 'Siap Produksi',
+          desainSent: isAllReadyStock,
           deadline: payload.deadline || '-',
           catatan: payload.catatan || '-',
           createdAt: now,

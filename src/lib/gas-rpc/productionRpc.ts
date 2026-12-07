@@ -28,6 +28,7 @@ import {
   withServerMicroCache,
   OrderItemPhotoUrls,
 } from './mediaCache';
+import { READY_ORDER_ITEMS_KEY } from './inventoryRpc';
 
 const ORDER_ITEM_LIGHT_SELECT = {
   id: true,
@@ -2241,7 +2242,7 @@ export async function handleGetSuratJalanData(
     ['stage', 'order', 'finance', 'master'],
     60000,
     async () => {
-      const [orders, photoMetaMap, kirimRows, kembaliRows, masterModels, masterKonveksiList, desainMap, sjLenganMap, sjSpecMap] = await Promise.all([
+      const [orders, photoMetaMap, kirimRows, kembaliRows, masterModels, masterKonveksiList, desainMap, sjLenganMap, sjSpecMap, readyOrderMap] = await Promise.all([
         prisma.order.findMany({
           select: {
             id: true,
@@ -2271,6 +2272,7 @@ export async function handleGetSuratJalanData(
         getSettingJson<Record<string, boolean>>('WORKSHEET_DESAIN_FLAGS_JSON', {}),
         getSettingJson<Record<string, string>>('SJ_LINE_LENGAN_JSON', {}),
         getSettingJson<Record<string, any>>('SJ_LINE_SPEC_JSON', {}),
+        getSettingJson<Record<string, any[]>>(READY_ORDER_ITEMS_KEY, {}),
       ]);
 
       const tarifByModel: Record<string, number> = {};
@@ -2435,7 +2437,15 @@ export async function handleGetSuratJalanData(
         let itemSubCount = 0;
         let unitQcCount = 0;
         let unitDesainOkCount = 0;
-        const itemUnitDetails = oItems.map((it) => {
+        const ordReadyLines = Array.isArray(readyOrderMap[ord.id]) ? readyOrderMap[ord.id] : [];
+        const ordReadyItemIds = new Set(ordReadyLines.map((rl: any) => rl?.itemId).filter(Boolean));
+        const ordReadyIdxs = new Set(
+          ordReadyLines
+            .map((rl: any) => (typeof rl?.itemIndex === 'number' ? rl.itemIndex : -1))
+            .filter((idx: number) => idx >= 0)
+        );
+        const itemUnitDetails = oItems.map((it, oIdx) => {
+          const isReadyItem = ordReadyItemIds.has(it.itemId) || ordReadyIdxs.has(oIdx);
           const unitInfo = buildItemUnitStates(ord.id, !!ord.desainSent, {
             id: it.itemId,
             totalPcs: it.totalPcs,
@@ -2449,9 +2459,9 @@ export async function handleGetSuratJalanData(
             const uDesain = !isOnlineOrder || us.desainSent;
             const uSublim = sublimOrderDone || us.stageProgress.sublim;
             const uQc = us.stageProgress.qc;
-            if (uDesain && uSublim && uQc) readyUnits++;
+            if (!isReadyItem && uDesain && uSublim && uQc) readyUnits++;
           }
-          return { item: it, qty: unitInfo.qty, readyUnits };
+          return { item: it, qty: unitInfo.qty, readyUnits, isReadyItem };
         });
 
         const orderQcJml = Math.min(ord.totalPcs, Math.max(0, Number((ord as any).qc?.jmlSiapJahit) || 0));
