@@ -8057,7 +8057,7 @@ function loadFinanceView(container, silent) {
             '<button type="button" class="btn btn-sm ' + (curBuku === 'nonpajak' ? 'btn-primary' : 'btn-secondary') + '" style="' + (curBuku === 'nonpajak' ? 'background:#c2410c;border-color:#c2410c;' : 'color:#c2410c;border-color:#fed7aa;background:#fff7ed;') + '" onclick="onFinanceBukuChange(\'nonpajak\')">📙 Buku Non-Pajak (Offline &amp; Makloon)</button>' +
           '</div>' +
           '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">' +
-            '<button type="button" class="btn btn-primary" style="background:linear-gradient(135deg,#059669,#10b981);border:none;padding:10px 18px;font-size:13px;font-weight:800;border-radius:10px;box-shadow:0 6px 16px rgba(5,150,105,0.25);" onclick="openCustomerBulkPaymentModal(\'\')">💰 Bayar Global Pelanggan (Reseller / Offline)</button>' +
+            '<button type="button" class="btn btn-primary" style="background:linear-gradient(135deg,#059669,#10b981);border:none;padding:10px 18px;font-size:13px;font-weight:800;border-radius:10px;box-shadow:0 6px 16px rgba(5,150,105,0.25);" onclick="openCustomerBulkPaymentModal(\'\')">💰 Bayar Global Pelanggan (Reseller, Offline &amp; Makloon)</button>' +
             '<button type="button" class="btn btn-primary" style="background:linear-gradient(135deg,#4338ca,#6366f1);border:none;padding:10px 18px;font-size:13px;font-weight:800;border-radius:10px;box-shadow:0 6px 16px rgba(67,56,202,0.24);" onclick="openFinanceMarketplaceQuick_()">📥 Rekon 4 Toko Marketplace (Shopee &amp; TikTok)</button>' +
             '<button type="button" class="btn btn-secondary" style="padding:10px 14px;font-size:12.5px;font-weight:700;border-radius:10px;border-color:#c7d2fe;color:#4338ca;background:#eef2ff;" onclick="window.financeFilterState.tab=\'rekap\';renderFinanceTablesFromCache();var c=document.getElementById(\'financeBottomCard\');if(c&&c.scrollIntoView)c.scrollIntoView({behavior:\'smooth\'});">📊 Rekap Masuk &amp; Keluar</button>' +
           '</div>' +
@@ -8426,7 +8426,7 @@ function renderFinanceTablesFromCache() {
 
     var segBarHtml = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:12px;">' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
-        '<button type="button" class="floor-filter-pill ' + (pSeg === 'reseller_offline' ? 'active' : '') + '" onclick="setFinancePiutangSegment(\'reseller_offline\')">🤝 Reseller, Offline &amp; Piutang Awal (' + cntNonMp + ')</button>' +
+        '<button type="button" class="floor-filter-pill ' + (pSeg === 'reseller_offline' ? 'active' : '') + '" onclick="setFinancePiutangSegment(\'reseller_offline\')">🤝 Reseller, Offline, Makloon &amp; Piutang Awal (' + cntNonMp + ')</button>' +
         '<button type="button" class="floor-filter-pill ' + (pSeg === 'marketplace' ? 'active' : '') + '" onclick="setFinancePiutangSegment(\'marketplace\')">🏪 4 Toko Marketplace (' + cntMp + ')</button>' +
         '<button type="button" class="floor-filter-pill ' + (pSeg === 'all' ? 'active' : '') + '" onclick="setFinancePiutangSegment(\'all\')">Semua (' + allPiutang.length + ')</button>' +
       '</div>' +
@@ -8458,11 +8458,14 @@ function renderFinanceTablesFromCache() {
     for (var i = 0; i < finPSlice.pageItems.length; i++) {
       var p = finPSlice.pageItems[i];
       var isOpRec = !!p.isOpeningReceivable || p.jenisPesanan === 'Piutang Awal' || String(p.nomorOrder || '').indexOf('PTG-') === 0;
+      var isMklInv = !!p.isMakloonInvoice || String(p.nomorOrder || '').indexOf('INV-MKL-') === 0;
       var safeNo = String(p.nomorOrder || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
       var rowBadge = isOpRec
         ? '<span style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:4px;background:#ede9fe;color:#5b21b6;font-size:10px;font-weight:700;">Piutang Awal</span>'
-        : (p.isPrivateMarketplace ? '<span style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:4px;background:#eef2ff;color:#4338ca;font-size:10px;font-weight:700;">Toko MP</span>' : '');
-      var noteSub = (isOpRec && p.catatan && p.catatan !== '-')
+        : (isMklInv
+          ? '<span style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:4px;background:#fff7ed;color:#c2410c;font-size:10px;font-weight:700;">Invoice Makloon</span>'
+          : (p.isPrivateMarketplace ? '<span style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:4px;background:#eef2ff;color:#4338ca;font-size:10px;font-weight:700;">Toko MP</span>' : ''));
+      var noteSub = ((isOpRec || isMklInv) && p.catatan && p.catatan !== '-')
         ? '<div style="font-size:10.5px;color:var(--text-muted);margin-top:2px;">' + escExcelHtml_(p.catatan) + '</div>'
         : ((p.nomorMarketplace && p.nomorMarketplace !== '-') ? '<div style="font-size:10.5px;color:#4338ca;margin-top:2px;">MP: ' + escExcelHtml_(p.nomorMarketplace) + '</div>' : '');
       var escRowCust = String(p.pelanggan || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
@@ -8476,12 +8479,16 @@ function renderFinanceTablesFromCache() {
         '<td>' + escExcelHtml_(p.deadline) + '</td>' +
         '<td>' +
           '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
-            '<button class="btn btn-primary btn-sm" onclick="openPaymentModal(\'' + p.orderId + '\', \'' + safeNo + '\', ' + p.sisaTagihan + ')">Bayar / Cicil</button>' +
+            (isMklInv
+              ? '<button class="btn btn-primary btn-sm" onclick="openMakloonPayFromFinance_(\'' + p.orderId + '\', \'' + safeNo + '\', \'' + escRowCust + '\', ' + (p.sisaTagihan || 0) + ')">Bayar / Cicil</button>'
+              : '<button class="btn btn-primary btn-sm" onclick="openPaymentModal(\'' + p.orderId + '\', \'' + safeNo + '\', ' + p.sisaTagihan + ')">Bayar / Cicil</button>') +
             (!p.isPrivateMarketplace ? '<button class="btn btn-secondary btn-sm" style="color:#059669;border-color:#a7f3d0;background:#ecfdf5;font-weight:700;" onclick="openCustomerBulkPaymentModal(\'' + escRowCust + '\')" title="Bayar global otomatis per pelanggan">Global</button>' : '') +
             (isOpRec
               ? '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openOpeningReceivableModal(\'' + p.orderId + '\')">Edit</button>' +
                 '<button class="btn btn-secondary btn-sm" style="color:#dc2626;" onclick="handleDeleteOpeningReceivable(\'' + p.orderId + '\', \'' + safeNo + '\')">Hapus</button>'
-              : '<button class="btn btn-secondary btn-sm" onclick="openOrderDetailModal(\'' + p.orderId + '\', \'' + safeNo + '\')">Detail</button>') +
+              : (isMklInv
+                ? '<button class="btn btn-secondary btn-sm" onclick="window.invoicesHubTab=\'makloon\';switchTab(\'invoices\');">Buka MKL</button>'
+                : '<button class="btn btn-secondary btn-sm" onclick="openOrderDetailModal(\'' + p.orderId + '\', \'' + safeNo + '\')">Detail</button>')) +
           '</div>' +
         '</td>' +
       '</tr>';
@@ -13203,6 +13210,7 @@ function openCustomerBulkPaymentModal(preselectCustomer) {
         groups.push(map[key]);
       }
       var isOp = !!p.isOpeningReceivable || p.jenisPesanan === 'Piutang Awal' || String(p.nomorOrder || '').indexOf('PTG-') === 0;
+      var isMklInv = !!p.isMakloonInvoice || String(p.nomorOrder || '').indexOf('INV-MKL-') === 0;
       map[key].totalSisa += Math.round(parseFloat(p.sisaTagihan) || 0);
       if (isOp) map[key].ptgCount++;
       else map[key].orderCount++;
@@ -13211,6 +13219,7 @@ function openCustomerBulkPaymentModal(preselectCustomer) {
         nomorOrder: p.nomorOrder,
         tanggalOrder: String(p.tanggalOrder || '-').slice(0, 10),
         isOpening: isOp,
+        isMakloonInvoice: isMklInv,
         sisaTagihan: Math.round(parseFloat(p.sisaTagihan) || 0),
         catatan: p.catatan || ''
       });
@@ -13224,7 +13233,7 @@ function openCustomerBulkPaymentModal(preselectCustomer) {
 
     if (groups.length === 0) {
       var bEl = document.getElementById('bulkPayModalBody');
-      if (bEl) bEl.innerHTML = '<div style="padding:28px;text-align:center;color:#16a34a;font-weight:700;">✅ Tidak ada pelanggan Reseller / Offline yang memiliki piutang saat ini.</div>';
+      if (bEl) bEl.innerHTML = '<div style="padding:28px;text-align:center;color:#16a34a;font-weight:700;">✅ Tidak ada pelanggan Reseller / Offline / Makloon yang memiliki piutang saat ini.</div>';
       return;
     }
 
@@ -13409,7 +13418,7 @@ function updateBulkPayPreview_() {
     return '<tr style="' + (a > 0 ? 'background:#f0fdf4;' : '') + '">' +
       chkCell +
       '<td><strong>' + escExcelHtml_(b.nomorOrder) + '</strong>' +
-        (b.isOpening ? ' <span style="background:#ede9fe;color:#5b21b6;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;">Piutang Awal</span>' : '') +
+        (b.isOpening ? ' <span style="background:#ede9fe;color:#5b21b6;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;">Piutang Awal</span>' : (b.isMakloonInvoice ? ' <span style="background:#fff7ed;color:#c2410c;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;">Makloon</span>' : '')) +
       '</td>' +
       '<td>' + escExcelHtml_(b.tanggalOrder) + '</td>' +
       '<td style="text-align:right;">Rp ' + b.sisaTagihan.toLocaleString('id-ID') + '</td>' +
@@ -14640,9 +14649,9 @@ var TAB_MUTATION_FN_MAP = {
   invoices: ['apiSaveOrder', 'apiSavePayment', 'apiSaveCustomerBulkPayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiCreateSuratJalanBatch', 'apiUpdateSuratJalanBatch', 'apiDeleteSuratJalanBatch', 'apiTerimaSuratJalan', 'apiBayarInvoiceJahit', 'apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO', 'apiLunasiPO', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice'],
   hpp: ['apiSaveHPP', 'apiDeleteHPP', 'apiSavePricelistRule', 'apiDeletePricelistRule', 'apiSaveMasterModel', 'apiDeleteMasterModel'],
   hrd: ['apiAbsenMasuk', 'apiAbsenPulang', 'apiRecordLembur', 'apiUpdateLembur', 'apiAjukanKasbon', 'apiProsesKasbon', 'apiLunasiKasbon', 'apiSaveAdminAbsensiBatch', 'apiDeleteAbsensi', 'apiSaveKaryawan', 'apiDeleteKaryawan', 'apiSaveSlipGaji', 'apiMarkSlipGajiLunas', 'apiDeleteSlipGaji', 'apiSaveCicilan', 'apiBayarCicilan', 'apiDeleteCicilan'],
-  customers: ['apiSaveCustomer', 'apiDeleteCustomer', 'apiSaveOrder', 'apiSavePayment', 'apiSaveCustomerBulkPayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment'],
+  customers: ['apiSaveCustomer', 'apiDeleteCustomer', 'apiSaveOrder', 'apiSavePayment', 'apiSaveCustomerBulkPayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice'],
   pricelist: ['apiSavePricelistRule', 'apiDeletePricelistRule', 'apiSaveMasterModel', 'apiDeleteMasterModel'],
-  report: ['apiSaveOrder', 'apiSavePayment', 'apiSaveCustomerBulkPayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiRecordBiaya', 'apiDeleteBiaya', 'apiSaveRejectReport', 'apiDeleteRejectReport', 'apiCreateSuratJalanBatch', 'apiTerimaSuratJalan', 'apiBayarInvoiceJahit', 'apiLunasiPO']
+  report: ['apiSaveOrder', 'apiSavePayment', 'apiSaveCustomerBulkPayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiRecordBiaya', 'apiDeleteBiaya', 'apiSaveRejectReport', 'apiDeleteRejectReport', 'apiCreateSuratJalanBatch', 'apiTerimaSuratJalan', 'apiBayarInvoiceJahit', 'apiLunasiPO', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice']
 };
 
 function shouldRefreshTabForMutation_(tab, domains, fnName) {
@@ -21666,6 +21675,21 @@ function handleSaveMakloon(e, makloonId) {
   });
 }
 
+function openMakloonPayFromFinance_(makloonId, noInvoice, klien, sisaTagihan) {
+  window._makloonPayReturnView = 'finance';
+  window.cachedInvMakloon = window.cachedInvMakloon || [];
+  var existing = window.cachedInvMakloon.find(function(x) { return x.makloonId === makloonId; });
+  if (!existing) {
+    window.cachedInvMakloon.push({
+      makloonId: makloonId,
+      nomorInvoice: noInvoice || makloonId,
+      klien: klien || '-',
+      sisaTagihan: parseFloat(sisaTagihan) || 0
+    });
+  }
+  openMakloonPayModal(makloonId);
+}
+
 function openMakloonPayModal(makloonId) {
   var m = (window.cachedInvMakloon || []).find(function(x) { return x.makloonId === makloonId; });
   if (!m) return;
@@ -21697,8 +21721,14 @@ function handlePayMakloon(e, makloonId) {
   }, btn).then(function(res) {
     showToast(res.message, 'success');
     closeModal();
-    window.invoicesHubTab = 'makloon';
-    loadInvoicesHubView(document.getElementById('viewContainer'));
+    var retView = window._makloonPayReturnView;
+    window._makloonPayReturnView = '';
+    if (retView === 'finance' || (typeof appState !== 'undefined' && appState.currentTab === 'finance')) {
+      loadFinanceView(document.getElementById('viewContainer'));
+    } else {
+      window.invoicesHubTab = 'makloon';
+      loadInvoicesHubView(document.getElementById('viewContainer'));
+    }
   });
 }
 

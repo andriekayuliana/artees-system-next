@@ -14,6 +14,7 @@ import {
   logGasActivity,
   getSettingJson,
   setSettingJson,
+  bumpSyncDomains,
 } from './context';
 import { getWorksheetKpiSummary, getTodayDailyChecklistSummary } from './productionRpc';
 import { buildMarketplaceShopBreakdown } from './marketplaceRpc';
@@ -47,7 +48,7 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
     ['finance', 'order', 'inventory', 'hrd'],
     60000,
     async () => {
-  const [biayaRows, orderRows, poRows, hppRows, poItemRows, supRows, invRows] = await Promise.all([
+  const [biayaRows, orderRows, makloonRows, poRows, hppRows, poItemRows, supRows, invRows] = await Promise.all([
     prisma.financeBiaya.findMany({ orderBy: { id: 'desc' } }),
     prisma.order.findMany({
       select: {
@@ -72,6 +73,7 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
       },
       orderBy: { id: 'desc' },
     }),
+    prisma.makloonInvoice.findMany({ where: { isDeleted: false }, orderBy: { id: 'desc' } }),
     prisma.purchasingPO.findMany({ orderBy: { id: 'desc' } }),
     isOwner ? prisma.financeHPP.findMany() : Promise.resolve([]),
     prisma.purchasingItem.findMany(),
@@ -196,6 +198,37 @@ export async function handleGetFinanceSummary(filters: any, token?: string | nul
         catatan: ord.catatan || '-',
       });
     }
+  }
+
+  if (buku !== 'pajak') {
+    for (const mkl of makloonRows) {
+      const mSisa = Math.round(Number(mkl.sisaTagihan) || 0);
+      if (mSisa <= 0) continue;
+      piutangPelanggan += mSisa;
+      const poInfo = mkl.namaPo && mkl.namaPo !== '-' ? `PO: ${mkl.namaPo}` : '-';
+      piutangList.push({
+        orderId: mkl.id,
+        nomorOrder: mkl.noInvoice,
+        tipeOrder: 'Makloon',
+        jenisPesanan: mkl.layanan || 'Print + Press',
+        isOpeningReceivable: false,
+        isMakloonInvoice: true,
+        isPrivateMarketplace: false,
+        hasMarketplaceNo: false,
+        shopLabel: '',
+        nomorMarketplace: '-',
+        biayaAdminMarketplace: 0,
+        tanggalOrder: (mkl.tanggal || '-').slice(0, 10),
+        pelanggan: (mkl.klien || '-').trim(),
+        nomorWa: mkl.noWa || '-',
+        totalTagihan: Math.round(Number(mkl.totalTagihan) || 0),
+        totalBayar: Math.round(Number(mkl.totalBayar) || 0),
+        sisaTagihan: mSisa,
+        deadline: poInfo,
+        catatan: mkl.catatan && mkl.catatan !== '-' ? `${poInfo} • ${mkl.catatan}` : poInfo,
+      });
+    }
+    piutangList.sort((a, b) => String(b.tanggalOrder || '').localeCompare(String(a.tanggalOrder || '')) || String(b.nomorOrder || '').localeCompare(String(a.nomorOrder || '')));
   }
 
   const supNameMap: Record<string, string> = {};
@@ -565,6 +598,7 @@ export async function handleSaveMakloonInvoice(payload: any, token?: string | nu
       },
     });
     await saveLink(existing.id);
+    await bumpSyncDomains(['finance', 'order']);
     await logGasActivity(user.userId, user.username, 'Edit Invoice Makloon', 'Invoice', existing.id, '-', `Rp ${totalTagihan}`, `Update makloon ${existing.noInvoice}`);
     return { success: true, message: `Invoice Makloon ${existing.noInvoice} berhasil diperbarui!` };
   }
@@ -616,6 +650,7 @@ export async function handleSaveMakloonInvoice(payload: any, token?: string | nu
     });
   }
 
+  await bumpSyncDomains(['finance', 'order']);
   await logGasActivity(user.userId, user.username, 'Buat Invoice Makloon', 'Invoice', makloonId, '-', `${noInvoice} (Rp ${totalTagihan})`, klien);
   return { success: true, message: `Invoice Makloon ${noInvoice} berhasil dibuat!`, makloonId };
 }
@@ -659,6 +694,7 @@ export async function handlePayMakloonInvoice(payload: any, token?: string | nul
     }),
   ]);
 
+  await bumpSyncDomains(['finance', 'order']);
   await logGasActivity(user.userId, user.username, 'Bayar Invoice Makloon', 'Invoice', inv.id, `Rp ${inv.totalBayar}`, `Rp ${newBayar}`, inv.noInvoice);
   return { success: true, message: `Pembayaran Makloon ${inv.noInvoice} Rp ${Math.round(nomBayar).toLocaleString('id-ID')} berhasil dicatat!` };
 }
@@ -669,6 +705,7 @@ export async function handleDeleteMakloonInvoice(makloonId: string, token?: stri
   const inv = await prisma.makloonInvoice.findUnique({ where: { id: makloonId } });
   if (!inv) throw new Error('Invoice makloon tidak ditemukan.');
   await prisma.makloonInvoice.update({ where: { id: makloonId }, data: { isDeleted: true } });
+  await bumpSyncDomains(['finance', 'order']);
   await logGasActivity(user.userId, user.username, 'Hapus Invoice Makloon', 'Invoice', makloonId, inv.noInvoice, 'Dihapus', 'Soft delete makloon');
   return { success: true, message: `Invoice Makloon ${inv.noInvoice} berhasil dihapus.` };
 }
@@ -788,6 +825,57 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
   const profitByOrderList: any[] = [];
   const receivableMap: Record<string, any> = {};
   const deadlineAlerts: any[] = [];
+  const mergeReceivableEntry = (entry: {
+    pelanggan: string;
+    noWa?: string;
+    orderId: string;
+    nomorOrder: string;
+    tipe: string;
+    tanggal: string;
+    deadline: string;
+    totalTagihan: number;
+    totalBayar: number;
+    sisa: number;
+    isLate: boolean;
+  }) => {
+    if (!canSeeFinance || entry.sisa <= 0) return;
+    const oCust = (entry.pelanggan || 'Umum').trim() || 'Umum';
+    const oWa = String(entry.noWa || '').trim();
+    const rKey = oCust.toLowerCase();
+    if (!receivableMap[rKey]) {
+      receivableMap[rKey] = {
+        pelanggan: oCust,
+        noWa: oWa && oWa !== '-' ? oWa : '',
+        orderCount: 0,
+        totalTagihan: 0,
+        totalBayar: 0,
+        sisaPiutang: 0,
+        hasLate: false,
+        nearestDeadline: '',
+        orders: [],
+      };
+    }
+    const rec = receivableMap[rKey];
+    if (!rec.noWa && oWa && oWa !== '-') rec.noWa = oWa;
+    rec.orderCount++;
+    rec.totalTagihan += Math.round(entry.totalTagihan || 0);
+    rec.totalBayar += Math.round(entry.totalBayar || 0);
+    rec.sisaPiutang += Math.round(entry.sisa || 0);
+    if (entry.isLate) rec.hasLate = true;
+    const isYmd = /^\d{4}-\d{2}-\d{2}$/.test(entry.deadline);
+    if (isYmd && (!rec.nearestDeadline || entry.deadline < rec.nearestDeadline)) {
+      rec.nearestDeadline = entry.deadline;
+    }
+    rec.orders.push({
+      orderId: entry.orderId,
+      nomorOrder: entry.nomorOrder,
+      tipe: entry.tipe,
+      tanggal: entry.tanggal,
+      deadline: entry.deadline,
+      sisa: Math.round(entry.sisa || 0),
+      isLate: entry.isLate,
+    });
+  };
 
   for (const o of orderRows) {
     const isOpeningRec = isOpeningReceivableOrder(o);
@@ -805,30 +893,19 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
       : (o.tipeOrder === 'Offline' ? 'Offline / Tim' : (o.platform || 'Reseller').trim());
 
     if (canSeeFinance && oSisa > 0 && !mpShop) {
-      const rKey = oCust.toLowerCase();
-      if (!receivableMap[rKey]) {
-        receivableMap[rKey] = {
-          pelanggan: oCust,
-          noWa: oWa !== '-' ? oWa : '',
-          orderCount: 0,
-          totalTagihan: 0,
-          totalBayar: 0,
-          sisaPiutang: 0,
-          hasLate: false,
-          nearestDeadline: '',
-          orders: [],
-        };
-      }
-      const rec = receivableMap[rKey];
-      if (!rec.noWa && oWa && oWa !== '-') rec.noWa = oWa;
-      rec.orderCount++;
-      rec.totalTagihan += oTagihan;
-      rec.totalBayar += oBayar;
-      rec.sisaPiutang += oSisa;
-      const isRecLate = !!(oDeadline && oDeadline < todayStr);
-      if (isRecLate) rec.hasLate = true;
-      if (oDeadline && (!rec.nearestDeadline || oDeadline < rec.nearestDeadline)) rec.nearestDeadline = oDeadline;
-      rec.orders.push({ orderId: o.id, nomorOrder: o.nomorOrder, tipe: isOpeningRec ? 'Piutang Awal' : o.tipeOrder, tanggal: oDate, deadline: oDeadline, sisa: oSisa, isLate: isRecLate });
+      mergeReceivableEntry({
+        pelanggan: oCust,
+        noWa: oWa,
+        orderId: o.id,
+        nomorOrder: o.nomorOrder,
+        tipe: isOpeningRec ? 'Piutang Awal' : o.tipeOrder,
+        tanggal: oDate,
+        deadline: oDeadline,
+        totalTagihan: oTagihan,
+        totalBayar: oBayar,
+        sisa: oSisa,
+        isLate: !!(oDeadline && oDeadline < todayStr),
+      });
     }
 
     if (isOpeningRec) {
@@ -947,6 +1024,26 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
         totalModal: Math.round(ordModal),
         laba: Math.round(oTagihan - ordModal),
         marginPct: oTagihan > 0 ? Math.round(((oTagihan - ordModal) / oTagihan) * 100) : 0,
+      });
+    }
+  }
+
+  if (canSeeFinance) {
+    for (const mr of makloonRows) {
+      const mSisa = Math.round(Number(mr.sisaTagihan) || 0);
+      if (mSisa <= 0) continue;
+      mergeReceivableEntry({
+        pelanggan: (mr.klien || 'Umum').trim(),
+        noWa: mr.noWa || '',
+        orderId: mr.id,
+        nomorOrder: mr.noInvoice,
+        tipe: 'Invoice Makloon',
+        tanggal: (mr.tanggal || '').slice(0, 10),
+        deadline: mr.namaPo && mr.namaPo !== '-' ? `PO: ${mr.namaPo}` : '-',
+        totalTagihan: Number(mr.totalTagihan) || 0,
+        totalBayar: Number(mr.totalBayar) || 0,
+        sisa: mSisa,
+        isLate: false,
       });
     }
   }

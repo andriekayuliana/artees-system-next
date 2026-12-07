@@ -1130,30 +1130,73 @@ export async function handleSaveCustomerBulkPayment(payload: any, token?: string
   const groupRef = `GBY-${compactDate}-${String(Math.floor(1000 + Math.random() * 9000))}`;
 
   const result = await prisma.$transaction(async (tx) => {
-    const rawCandidates = await tx.order.findMany({
-      where: {
-        isDeleted: false,
-        statusOrder: { notIn: ['Dibatalkan', 'Retur'] },
-        sisaTagihan: { gt: 0 },
-        namaPelanggan: { contains: pelanggan, mode: 'insensitive' },
-      },
-      orderBy: [{ tanggalOrder: 'asc' }, { nomorOrder: 'asc' }],
-    });
+    const [rawOrderCandidates, rawMakloonCandidates] = await Promise.all([
+      tx.order.findMany({
+        where: {
+          isDeleted: false,
+          statusOrder: { notIn: ['Dibatalkan', 'Retur'] },
+          sisaTagihan: { gt: 0 },
+          namaPelanggan: { contains: pelanggan, mode: 'insensitive' },
+        },
+        orderBy: [{ tanggalOrder: 'asc' }, { nomorOrder: 'asc' }],
+      }),
+      tx.makloonInvoice.findMany({
+        where: {
+          isDeleted: false,
+          sisaTagihan: { gt: 0 },
+          klien: { contains: pelanggan, mode: 'insensitive' },
+        },
+        orderBy: [{ tanggal: 'asc' }, { noInvoice: 'asc' }],
+      }),
+    ]);
 
     const pKey = pelanggan.toLowerCase();
-    let candidates = rawCandidates.filter(
-      (o) =>
-        String(o.namaPelanggan || '').trim().toLowerCase() === pKey &&
-        (Number(o.sisaTagihan) || 0) > 0 &&
-        !resolvePrivateMarketplaceShop(o)
-    );
+    const orderBills = rawOrderCandidates
+      .filter(
+        (o) =>
+          String(o.namaPelanggan || '').trim().toLowerCase() === pKey &&
+          (Number(o.sisaTagihan) || 0) > 0 &&
+          !resolvePrivateMarketplaceShop(o)
+      )
+      .map((o) => ({
+        kind: 'order' as const,
+        id: o.id,
+        nomorOrder: o.nomorOrder,
+        namaPelanggan: o.namaPelanggan,
+        tanggalOrder: String(o.tanggalOrder || '').slice(0, 10),
+        totalTagihan: Number(o.totalTagihan) || 0,
+        totalBayar: Number(o.totalBayar) || 0,
+        sisaTagihan: Math.round(Math.max(0, Number(o.sisaTagihan) || 0)),
+        isOpening: isOpeningReceivableOrder(o),
+      }));
+
+    const makloonBills = rawMakloonCandidates
+      .filter(
+        (m) =>
+          String(m.klien || '').trim().toLowerCase() === pKey &&
+          (Number(m.sisaTagihan) || 0) > 0
+      )
+      .map((m) => ({
+        kind: 'makloon' as const,
+        id: m.id,
+        nomorOrder: m.noInvoice,
+        namaPelanggan: m.klien,
+        tanggalOrder: String(m.tanggal || '').slice(0, 10),
+        totalTagihan: Number(m.totalTagihan) || 0,
+        totalBayar: Number(m.totalBayar) || 0,
+        sisaTagihan: Math.round(Math.max(0, Number(m.sisaTagihan) || 0)),
+        isOpening: false,
+      }));
+
+    const allUnpaidBills = [...orderBills, ...makloonBills];
+    let candidates = allUnpaidBills.slice();
 
     if (strategy === 'manual') {
       if (manualIds.length === 0) {
         throw new Error('Pilih minimal 1 nota/order yang akan dibayar.');
       }
       const idSet = new Set(manualIds);
-      candidates = candidates.filter((o) => idSet.has(o.id) || idSet.has(o.nomorOrder));
+      candidates = candidates.filter((c) => idSet.has(c.id) || idSet.has(c.nomorOrder));
     }
 
     if (candidates.length === 0) {
@@ -1162,9 +1205,9 @@ export async function handleSaveCustomerBulkPayment(payload: any, token?: string
 
     if (strategy === 'orders_first_fifo') {
       candidates.sort((a, b) => {
-        const aOp = isOpeningReceivableOrder(a) ? 1 : 0;
-        const bOp = isOpeningReceivableOrder(b) ? 1 : 0;
-        if (aOp !== bOp) return aOp - bOp; // Order mingguan/reguler dulu, Piutang Awal belakangan
+        const aOp = a.isOpening ? 1 : 0;
+        const bOp = b.isOpening ? 1 : 0;
+        if (aOp !== bOp) return aOp - bOp; // Order / Invoice Makloon dulu, Piutang Awal belakangan
         const dCmp = String(a.tanggalOrder || '').localeCompare(String(b.tanggalOrder || ''));
         if (dCmp !== 0) return dCmp;
         return String(a.nomorOrder || '').localeCompare(String(b.nomorOrder || ''));
@@ -1178,7 +1221,7 @@ export async function handleSaveCustomerBulkPayment(payload: any, token?: string
     }
 
     const totalCandidateSisa = Math.round(
-      candidates.reduce((sum, o) => sum + Math.max(0, Number(o.sisaTagihan) || 0), 0)
+      candidates.reduce((sum, c) => sum + c.sisaTagihan, 0)
     );
     if (nominal > totalCandidateSisa) {
       throw new Error(
@@ -1191,6 +1234,7 @@ export async function handleSaveCustomerBulkPayment(payload: any, token?: string
       orderId: string;
       nomorOrder: string;
       isOpening: boolean;
+      isMakloonInvoice?: boolean;
       tanggalOrder: string;
       sisaSebelum: number;
       dialokasikan: number;
@@ -1200,32 +1244,78 @@ export async function handleSaveCustomerBulkPayment(payload: any, token?: string
     }> = [];
 
     const basePayCount = await tx.orderPayment.count();
-    let idx = 0;
+    let ordPayIdx = 0;
 
-    for (const ord of candidates) {
+    for (let i = 0; i < candidates.length; i++) {
+      const bill = candidates[i];
       if (remaining <= 0) break;
-      const curSisa = Math.round(Math.max(0, Number(ord.sisaTagihan) || 0));
+      const curSisa = bill.sisaTagihan;
       if (curSisa <= 0) continue;
 
       const alloc = Math.min(remaining, curSisa);
       remaining -= alloc;
 
-      const newPaid = (Number(ord.totalBayar) || 0) + alloc;
-      const newSisa = Math.max(0, Math.round((Number(ord.totalTagihan) || 0) - newPaid));
+      if (bill.kind === 'makloon') {
+        const newPaid = Math.min(bill.totalTagihan, bill.totalBayar + alloc);
+        const newSisa = Math.max(0, Math.round(bill.totalTagihan - newPaid));
+        const newStatus = newSisa <= 0 ? 'Lunas' : 'DP';
+        const noteSuffix = rawCatatan && rawCatatan !== '-' ? ` • ${rawCatatan}` : '';
+
+        await tx.makloonInvoice.update({
+          where: { id: bill.id },
+          data: {
+            totalBayar: Math.round(newPaid),
+            sisaTagihan: newSisa,
+            statusBayar: newStatus,
+            metodeBayar,
+          },
+        });
+
+        await tx.financeBiaya.create({
+          data: {
+            id: `BIAYA-${compactDate}-${Math.floor(Math.random() * 10000)}-${i}`,
+            noTransaksi: bill.nomorOrder,
+            tanggal: tglBayar,
+            jenisArus: 'Pemasukan',
+            kategori: 'Omzet Makloon Print & Press',
+            nominal: alloc,
+            refId: bill.id,
+            keterangan: `[BAYAR-GLOBAL:${groupRef}] Pembayaran Makloon ${bill.nomorOrder} (${bill.namaPelanggan})${noteSuffix}`,
+            createdBy: user.namaLengkap,
+          },
+        });
+
+        allocations.push({
+          orderId: bill.id,
+          nomorOrder: bill.nomorOrder,
+          isOpening: false,
+          isMakloonInvoice: true,
+          tanggalOrder: bill.tanggalOrder || '-',
+          sisaSebelum: curSisa,
+          dialokasikan: alloc,
+          sisaSesudah: newSisa,
+          statusBayar: newStatus,
+          noPayment: bill.nomorOrder,
+        });
+        continue;
+      }
+
+      const newPaid = bill.totalBayar + alloc;
+      const newSisa = Math.max(0, Math.round(bill.totalTagihan - newPaid));
       const newStatus =
-        newPaid >= (Number(ord.totalTagihan) || 0) && (Number(ord.totalTagihan) || 0) > 0
+        newPaid >= bill.totalTagihan && bill.totalTagihan > 0
           ? 'Lunas'
           : 'DP / Sebagian';
       const tahap = newSisa <= 0 ? 'Pelunasan' : 'Pembayaran Bertahap';
-      const noPayment = `PAY-${compactDate}-${String(basePayCount + idx + 1).padStart(4, '0')}`;
-      const paymentId = `PAY-ID-${compactDate}-${Math.floor(Math.random() * 10000)}-${idx}`;
+      const noPayment = `PAY-${compactDate}-${String(basePayCount + ordPayIdx + 1).padStart(4, '0')}`;
+      const paymentId = `PAY-ID-${compactDate}-${Math.floor(Math.random() * 10000)}-${ordPayIdx}`;
       const noteText = `[BAYAR-GLOBAL:${groupRef}]${rawCatatan && rawCatatan !== '-' ? ' ' + rawCatatan : ''}`;
 
       await tx.orderPayment.create({
         data: {
           id: paymentId,
           noPayment,
-          orderId: ord.id,
+          orderId: bill.id,
           tanggal: tglBayar,
           tahap,
           metode: metodeBayar,
@@ -1237,7 +1327,7 @@ export async function handleSaveCustomerBulkPayment(payload: any, token?: string
       });
 
       await tx.order.update({
-        where: { id: ord.id },
+        where: { id: bill.id },
         data: {
           totalBayar: newPaid,
           sisaTagihan: newSisa,
@@ -1247,40 +1337,34 @@ export async function handleSaveCustomerBulkPayment(payload: any, token?: string
 
       await tx.financeBiaya.create({
         data: {
-          id: `BIAYA-${compactDate}-${Math.floor(Math.random() * 10000)}-${idx}`,
+          id: `BIAYA-${compactDate}-${Math.floor(Math.random() * 10000)}-${i}`,
           noTransaksi: noPayment,
           tanggal: tglBayar,
           jenisArus: 'Pemasukan',
           kategori: 'Pemasukan Order Pelanggan',
           nominal: alloc,
-          refId: ord.id,
-          keterangan: `[BAYAR-GLOBAL:${groupRef}] ${tahap} (${ord.nomorOrder}) dari ${ord.namaPelanggan}`,
+          refId: bill.id,
+          keterangan: `[BAYAR-GLOBAL:${groupRef}] ${tahap} (${bill.nomorOrder}) dari ${bill.namaPelanggan}`,
           createdBy: user.namaLengkap,
         },
       });
 
       allocations.push({
-        orderId: ord.id,
-        nomorOrder: ord.nomorOrder,
-        isOpening: isOpeningReceivableOrder(ord),
-        tanggalOrder: String(ord.tanggalOrder || '-').slice(0, 10),
+        orderId: bill.id,
+        nomorOrder: bill.nomorOrder,
+        isOpening: bill.isOpening,
+        tanggalOrder: bill.tanggalOrder || '-',
         sisaSebelum: curSisa,
         dialokasikan: alloc,
         sisaSesudah: newSisa,
         statusBayar: newStatus,
         noPayment,
       });
-      idx++;
+      ordPayIdx++;
     }
 
-    const totalAllUnpaidRows = rawCandidates.filter(
-      (o) =>
-        String(o.namaPelanggan || '').trim().toLowerCase() === pKey &&
-        (Number(o.sisaTagihan) || 0) > 0 &&
-        !resolvePrivateMarketplaceShop(o)
-    );
     const totalAllSebelum = Math.round(
-      totalAllUnpaidRows.reduce((s, o) => s + Math.max(0, Number(o.sisaTagihan) || 0), 0)
+      allUnpaidBills.reduce((s, b) => s + b.sisaTagihan, 0)
     );
     const totalAllocated = allocations.reduce((s, a) => s + a.dialokasikan, 0);
     const totalAllSesudah = Math.max(0, totalAllSebelum - totalAllocated);
@@ -1297,6 +1381,7 @@ export async function handleSaveCustomerBulkPayment(payload: any, token?: string
     };
   });
 
+  await bumpSyncDomains(['finance', 'order']);
   await logGasActivity(
     user.userId,
     user.username,
@@ -1765,23 +1850,39 @@ export async function handleUploadReturPhoto(payload: any, token?: string | null
 
 export async function handleGetCustomers(query: string | undefined, token?: string | null, cookieUser?: GasUser | null) {
   await requireGasUser(token, cookieUser);
-  const rows = await prisma.customer.findMany({ orderBy: { totalOrder: 'desc' } });
-  const orders = await prisma.order.findMany({
-    where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
-    select: {
-      id: true,
-      nomorOrder: true,
-      tanggalOrder: true,
-      tipeOrder: true,
-      jenisPesanan: true,
-      totalPcs: true,
-      totalTagihan: true,
-      sisaTagihan: true,
-      statusOrder: true,
-      namaPelanggan: true,
-      nomorWa: true,
-    },
-  });
+  const [rows, orders, makloonInvoices] = await Promise.all([
+    prisma.customer.findMany({ orderBy: { totalOrder: 'desc' } }),
+    prisma.order.findMany({
+      where: { isDeleted: false, NOT: { statusOrder: 'Dibatalkan' } },
+      select: {
+        id: true,
+        nomorOrder: true,
+        tanggalOrder: true,
+        tipeOrder: true,
+        jenisPesanan: true,
+        totalPcs: true,
+        totalTagihan: true,
+        sisaTagihan: true,
+        statusOrder: true,
+        namaPelanggan: true,
+        nomorWa: true,
+      },
+    }),
+    prisma.makloonInvoice.findMany({
+      where: { isDeleted: false },
+      select: {
+        id: true,
+        noInvoice: true,
+        tanggal: true,
+        klien: true,
+        noWa: true,
+        totalTagihan: true,
+        sisaTagihan: true,
+        statusBayar: true,
+        namaPo: true,
+      },
+    }),
+  ]);
 
   const statsByName: Record<string, any> = {};
   const statsByWa: Record<string, any> = {};
@@ -1818,6 +1919,37 @@ export async function handleGetCustomers(query: string | undefined, token?: stri
     stN.orders.push(oRec);
     if (oWa.length >= 8) {
       const waKey = oWa.replace(/^62|^0/, '');
+      if (!statsByWa[waKey]) statsByWa[waKey] = stN;
+    }
+  }
+
+  for (const mkl of makloonInvoices) {
+    const mNama = (mkl.klien || '').trim();
+    if (!mNama || mNama === '-') continue;
+    const mWa = (mkl.noWa || '').replace(/\D/g, '');
+    const mTglYmd = (mkl.tanggal || '').trim().slice(0, 10);
+    const mRec = {
+      orderId: mkl.id,
+      nomorOrder: mkl.noInvoice,
+      tanggal: mTglYmd || '-',
+      tipeOrder: 'Invoice Makloon',
+      totalPcs: 0,
+      totalTagihan: mkl.totalTagihan || 0,
+      sisaTagihan: Math.max(0, mkl.sisaTagihan || 0),
+      statusOrder: mkl.statusBayar || 'Belum Lunas',
+    };
+    const key = mNama.toLowerCase();
+    if (!statsByName[key]) {
+      statsByName[key] = { orderCount: 0, totalPcs: 0, totalOmzet: 0, totalPiutang: 0, lastDate: '', orders: [] };
+    }
+    const stN = statsByName[key];
+    stN.orderCount++;
+    stN.totalOmzet += mRec.totalTagihan;
+    stN.totalPiutang += mRec.sisaTagihan;
+    if (mTglYmd && mTglYmd > stN.lastDate) stN.lastDate = mTglYmd;
+    stN.orders.push(mRec);
+    if (mWa.length >= 8) {
+      const waKey = mWa.replace(/^62|^0/, '');
       if (!statsByWa[waKey]) statsByWa[waKey] = stN;
     }
   }
