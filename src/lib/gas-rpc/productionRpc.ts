@@ -2302,7 +2302,7 @@ export async function handleGetSuratJalanData(
             statusOrder: true,
             jenisPesanan: true,
             isDeleted: true,
-            items: { select: ORDER_ITEM_LIGHT_SELECT },
+            items: { select: ORDER_ITEM_LIGHT_SELECT, orderBy: { id: 'asc' } },
             namesets: summaryOnly ? false : { select: { keterangan: true } },
             sublim: summaryOnly ? false : { select: { status: true } },
             qc: summaryOnly ? false : { select: { jmlSiapJahit: true } },
@@ -2483,14 +2483,8 @@ export async function handleGetSuratJalanData(
         let unitQcCount = 0;
         let unitDesainOkCount = 0;
         const ordReadyLines = Array.isArray(readyOrderMap[ord.id]) ? readyOrderMap[ord.id] : [];
-        const ordReadyItemIds = new Set(ordReadyLines.map((rl: any) => rl?.itemId).filter(Boolean));
-        const ordReadyIdxs = new Set(
-          ordReadyLines
-            .map((rl: any) => (typeof rl?.itemIndex === 'number' ? rl.itemIndex : -1))
-            .filter((idx: number) => idx >= 0)
-        );
         const itemUnitDetails = oItems.map((it, oIdx) => {
-          const isReadyItem = ordReadyItemIds.has(it.itemId) || ordReadyIdxs.has(oIdx);
+          const isReadyItem = !!resolveReadyStockIdForWorksheetItem(ordReadyLines, it.itemId, oIdx);
           const unitInfo = buildItemUnitStates(ord.id, !!ord.desainSent, {
             id: it.itemId,
             totalPcs: it.totalPcs,
@@ -2512,6 +2506,19 @@ export async function handleGetSuratJalanData(
         const orderQcJml = Math.min(ord.totalPcs, Math.max(0, Number((ord as any).qc?.jmlSiapJahit) || 0));
         let qcReadyTotal = 0;
         const itemReadyAllocated: number[] = [];
+        const allocateLegacyNonReady = (totalAvail: number) => {
+          let rem = totalAvail;
+          for (const d of itemUnitDetails) {
+            if (d.isReadyItem || rem <= 0) {
+              itemReadyAllocated.push(0);
+              continue;
+            }
+            const take = Math.min(d.qty, rem);
+            itemReadyAllocated.push(take);
+            rem -= take;
+          }
+          return itemReadyAllocated.reduce((s, n) => s + n, 0);
+        };
 
         if (isOnlineOrder) {
           if (unitQcCount > 0) {
@@ -2522,30 +2529,20 @@ export async function handleGetSuratJalanData(
             // Legacy order-level fallback (e.g. 1-pcs orders with ProductionQC row but empty stageProgress.qc)
             const anyDesainOk = !!(ord.desainSent || desainMap[ord.id] || unitDesainOkCount > 0);
             const anySublimOk = sublimOrderDone || itemSubCount > 0 || nsSub > 0;
-            qcReadyTotal = anyDesainOk && anySublimOk && orderQcJml > 0 ? orderQcJml : 0;
-            let rem = qcReadyTotal;
-            for (const d of itemUnitDetails) {
-              const take = Math.min(d.qty, rem);
-              itemReadyAllocated.push(take);
-              rem -= take;
-            }
+            const legacyTotal = anyDesainOk && anySublimOk && orderQcJml > 0 ? orderQcJml : 0;
+            qcReadyTotal = allocateLegacyNonReady(legacyTotal);
           }
         } else {
           const anySublimOk = sublimOrderDone || itemSubCount > 0 || nsSub > 0;
           const offlineQcCount = Math.min(ord.totalPcs, Math.max(orderQcJml, unitQcCount, nsQc));
-          qcReadyTotal = anySublimOk && offlineQcCount > 0 ? offlineQcCount : 0;
+          const legacyOfflineTotal = anySublimOk && offlineQcCount > 0 ? offlineQcCount : 0;
           if (unitQcCount > 0 && unitQcCount >= offlineQcCount) {
             for (const d of itemUnitDetails) {
-              const cnt = itemUnitDetails.length > 0 ? d.readyUnits : 0;
-              itemReadyAllocated.push(cnt);
+              itemReadyAllocated.push(d.readyUnits);
             }
+            qcReadyTotal = itemReadyAllocated.reduce((s, n) => s + n, 0);
           } else {
-            let rem = qcReadyTotal;
-            for (const d of itemUnitDetails) {
-              const take = Math.min(d.qty, rem);
-              itemReadyAllocated.push(take);
-              rem -= take;
-            }
+            qcReadyTotal = allocateLegacyNonReady(legacyOfflineTotal);
           }
         }
 
@@ -2604,6 +2601,8 @@ export async function handleGetSuratJalanData(
             });
           }
 
+          const nonReadyItems = oItems.filter((_, oIdx) => !itemUnitDetails[oIdx]?.isReadyItem);
+          const prodSpec = specLines[0] || nonReadyItems[0] || firstSpec;
           readyOrders.push({
             orderId: ord.id,
             nomorOrder: ord.nomorOrder,
@@ -2611,13 +2610,13 @@ export async function handleGetSuratJalanData(
             tanggalOrder: ord.tanggalOrder,
             deadline: ord.deadline || '-',
             namaPelanggan: ord.namaPelanggan,
-            totalPcs: ord.totalPcs,
+            totalPcs: nonReadyItems.length > 0 ? nonReadyItems.reduce((s, x) => s + (x.totalPcs || 1), 0) : ord.totalPcs,
             qcReadyTotal,
             sudahKirim,
             sisaSiapKirim,
-            defaultModel: firstSpec.namaModel || 'Jersey V-Neck Pendek',
-            defaultLengan: firstSpec.lengan || 'Lengan Pendek',
-            items: oItems,
+            defaultModel: prodSpec.namaModel || 'Jersey V-Neck Pendek',
+            defaultLengan: prodSpec.lengan || 'Lengan Pendek',
+            items: nonReadyItems.length > 0 ? nonReadyItems : oItems,
             specLines,
           });
         }
