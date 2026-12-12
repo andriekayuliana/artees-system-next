@@ -1993,9 +1993,11 @@ async function ensurePricelistSeeds() {
     ['PRC-007', 'Semua Model', 'Semua Bahan', 'XXL (Dewasa)', 10000],
     ['PRC-008', 'Semua Model', 'Semua Bahan', '3XL (Dewasa)', 15000],
     ['PRC-009', 'Semua Model', 'Semua Bahan', '4XL (Dewasa)', 20000],
-    ['PRC-010', 'Semua Model', 'Semua Bahan', 'Anak (2-4 Thn)', -15000],
-    ['PRC-011', 'Semua Model', 'Semua Bahan', 'Anak (5-7 Thn)', -15000],
-    ['PRC-012', 'Semua Model', 'Semua Bahan', 'Anak (8-12 Thn)', -10000],
+    ['PRC-010', 'Semua Model', 'Semua Bahan', 'Anak (2-4 Thn)', -20000],
+    ['PRC-011', 'Semua Model', 'Semua Bahan', 'L Anak (5-6 Thn)', -20000],
+    ['PRC-012', 'Semua Model', 'Semua Bahan', 'XL Anak (7-8 Thn)', -15000],
+    ['PRC-013', 'Semua Model', 'Semua Bahan', '2XL Anak (9-10 Thn)', -10000],
+    ['PRC-014', 'Semua Model', 'Semua Bahan', '3XL Anak (11-12 Thn)', 0],
   ] as const;
   await prisma.pricelistRule.createMany({
     data: seeds.map(([id, namaModel, bahan, ukuran, harga]) => ({

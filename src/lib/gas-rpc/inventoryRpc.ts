@@ -1878,7 +1878,13 @@ export async function handleSaveReadyJerseyBatch(payload: any, token?: string | 
   for (let idx = 0; idx < cleanVariants.length; idx++) {
     const v = cleanVariants[idx];
     const itemId = `RDY-${compact}-${batchTag}${idx}`;
-    const sizeSlug = v.ukuran.split(' ')[0].replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6) || `V${idx + 1}`;
+    const ukUp = v.ukuran.toUpperCase();
+    const sizeSlugRaw = ukUp.includes('ANAK')
+      ? (ukUp.startsWith('ANAK')
+          ? `ANAK${(ukUp.match(/\d+/) || [''])[0]}`
+          : `${ukUp.split(' ')[0].replace(/[^A-Z0-9]/g, '')}ANAK`)
+      : ukUp.split(' ')[0].replace(/[^A-Z0-9]/g, '');
+    const sizeSlug = sizeSlugRaw.slice(0, 8) || `V${idx + 1}`;
     const autoKode = kodePrefix ? `${kodePrefix}-${sizeSlug}` : `RDY-${batchTag}-${sizeSlug}`;
     const kode = v.kodeBarang || autoKode;
     let fotoDepanUrl = '';

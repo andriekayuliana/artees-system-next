@@ -6448,7 +6448,7 @@ var JSTOCK_DEFAULT_RESELLERS = ['RISEON', 'ARTEES', 'ARTEES STUDIO', 'ARC SPORT'
 var JSTOCK_SIZE_OPTIONS = [
   'XS (Dewasa)', 'S (Dewasa)', 'M (Dewasa)', 'L (Dewasa)', 'XL (Dewasa)',
   'XXL (Dewasa)', '3XL (Dewasa)', '4XL (Dewasa)', '5XL (Dewasa)',
-  'Anak (2-4 Thn)', 'Anak (5-7 Thn)', 'Anak (8-12 Thn)'
+  'Anak (2-4 Thn)', 'L Anak (5-6 Thn)', 'XL Anak (7-8 Thn)', '2XL Anak (9-10 Thn)', '3XL Anak (11-12 Thn)'
 ];
 
 function isOwnJStockBrand_(reseller) {
@@ -6762,15 +6762,19 @@ var JSTOCK_SIZE_RANK_ = {
   '4XL (DEWASA)': 8,
   '5XL (DEWASA)': 9,
   'ANAK (2-4 THN)': 10,
-  'ANAK (5-7 THN)': 11,
-  'ANAK (8-12 THN)': 12,
+  'L ANAK (5-6 THN)': 11,
+  'XL ANAK (7-8 THN)': 12,
+  '2XL ANAK (9-10 THN)': 13,
+  '3XL ANAK (11-12 THN)': 14,
+  'ANAK (5-7 THN)': 15,
+  'ANAK (8-12 THN)': 16,
   'SEMUA / CAMPUR': 99
 };
 
 function getJStockBaseKode_(it) {
   var raw = String((it && it.kodeBarang) || '').trim().toUpperCase();
   if (!raw) return String((it && it.barangId) || '').toUpperCase();
-  var stripped = raw.replace(/-(XS|S|M|L|XL|XXL|3XL|4XL|5XL|ANAK[0-9A-Z]*)$/i, '');
+  var stripped = raw.replace(/-(XS|S|M|L|XL|XXL|3XL|4XL|5XL|[0-9A-Z]*ANAK[0-9A-Z]*)$/i, '');
   return stripped || raw;
 }
 
@@ -7357,7 +7361,7 @@ function jstockApplyBatchPreset_(preset) {
   var picks = {
     s_xl: ['S (Dewasa)', 'M (Dewasa)', 'L (Dewasa)', 'XL (Dewasa)'],
     s_xxl: ['S (Dewasa)', 'M (Dewasa)', 'L (Dewasa)', 'XL (Dewasa)', 'XXL (Dewasa)'],
-    anak: ['Anak (2-4 Thn)', 'Anak (5-7 Thn)', 'Anak (8-12 Thn)'],
+    anak: ['Anak (2-4 Thn)', 'L Anak (5-6 Thn)', 'XL Anak (7-8 Thn)', '2XL Anak (9-10 Thn)', '3XL Anak (11-12 Thn)'],
     none: []
   };
   var target = picks[preset] || [];
@@ -13000,6 +13004,23 @@ function quickAddMasterModel(itemIdx) {
   });
 }
 
+function buildOrderAnakSizeOptionsHtml_(curUk) {
+  var opts = [
+    'Anak (2-4 Thn)',
+    'L Anak (5-6 Thn)',
+    'XL Anak (7-8 Thn)',
+    '2XL Anak (9-10 Thn)',
+    '3XL Anak (11-12 Thn)'
+  ];
+  var html = opts.map(function(sz) {
+    return '<option value="' + sz + '"' + (curUk === sz ? ' selected' : '') + '>' + sz + '</option>';
+  }).join('');
+  if (curUk && String(curUk).toLowerCase().indexOf('anak') !== -1 && opts.indexOf(curUk) === -1) {
+    html += '<option value="' + escExcelHtml_(curUk) + '" selected>' + escExcelHtml_(curUk) + '</option>';
+  }
+  return html;
+}
+
 function renderOrderItemsList() {
   var box = document.getElementById('orderItemsContainer');
   if (!box) return;
@@ -13067,9 +13088,7 @@ function renderOrderItemsList() {
                       '<option value="3XL (Dewasa)"' + (it.ukuran === '3XL (Dewasa)' ? ' selected' : '') + '>3XL (Dewasa)</option>' +
                       '<option value="4XL (Dewasa)"' + (it.ukuran === '4XL (Dewasa)' ? ' selected' : '') + '>4XL (Dewasa)</option>' +
                       '<option value="5XL (Dewasa)"' + (it.ukuran === '5XL (Dewasa)' ? ' selected' : '') + '>5XL (Dewasa)</option>' +
-                      '<option value="Anak (2-4 Thn)"' + (it.ukuran === 'Anak (2-4 Thn)' ? ' selected' : '') + '>Anak (2-4 Thn)</option>' +
-                      '<option value="Anak (5-7 Thn)"' + (it.ukuran === 'Anak (5-7 Thn)' ? ' selected' : '') + '>Anak (5-7 Thn)</option>' +
-                      '<option value="Anak (8-12 Thn)"' + (it.ukuran === 'Anak (8-12 Thn)' ? ' selected' : '') + '>Anak (8-12 Thn)</option>' +
+                      buildOrderAnakSizeOptionsHtml_(it.ukuran) +
                       '<option value="Custom (LD/Pjg)"' + (it.ukuran === 'Custom (LD/Pjg)' ? ' selected' : '') + '>Custom (LD/Pjg)</option>' +
                     '</select>' +
                     (isStdSize ?
@@ -13130,9 +13149,7 @@ function renderOrderItemsList() {
                     '<option value="3XL (Dewasa)"' + (it.ukuran === '3XL (Dewasa)' ? ' selected' : '') + '>3XL (Dewasa)</option>' +
                     '<option value="4XL (Dewasa)"' + (it.ukuran === '4XL (Dewasa)' ? ' selected' : '') + '>4XL (Dewasa)</option>' +
                     '<option value="5XL (Dewasa)"' + (it.ukuran === '5XL (Dewasa)' ? ' selected' : '') + '>5XL (Dewasa)</option>' +
-                    '<option value="Anak (2-4 Thn)"' + (it.ukuran === 'Anak (2-4 Thn)' ? ' selected' : '') + '>Anak (2-4 Thn)</option>' +
-                    '<option value="Anak (5-7 Thn)"' + (it.ukuran === 'Anak (5-7 Thn)' ? ' selected' : '') + '>Anak (5-7 Thn)</option>' +
-                    '<option value="Anak (8-12 Thn)"' + (it.ukuran === 'Anak (8-12 Thn)' ? ' selected' : '') + '>Anak (8-12 Thn)</option>' +
+                    buildOrderAnakSizeOptionsHtml_(it.ukuran) +
                     '<option value="Custom (LD/Pjg)"' + (it.ukuran === 'Custom (LD/Pjg)' ? ' selected' : '') + '>Custom (LD/Pjg)</option>' +
                   '</select>' +
                   (isStdSize ?
@@ -20743,8 +20760,10 @@ function buildPricelistBodyHtml(isPageMode) {
                 '<option value="4XL (Dewasa)">4XL (Dewasa)</option>' +
                 '<option value="5XL (Dewasa)">5XL (Dewasa)</option>' +
                 '<option value="Anak (2-4 Thn)">Anak (2-4 Thn)</option>' +
-                '<option value="Anak (5-7 Thn)">Anak (5-7 Thn)</option>' +
-                '<option value="Anak (8-12 Thn)">Anak (8-12 Thn)</option>' +
+                '<option value="L Anak (5-6 Thn)">L Anak (5-6 Thn)</option>' +
+                '<option value="XL Anak (7-8 Thn)">XL Anak (7-8 Thn)</option>' +
+                '<option value="2XL Anak (9-10 Thn)">2XL Anak (9-10 Thn)</option>' +
+                '<option value="3XL Anak (11-12 Thn)">3XL Anak (11-12 Thn)</option>' +
                 '<option value="Custom (LD/Pjg)">Custom (LD/Pjg)</option>' +
               '</select>' +
             '</div>' +
@@ -21049,7 +21068,20 @@ function editPricelistBox3(priceId) {
   var r = (window.cachedPricelistRules || []).find(function(x) { return x.priceId === priceId; });
   if (!r) return;
   document.getElementById('prcSizeEditId').value = r.priceId;
-  document.getElementById('prcSizeName').value = r.ukuran;
+  var sel = document.getElementById('prcSizeName');
+  if (sel && r.ukuran) {
+    var hasOpt = false;
+    for (var i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].value === r.ukuran) { hasOpt = true; break; }
+    }
+    if (!hasOpt) {
+      var opt = document.createElement('option');
+      opt.value = r.ukuran;
+      opt.text = r.ukuran;
+      sel.appendChild(opt);
+    }
+    sel.value = r.ukuran;
+  }
   document.getElementById('prcSizePrice').value = r.hargaJual;
 }
 function handleSavePricelistBox3(e) {
@@ -21439,13 +21471,13 @@ function computeMakloonJobsheetSizeMatrix_(items) {
 
   function mapSizeBucket(raw) {
     var s = String(raw || '').toUpperCase();
+    if (s.indexOf('ANAK') !== -1) return 'ANAK';
     if (s.indexOf('5XL') !== -1) return '5XL';
     if (s.indexOf('4XL') !== -1) return '4XL';
     if (s.indexOf('3XL') !== -1) return '3XL';
     if (s.indexOf('XXL') !== -1 || s.indexOf('2XL') !== -1) return 'XXL';
     if (s.indexOf('XL') !== -1) return 'XL';
     if (s.indexOf('XS') !== -1) return 'XS';
-    if (s.indexOf('ANAK') !== -1) return 'ANAK';
     if (s.indexOf('CUSTOM') !== -1) return 'CUSTOM';
     if (/\bS\b/.test(s) || s.indexOf('S (') === 0) return 'S';
     if (/\bM\b/.test(s) || s.indexOf('M (') === 0) return 'M';
@@ -21944,13 +21976,13 @@ function openOrderJobsheetPDF(orderId) {
 
     function mapSizeBucket(raw) {
       var s = String(raw || '').toUpperCase();
+      if (s.indexOf('ANAK') !== -1) return 'ANAK';
       if (s.indexOf('5XL') !== -1) return '5XL';
       if (s.indexOf('4XL') !== -1) return '4XL';
       if (s.indexOf('3XL') !== -1) return '3XL';
       if (s.indexOf('XXL') !== -1 || s.indexOf('2XL') !== -1) return 'XXL';
       if (s.indexOf('XL') !== -1) return 'XL';
       if (s.indexOf('XS') !== -1) return 'XS';
-      if (s.indexOf('ANAK') !== -1) return 'ANAK';
       if (s.indexOf('CUSTOM') !== -1) return 'CUSTOM';
       if (/\bS\b/.test(s) || s.indexOf('S (') === 0) return 'S';
       if (/\bM\b/.test(s) || s.indexOf('M (') === 0) return 'M';
