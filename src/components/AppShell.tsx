@@ -20,6 +20,7 @@ const MENU_ITEMS = [
   { href: '/surat-jalan', label: 'Surat Jalan', icon: Truck, roles: ['OWNER', 'ADMIN', 'QC', 'PACKING'] },
   { href: '/cutting', label: 'Cutting Bahan', icon: Scissors, roles: ['OWNER', 'ADMIN', 'CUTTING'] },
   { href: '/inventory', label: 'Inventory & PO', icon: Package, roles: ['OWNER', 'ADMIN'] },
+  { href: '/jersey-stock', label: 'Stok Jersey Ready', icon: ShoppingBag, roles: ['OWNER', 'ADMIN'] },
   { href: '/finance', label: 'Keuangan', icon: Wallet, roles: ['OWNER', 'ADMIN'] },
   { href: '/invoices', label: 'Pusat Invoice', icon: Receipt, roles: ['OWNER', 'ADMIN'] },
   { href: '/reject', label: 'Laporan Reject', icon: AlertTriangle, roles: ['OWNER', 'ADMIN', 'SUBLIM', 'CUTTING', 'QC', 'PACKING'] },

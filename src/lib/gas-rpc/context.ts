@@ -230,7 +230,7 @@ export function findPrivateShopByKeyOrUsername(keyOrUser?: string | null): Priva
 }
 
 export function canEditInventoryMutasiRole(role?: string): boolean {
-  return isOwnerRole(role) || isKepalaProduksiRole(role);
+  return isOwnerOrAdminRole(role) || isKepalaProduksiRole(role);
 }
 
 export function formatWibDateTime(d = new Date()): string {

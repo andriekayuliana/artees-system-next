@@ -565,11 +565,11 @@ function filterNavByRole(role) {
   var initialTab = 'dashboard';
 
   if (isOwner) {
-    allowedTabs = ['dashboard', 'productionDashboard', 'dailyChecklist', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing', 'finance', 'invoices', 'hpp', 'roasCalculator', 'aiConsultant', 'hrd', 'rejectReport', 'report', 'activityLog', 'settings'];
+    allowedTabs = ['dashboard', 'productionDashboard', 'dailyChecklist', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'jerseyStock', 'purchasing', 'finance', 'invoices', 'hpp', 'roasCalculator', 'aiConsultant', 'hrd', 'rejectReport', 'report', 'activityLog', 'settings'];
     initialTab = 'dashboard';
   } else if (isAdmin) {
-    // Admin Operasional & Finance: Fokus Order, Customer, Stok & Inventaris (ATK/front-end), Purchasing & PO (lengkap dengan harga), Keuangan, Invoice, HRD & Cutting (tanpa HPP Rahasia)
-    allowedTabs = ['dashboard', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing', 'finance', 'invoices', 'hrd', 'rejectReport', 'report', 'activityLog'];
+    // Admin Operasional & Finance: Fokus Order, Customer, Stok & Inventaris, Stok Jersey Ready, Purchasing & PO, Keuangan, Invoice, HRD & Cutting (tanpa HPP Rahasia)
+    allowedTabs = ['dashboard', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'jerseyStock', 'purchasing', 'finance', 'invoices', 'hrd', 'rejectReport', 'report', 'activityLog'];
     initialTab = 'dashboard';
   } else if (isKepalaProduksi) {
     // Kepala Produksi: Dashboard Produksi, Checklist Harian SOP, Order (tanpa harga), Lembar Kerja Full, SJ Fisik, Cutting, Stok & PO Restock (tanpa harga), Reject & Log Produksi
@@ -610,7 +610,7 @@ function filterNavByRole(role) {
     if (allowedTabs.indexOf(tab) !== -1) {
       item.style.display = 'flex';
       if (['dashboard', 'orderOnline', 'orderOffline', 'orderMakloon', 'customers', 'pricelist'].indexOf(tab) !== -1) visibleBySection.secMenuUtama++;
-      if (['productionDashboard', 'dailyChecklist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'purchasing'].indexOf(tab) !== -1) visibleBySection.secProduksi++;
+      if (['productionDashboard', 'dailyChecklist', 'worksheet', 'suratJalan', 'cutting', 'inventory', 'jerseyStock', 'purchasing'].indexOf(tab) !== -1) visibleBySection.secProduksi++;
       if (['finance', 'invoices', 'hpp', 'roasCalculator', 'aiConsultant', 'hrd'].indexOf(tab) !== -1) visibleBySection.secKeuangan++;
       if (['rejectReport', 'report', 'activityLog', 'settings'].indexOf(tab) !== -1) visibleBySection.secLaporan++;
     } else {
@@ -654,7 +654,7 @@ function getStagePermissions() {
     isKepalaProduksi: isKepalaProduksi,
     canSeeFinance: isAdminOrOwner,
     canManageReject: isProdSupervisor,
-    canEditInventoryMutasi: isOwner || isKepalaProduksi,
+    canEditInventoryMutasi: isAdminOrOwner || isKepalaProduksi,
     canDesain: isStageSupervisor || r === 'SUBLIM' || r === 'OPERATOR_SUBLIM',
     canCutting: isStageSupervisor || r === 'CUTTING' || r === 'OPERATOR_CUTTING',
     canSublim: isStageSupervisor || r === 'SUBLIM' || r === 'OPERATOR_SUBLIM',
@@ -679,6 +679,7 @@ var TAB_ROUTE_MAP = {
   suratJalan: '/surat-jalan',
   cutting: '/cutting',
   inventory: '/inventory',
+  jerseyStock: '/jersey-stock',
   purchasing: '/purchasing',
   finance: '/finance',
   invoices: '/invoices',
@@ -784,7 +785,8 @@ function switchTab(tabId, opts) {
     'worksheet': '',
     'suratJalan': 'Surat Jalan Konveksi & Invoice Jahit',
     'cutting': 'Cutting Bahan & Stok Kain (Kg)',
-    'inventory': 'Manajemen Persediaan & Bahan Baku',
+    'inventory': 'Stok Bahan Baku & Inventaris Produksi',
+    'jerseyStock': 'Stok Jersey Ready & Katalog Reseller',
     'purchasing': 'Purchasing & Pembelian Supplier',
     'finance': 'Keuangan, Arus Kas & Piutang',
     'invoices': 'Pusat Invoice & Tagihan Terpadu',
@@ -856,6 +858,9 @@ function renderActiveView(tabId) {
       break;
     case 'inventory':
       loadInventoryView(container);
+      break;
+    case 'jerseyStock':
+      loadJerseyStockView(container);
       break;
     case 'purchasing':
       loadPurchasingView(container);
@@ -6358,7 +6363,7 @@ function loadInventoryView(container, silent) {
   if (!container) return Promise.resolve();
   var st = window.invFilterState || { kategori: 'all', status: 'all', search: '' };
   var canSeeInvFin = getStagePermissions().canSeeFinance;
-  if (!canSeeInvFin) window.invSubTab = 'master';
+  window.invSubTab = 'master';
   var isSilent = !!(silent && document.getElementById('inventoryFullBox'));
 
   if (!isSilent) {
@@ -6366,10 +6371,11 @@ function loadInventoryView(container, silent) {
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="flex-wrap:wrap;gap:12px;">' +
         '<div>' +
-          '<h3 style="margin:0;">Master Persediaan &amp; Gudang Bahan</h3>' +
-          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">' + (canSeeInvFin ? 'Pantau total nilai aset gudang, komposisi kategori, status stok aman/kritis, dan riwayat mutasi barang.' : 'Pantau stok fisik gudang, status stok aman/kritis, barang menipis, dan riwayat mutasi keluar-masuk.') + '</p>' +
+          '<h3 style="margin:0;">Master Persediaan &amp; Bahan Baku Produksi</h3>' +
+          '<p style="margin:4px 0 0;font-size:12px;color:var(--text-muted);">' + (canSeeInvFin ? 'Fokus pada stok kain, kertas sublim, tinta, aksesoris, nilai aset bahan baku, dan riwayat mutasi gudang.' : 'Pantau stok fisik gudang bahan baku, status stok aman/kritis, barang menipis, dan riwayat mutasi keluar-masuk.') + '</p>' +
         '</div>' +
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
+          (canSeeInvFin ? '<button type="button" class="btn btn-secondary" style="border-color:#99f6e4;background:#f0fdfa;color:#0f766e;" onclick="switchTab(\'jerseyStock\')">👕 Buka Menu Stok Jersey</button>' : '') +
           '<select id="invKategoriFilter" class="select-control" onchange="onInvFilterChange(\'kategori\', this.value)" style="min-width:145px;">' +
             '<option value="all">Semua Kategori</option>' +
           '</select>' +
@@ -6378,7 +6384,7 @@ function loadInventoryView(container, silent) {
             '<option value="low"' + (st.status === 'low' ? ' selected' : '') + '>Menipis / Kritis</option>' +
             '<option value="Aman"' + (st.status === 'Aman' ? ' selected' : '') + '>Stok Aman</option>' +
           '</select>' +
-          '<input type="text" class="input-control" placeholder="Cari kode / nama barang..." value="' + (st.search || '').replace(/"/g, '&quot;') + '" oninput="onInvFilterChange(\'search\', this.value)" style="width:185px;">' +
+          '<input type="text" class="input-control" placeholder="Cari kode / nama bahan..." value="' + (st.search || '').replace(/"/g, '&quot;') + '" oninput="onInvFilterChange(\'search\', this.value)" style="width:185px;">' +
           '<button class="btn btn-primary" onclick="openInventoryModal()">' +
             '<svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Tambah Barang / Kain' +
           '</button>' +
@@ -6391,23 +6397,18 @@ function loadInventoryView(container, silent) {
     '<div id="invChartsGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px;"></div>' +
     '<div class="content-card" style="margin-bottom:16px;">' +
       '<div class="card-header" style="padding-bottom:12px;flex-wrap:wrap;gap:8px;">' +
-        '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
-          '<button id="invSubBtnMaster" class="btn btn-sm btn-primary" onclick="switchInvSubTab(\'master\')">📦 Master Bahan Baku</button>' +
-          '<button id="invSubBtnReady" class="btn btn-sm btn-secondary" onclick="switchInvSubTab(\'ready\')">👕 Stok Jersey Ready</button>' +
-          (canSeeInvFin ? '<button id="invSubBtnRetur" class="btn btn-sm btn-secondary" onclick="switchInvSubTab(\'retur\')">↩️ Stok Barang Jadi (Ex-Retur)</button>' : '') +
+        '<div style="display:flex;gap:8px;align-items:center;">' +
+          '<h4 style="margin:0;font-size:14px;">📦 Master Bahan Baku (Kain, Tinta, Kertas, Aksesoris)</h4>' +
         '</div>' +
-        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
-          '<span id="invTableCountInfo" style="font-size:11px;color:var(--text-muted);"></span>' +
-          (canSeeInvFin ? '<button id="btnAddReadyJerseyTop" class="btn btn-primary btn-sm" style="display:none;background:#0f766e;border-color:#0f766e;" onclick="openReadyJerseyModal()">+ Tambah Stok Jersey Ready</button>' : '') +
-        '</div>' +
+        '<span id="invTableCountInfo" style="font-size:11px;color:var(--text-muted);"></span>' +
       '</div>' +
       '<div class="table-responsive" id="inventoryFullBox">' +
-        '<p style="padding: 24px; color: var(--text-muted);">Memuat inventaris gudang...</p>' +
+        '<p style="padding: 24px; color: var(--text-muted);">Memuat inventaris bahan baku...</p>' +
       '</div>' +
     '</div>' +
     '<div class="content-card">' +
       '<div class="card-header" style="padding-bottom:12px;">' +
-        '<h4 style="margin:0;font-size:14px;">🔄 Riwayat Mutasi Gudang Terbaru (Masuk &amp; Keluar)</h4>' +
+        '<h4 style="margin:0;font-size:14px;">🔄 Riwayat Mutasi Bahan Baku Terbaru (Masuk &amp; Keluar)</h4>' +
         '<span id="invMutasiCountInfo" style="font-size:11px;color:var(--text-muted);"></span>' +
       '</div>' +
       '<div class="table-responsive" id="inventoryMutasiBox">' +
@@ -6416,29 +6417,10 @@ function loadInventoryView(container, silent) {
     '</div>';
   }
 
-  return Promise.all([
-    callBackend('apiGetInventoryDashboard', {}),
-    canSeeInvFin ? callBackend('apiGetReturStock', '') : Promise.resolve({ kpi: {}, items: [] }),
-    callBackend('apiGetReadyJerseyStock', {})
-  ]).then(function(results) {
-    var res = results[0];
-    var retRes = results[1] || { kpi: {}, items: [] };
-    var readyRes = results[2] || { kpi: {}, items: [], mutasiHistory: [] };
+  return callBackend('apiGetInventoryDashboard', {}).then(function(res) {
     if (!res) return;
     window.cachedInventoryDashboard = res;
     window.cachedInventoryList = res.items || [];
-    window.cachedReturStockData = retRes;
-    window.cachedReadyJerseyData = readyRes;
-    window.cachedReadyJerseyList = readyRes.items || [];
-
-    var retBtn = document.getElementById('invSubBtnRetur');
-    if (retBtn && retRes.kpi) {
-      retBtn.innerHTML = '↩️ Stok Barang Jadi (Ex-Retur: ' + (retRes.kpi.siapJualPcs || 0) + ' Pcs)';
-    }
-    var rdyBtn = document.getElementById('invSubBtnReady');
-    if (rdyBtn && readyRes.kpi) {
-      rdyBtn.innerHTML = '👕 Stok Jersey Ready (' + (readyRes.kpi.totalPcsReady || 0) + ' Pcs)';
-    }
 
     var katSel = document.getElementById('invKategoriFilter');
     if (katSel) {
@@ -6449,119 +6431,779 @@ function loadInventoryView(container, silent) {
     }
 
     renderInventoryKPIAndCharts(res);
-    if (window.invSubTab === 'retur') renderReturStockTable();
-    else if (window.invSubTab === 'ready') renderReadyJerseyTable();
-    else renderInventoryTablesFromCache();
+    renderInventoryTablesFromCache();
   });
 }
 
-function switchInvSubTab(tab) {
-  window.invSubTab = tab || 'master';
-  var b1 = document.getElementById('invSubBtnMaster');
-  var bReady = document.getElementById('invSubBtnReady');
-  var b2 = document.getElementById('invSubBtnRetur');
-  var addRdyBtn = document.getElementById('btnAddReadyJerseyTop');
-  if (b1) b1.className = 'btn btn-sm ' + (window.invSubTab === 'master' ? 'btn-primary' : 'btn-secondary');
-  if (bReady) bReady.className = 'btn btn-sm ' + (window.invSubTab === 'ready' ? 'btn-primary' : 'btn-secondary');
-  if (b2) b2.className = 'btn btn-sm ' + (window.invSubTab === 'retur' ? 'btn-primary' : 'btn-secondary');
-  if (addRdyBtn) addRdyBtn.style.display = (window.invSubTab === 'ready') ? 'inline-flex' : 'none';
-  if (window.invSubTab === 'retur') renderReturStockTable();
-  else if (window.invSubTab === 'ready') renderReadyJerseyTable();
-  else renderInventoryTablesFromCache();
+function switchInvSubTab() {
+  window.invSubTab = 'master';
+  renderInventoryTablesFromCache();
 }
 
-function renderReadyJerseyTable() {
-  var box = document.getElementById('inventoryFullBox');
-  var countInfo = document.getElementById('invTableCountInfo');
-  var mutBox = document.getElementById('inventoryMutasiBox');
-  var mutCount = document.getElementById('invMutasiCountInfo');
-  var data = window.cachedReadyJerseyData || { kpi: {}, items: [], mutasiHistory: [] };
+// ============================================================================
+// MENU KHUSUS: STOK JERSEY READY & MULTI-RESELLER (/jersey-stock)
+// ============================================================================
+var JSTOCK_DEFAULT_RESELLERS = ['ARC SPORT', 'PIKNOWPIS', 'LOERUNK', 'RISEON', 'ARTEES'];
+var JSTOCK_SIZE_OPTIONS = [
+  'XS (Dewasa)', 'S (Dewasa)', 'M (Dewasa)', 'L (Dewasa)', 'XL (Dewasa)',
+  'XXL (Dewasa)', '3XL (Dewasa)', '4XL (Dewasa)', '5XL (Dewasa)',
+  'Anak (2-4 Thn)', 'Anak (5-7 Thn)', 'Anak (8-12 Thn)'
+];
+
+window.jerseyStockState = window.jerseyStockState || {
+  subTab: 'ready',
+  viewMode: 'catalog',
+  reseller: 'all',
+  model: 'all',
+  sizeGroup: 'all',
+  status: 'all',
+  search: '',
+  mutasiSearch: '',
+  mutasiArah: 'all',
+  mutasiPage: 1,
+  mutasiPageSize: 20
+};
+
+function getJStockResellerTheme_(reseller) {
+  var key = String(reseller || 'ARTEES').trim().toUpperCase();
+  if (key.indexOf('ARC') !== -1) return { label: 'ARC SPORT', bg: '#d1fae5', fg: '#065f46', bd: '#6ee7b7' };
+  if (key.indexOf('PIKNOW') !== -1) return { label: 'PIKNOWPIS', bg: '#e0e7ff', fg: '#3730a3', bd: '#a5b4fc' };
+  if (key.indexOf('LOERUNK') !== -1) return { label: 'LOERUNK', bg: '#ffedd5', fg: '#9a3412', bd: '#fdba74' };
+  if (key.indexOf('RISEON') !== -1) return { label: 'RISEON', bg: '#ffe4e6', fg: '#9f1239', bd: '#fda4af' };
+  if (key === 'ARTEES') return { label: 'ARTEES', bg: '#ccfbf1', fg: '#0f766e', bd: '#5eead4' };
+  return { label: key || 'LAINNYA', bg: '#e0f2fe', fg: '#075985', bd: '#7dd3fc' };
+}
+
+function detectJStockSizeGroup_(ukuran) {
+  var u = String(ukuran || '').trim().toUpperCase();
+  if (!u) return 'Lainnya';
+  if (u.indexOf('ANAK') !== -1) return 'Anak';
+  if (u.indexOf('XXL') !== -1 || u.indexOf('3XL') !== -1 || u.indexOf('4XL') !== -1 || u.indexOf('5XL') !== -1) return 'XXL+';
+  if (u.indexOf('XS') === 0) return 'XS';
+  if (u.indexOf('S ') === 0 || u === 'S') return 'S';
+  if (u.indexOf('M ') === 0 || u === 'M') return 'M';
+  if (u.indexOf('L ') === 0 || u === 'L') return 'L';
+  if (u.indexOf('XL') === 0) return 'XL';
+  return 'Lainnya';
+}
+
+function loadJerseyStockView(container, silent) {
+  if (!container) return Promise.resolve();
+  var perms = getStagePermissions();
+  if (!perms.canSeeFinance) {
+    container.innerHTML =
+      '<div class="content-card" style="padding:36px;text-align:center;">' +
+        '<h3 style="margin:0 0 8px;color:#dc2626;">Akses Terbatas</h3>' +
+        '<p style="margin:0;color:var(--text-muted);font-size:13px;">Menu Stok Jersey Ready hanya dapat diakses oleh role <strong>Owner</strong> dan <strong>Admin</strong>.</p>' +
+      '</div>';
+    return Promise.resolve();
+  }
+
+  var js = window.jerseyStockState;
+  var isSilent = !!(silent && document.getElementById('jstockRootShell'));
+
+  if (!isSilent) {
+    container.innerHTML =
+      '<div id="jstockRootShell">' +
+        '<div class="jstock-hero">' +
+          '<div class="jstock-hero-top">' +
+            '<div>' +
+              '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                '<span class="jstock-reseller-badge" style="background:#0f766e;color:#ffffff;">KHUSUS OWNER &amp; ADMIN</span>' +
+                '<span style="font-size:11.5px;font-weight:700;color:#0f766e;">Sinkron Otomatis ke Order Online &amp; Offline</span>' +
+              '</div>' +
+              '<h2 style="margin:6px 0 4px;font-size:20px;font-weight:800;color:#0f172a;">Gudang Stok Jersey Ready &amp; Katalog Reseller</h2>' +
+              '<p style="margin:0;font-size:12.5px;color:#475569;">Kelola stok siap kirim per brand reseller (<strong>ARC SPORT</strong>, <strong>PIKNOWPIS</strong>, <strong>LOERUNK</strong>, <strong>RISEON</strong>, <strong>ARTEES</strong>) lengkap dengan klik cepat <code>-1 / +1</code>, input multi-size sekaligus, dan katalog Ex-Retur.</p>' +
+            '</div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">' +
+              '<button type="button" class="btn btn-secondary" style="border-color:#0f766e;color:#0f766e;background:#ffffff;" onclick="openReadyJerseyModal()">+ Tambah 1 Varian</button>' +
+              '<button type="button" class="btn btn-primary" style="background:#0f766e;border-color:#0f766e;" onclick="openReadyJerseyBatchModal()">+ Input Stok Massal (Multi-Size)</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div id="jstockKpiGrid" class="jstock-kpi-grid">' +
+          '<div class="jstock-kpi-card"><div class="jstock-kpi-label">Memuat KPI...</div><div class="jstock-kpi-val">...</div></div>' +
+        '</div>' +
+        '<div class="content-card" style="margin-bottom:16px;">' +
+          '<div class="card-header" style="padding:14px 16px;flex-wrap:wrap;gap:10px;border-bottom:1px solid #e2e8f0;">' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">' +
+              '<button type="button" id="jstockSubBtnReady" class="btn btn-sm btn-primary" onclick="jstockSwitchSubTab_(\'ready\')">👕 Stok Jersey Ready</button>' +
+              '<button type="button" id="jstockSubBtnRetur" class="btn btn-sm btn-secondary" onclick="jstockSwitchSubTab_(\'retur\')">↩️ Barang Jadi Ex-Retur</button>' +
+            '</div>' +
+            '<div id="jstockViewModeGroup" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">' +
+              '<span id="jstockCountInfo" style="font-size:11.5px;color:var(--text-muted);margin-right:4px;"></span>' +
+              '<button type="button" id="jstockViewBtnCatalog" class="btn btn-sm ' + (js.viewMode === 'catalog' ? 'btn-primary' : 'btn-secondary') + '" onclick="jstockSetFilter_(\'viewMode\', \'catalog\')">Katalog Foto</button>' +
+              '<button type="button" id="jstockViewBtnTable" class="btn btn-sm ' + (js.viewMode === 'table' ? 'btn-primary' : 'btn-secondary') + '" onclick="jstockSetFilter_(\'viewMode\', \'table\')">Tabel Ringkas</button>' +
+            '</div>' +
+          '</div>' +
+          '<div id="jstockFilterBar" style="padding:12px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">' +
+            '<div id="jstockResellerPills" class="jstock-pill-bar"></div>' +
+            '<div class="jstock-filter-row">' +
+              '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;" id="jstockSizePills"></div>' +
+              '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex:1;justify-content:flex-end;">' +
+                '<div id="jstockStatusPills" style="display:flex;gap:4px;flex-wrap:wrap;"></div>' +
+                '<select id="jstockModelFilter" class="select-control" style="min-width:165px;max-width:220px;" onchange="jstockSetFilter_(\'model\', this.value)"><option value="all">Semua Model</option></select>' +
+                '<input type="text" id="jstockSearchInput" class="input-control" style="width:205px;" placeholder="Cari model / SKU / rak..." value="' + escExcelHtml_(js.search || '') + '" oninput="jstockSetFilter_(\'search\', this.value)">' +
+                '<button type="button" id="jstockResetFilterBtn" class="btn btn-secondary btn-sm" onclick="jstockResetFilters_()" style="display:none;">Reset</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div id="jstockMainBox" class="table-responsive">' +
+            '<p style="padding:28px;text-align:center;color:var(--text-muted);">Memuat katalog stok jersey...</p>' +
+          '</div>' +
+        '</div>' +
+        '<div id="jstockMutasiCard" class="content-card">' +
+          '<div class="card-header" style="padding:14px 16px;flex-wrap:wrap;gap:10px;">' +
+            '<div>' +
+              '<h4 style="margin:0;font-size:14.5px;">🔄 Riwayat Masuk / Keluar Stok Jersey Ready</h4>' +
+              '<span id="jstockMutasiCountInfo" style="font-size:11px;color:var(--text-muted);"></span>' +
+            '</div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">' +
+              '<select id="jstockMutasiArahFilter" class="select-control" onchange="jstockSetFilter_(\'mutasiArah\', this.value)">' +
+                '<option value="all"' + (js.mutasiArah === 'all' ? ' selected' : '') + '>Semua Arah</option>' +
+                '<option value="masuk"' + (js.mutasiArah === 'masuk' ? ' selected' : '') + '>Masuk (+)</option>' +
+                '<option value="keluar"' + (js.mutasiArah === 'keluar' ? ' selected' : '') + '>Keluar (-)</option>' +
+              '</select>' +
+              '<input type="text" id="jstockMutasiSearchInput" class="input-control" style="width:195px;" placeholder="Cari mutasi / order / resi..." value="' + escExcelHtml_(js.mutasiSearch || '') + '" oninput="jstockSetFilter_(\'mutasiSearch\', this.value)">' +
+            '</div>' +
+          '</div>' +
+          '<div class="table-responsive" id="jstockMutasiBox">' +
+            '<p style="padding:24px;text-align:center;color:var(--text-muted);">Memuat riwayat mutasi...</p>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  return Promise.all([
+    callBackend('apiGetReadyJerseyStock', {}),
+    callBackend('apiGetReturStock', '')
+  ]).then(function(results) {
+    var readyRes = results[0] || { kpi: {}, resellerBreakdown: [], items: [], mutasiHistory: [] };
+    var retRes = results[1] || { kpi: {}, items: [] };
+    window.cachedReadyJerseyData = readyRes;
+    window.cachedReadyJerseyList = readyRes.items || [];
+    window.cachedReturStockData = retRes;
+
+    renderJerseyStockKPI_();
+    if (window.jerseyStockState.subTab === 'retur') {
+      renderReturStockTable();
+    } else {
+      renderJerseyStockMainFromCache_();
+    }
+  });
+}
+
+function renderJerseyStockKPI_() {
+  var readyRes = window.cachedReadyJerseyData || { kpi: {}, resellerBreakdown: [], items: [] };
+  var retRes = window.cachedReturStockData || { kpi: {} };
+  var k = readyRes.kpi || {};
+  var rk = retRes.kpi || {};
+  var hidePrices = !!readyRes.hidePrices || !getStagePermissions().canSeeFinance;
+
+  var rdyBtn = document.getElementById('jstockSubBtnReady');
+  if (rdyBtn) rdyBtn.innerHTML = '👕 Stok Jersey Ready (' + (k.totalPcsReady || 0) + ' Pcs)';
+  var retBtn = document.getElementById('jstockSubBtnRetur');
+  if (retBtn) retBtn.innerHTML = '↩️ Barang Jadi Ex-Retur (' + (rk.siapJualPcs || 0) + ' Pcs)';
+
+  var kpiGrid = document.getElementById('jstockKpiGrid');
+  if (!kpiGrid) return;
+  kpiGrid.innerHTML =
+    '<div class="jstock-kpi-card">' +
+      '<div class="jstock-kpi-label">Total Stok Ready</div>' +
+      '<div class="jstock-kpi-val" style="color:#0f766e;">' + (k.totalPcsReady || 0) + ' <span style="font-size:13px;font-weight:700;">Pcs</span></div>' +
+      '<div class="jstock-kpi-sub">' + (k.totalVarian || 0) + ' varian SKU terdaftar</div>' +
+    '</div>' +
+    '<div class="jstock-kpi-card">' +
+      '<div class="jstock-kpi-label">Perlu Restock</div>' +
+      '<div class="jstock-kpi-val" style="color:' + ((k.lowStockCount || 0) > 0 ? '#b45309' : '#16a34a') + ';">' + (k.lowStockCount || 0) + ' <span style="font-size:13px;font-weight:700;">SKU</span></div>' +
+      '<div class="jstock-kpi-sub">Habis (0): <strong>' + (k.habisCount || 0) + '</strong> • Terjual: <strong>' + (k.totalTerjualPcs || 0) + ' Pcs</strong></div>' +
+    '</div>' +
+    (!hidePrices
+      ? '<div class="jstock-kpi-card">' +
+          '<div class="jstock-kpi-label">Nilai Modal (HPP)</div>' +
+          '<div class="jstock-kpi-val">Rp ' + (k.totalNilaiModal || 0).toLocaleString('id-ID') + '</div>' +
+          '<div class="jstock-kpi-sub">Aset stok siap jual di rak</div>' +
+        '</div>' +
+        '<div class="jstock-kpi-card">' +
+          '<div class="jstock-kpi-label">Potensi Omzet Jual</div>' +
+          '<div class="jstock-kpi-val" style="color:#2563eb;">Rp ' + (k.totalPotensiOmzet || 0).toLocaleString('id-ID') + '</div>' +
+          '<div class="jstock-kpi-sub">Estimasi harga jual katalog</div>' +
+        '</div>'
+      : '') +
+    '<div class="jstock-kpi-card">' +
+      '<div class="jstock-kpi-label">Ex-Retur Siap Jual</div>' +
+      '<div class="jstock-kpi-val" style="color:#7c3aed;">' + (rk.siapJualPcs || 0) + ' <span style="font-size:13px;font-weight:700;">Pcs</span></div>' +
+      '<div class="jstock-kpi-sub">Terjual ulang: <strong>' + (rk.terjualUlangPcs || 0) + ' Pcs</strong></div>' +
+    '</div>';
+}
+
+function jstockSwitchSubTab_(sub) {
+  window.jerseyStockState.subTab = sub === 'retur' ? 'retur' : 'ready';
+  if (window.jerseyStockState.subTab === 'retur') {
+    renderReturStockTable();
+  } else {
+    renderJerseyStockMainFromCache_();
+  }
+}
+
+function jstockSetFilter_(key, val) {
+  var js = window.jerseyStockState;
+  js[key] = val;
+  if (key === 'reseller') js.model = 'all';
+  if (key === 'mutasiSearch' || key === 'mutasiArah') js.mutasiPage = 1;
+  renderJerseyStockMainFromCache_();
+}
+
+function jstockResetFilters_() {
+  var js = window.jerseyStockState;
+  js.reseller = 'all';
+  js.model = 'all';
+  js.sizeGroup = 'all';
+  js.status = 'all';
+  js.search = '';
+  var sInp = document.getElementById('jstockSearchInput');
+  if (sInp) sInp.value = '';
+  renderJerseyStockMainFromCache_();
+}
+
+function renderJerseyStockFilterControls_(data) {
+  var js = window.jerseyStockState;
+  var items = data.items || [];
+  var rPillsBox = document.getElementById('jstockResellerPills');
+  var sPillsBox = document.getElementById('jstockSizePills');
+  var stPillsBox = document.getElementById('jstockStatusPills');
+  var mSel = document.getElementById('jstockModelFilter');
+  var resetBtn = document.getElementById('jstockResetFilterBtn');
+  var vCat = document.getElementById('jstockViewBtnCatalog');
+  var vTbl = document.getElementById('jstockViewBtnTable');
+
+  if (vCat) vCat.className = 'btn btn-sm ' + (js.viewMode === 'catalog' ? 'btn-primary' : 'btn-secondary');
+  if (vTbl) vTbl.className = 'btn btn-sm ' + (js.viewMode === 'table' ? 'btn-primary' : 'btn-secondary');
+
+  var totalPcsAll = items.reduce(function(acc, x) { return acc + (Number(x.stokPcs) || 0); }, 0);
+  var breakdown = data.resellerBreakdown || [];
+  if (rPillsBox) {
+    var html = '<button type="button" class="jstock-pill ' + (js.reseller === 'all' ? 'active' : '') + '" onclick="jstockSetFilter_(\'reseller\', \'all\')">' +
+      '<span>Semua Brand</span><span class="jstock-pill-count">' + totalPcsAll + ' Pcs</span>' +
+    '</button>';
+    breakdown.forEach(function(rb) {
+      var isAct = js.reseller === rb.reseller;
+      var safeR = String(rb.reseller || '').replace(/'/g, "\\'");
+      html += '<button type="button" class="jstock-pill ' + (isAct ? 'active' : '') + '" onclick="jstockSetFilter_(\'reseller\', \'' + safeR + '\')">' +
+        '<span>' + escExcelHtml_(rb.reseller) + '</span>' +
+        '<span class="jstock-pill-count">' + (rb.totalPcs || 0) + ' Pcs</span>' +
+      '</button>';
+    });
+    rPillsBox.innerHTML = html;
+  }
+
+  if (sPillsBox) {
+    var sizeChoices = [
+      { key: 'all', label: 'Semua Size' },
+      { key: 'XS', label: 'XS' },
+      { key: 'S', label: 'S' },
+      { key: 'M', label: 'M' },
+      { key: 'L', label: 'L' },
+      { key: 'XL', label: 'XL' },
+      { key: 'XXL+', label: 'XXL+' },
+      { key: 'Anak', label: 'Anak' }
+    ];
+    sPillsBox.innerHTML = sizeChoices.map(function(sz) {
+      return '<button type="button" class="jstock-size-chip ' + (js.sizeGroup === sz.key ? 'active' : '') + '" onclick="jstockSetFilter_(\'sizeGroup\', \'' + sz.key + '\')">' + sz.label + '</button>';
+    }).join('');
+  }
+
+  if (stPillsBox) {
+    var stChoices = [
+      { key: 'all', label: 'Semua' },
+      { key: 'Aman', label: 'Aman' },
+      { key: 'Menipis', label: 'Menipis' },
+      { key: 'Habis', label: 'Habis' }
+    ];
+    stPillsBox.innerHTML = stChoices.map(function(sc) {
+      return '<button type="button" class="jstock-size-chip ' + (js.status === sc.key ? 'active' : '') + '" onclick="jstockSetFilter_(\'status\', \'' + sc.key + '\')">' + sc.label + '</button>';
+    }).join('');
+  }
+
+  if (mSel) {
+    var pool = js.reseller === 'all' ? items : items.filter(function(it) { return it.reseller === js.reseller; });
+    var modelSet = {};
+    pool.forEach(function(it) {
+      if (it.namaModel) modelSet[it.namaModel] = (modelSet[it.namaModel] || 0) + (Number(it.stokPcs) || 0);
+    });
+    var models = Object.keys(modelSet).sort();
+    mSel.innerHTML = '<option value="all">Semua Model (' + models.length + ')</option>' + models.map(function(m) {
+      return '<option value="' + escExcelHtml_(m) + '"' + (js.model === m ? ' selected' : '') + '>' + escExcelHtml_(m) + ' (' + modelSet[m] + ' Pcs)</option>';
+    }).join('');
+  }
+
+  if (resetBtn) {
+    var hasFilter = js.reseller !== 'all' || js.model !== 'all' || js.sizeGroup !== 'all' || js.status !== 'all' || String(js.search || '').trim() !== '';
+    resetBtn.style.display = hasFilter ? 'inline-flex' : 'none';
+  }
+}
+
+function renderJerseyStockMainFromCache_() {
+  var data = window.cachedReadyJerseyData || { kpi: {}, resellerBreakdown: [], items: [], mutasiHistory: [] };
+  var js = window.jerseyStockState;
+  var box = document.getElementById('jstockMainBox');
+  var countInfo = document.getElementById('jstockCountInfo');
+  var filterBar = document.getElementById('jstockFilterBar');
+  var viewModeGrp = document.getElementById('jstockViewModeGroup');
+  var mutCard = document.getElementById('jstockMutasiCard');
   if (!box) return;
 
-  var b1 = document.getElementById('invSubBtnMaster');
-  var bReady = document.getElementById('invSubBtnReady');
-  var b2 = document.getElementById('invSubBtnRetur');
-  var addRdyBtn = document.getElementById('btnAddReadyJerseyTop');
-  if (b1) b1.className = 'btn btn-sm btn-secondary';
-  if (bReady) bReady.className = 'btn btn-sm btn-primary';
-  if (b2) b2.className = 'btn btn-sm btn-secondary';
-  if (addRdyBtn) addRdyBtn.style.display = 'inline-flex';
+  var bRdy = document.getElementById('jstockSubBtnReady');
+  var bRet = document.getElementById('jstockSubBtnRetur');
+  if (bRdy) bRdy.className = 'btn btn-sm btn-primary';
+  if (bRet) bRet.className = 'btn btn-sm btn-secondary';
+  if (filterBar) filterBar.style.display = 'block';
+  if (viewModeGrp) viewModeGrp.style.display = 'flex';
+  if (mutCard) mutCard.style.display = 'block';
 
-  var st = window.invFilterState || { search: '' };
-  var q = String(st.search || '').toLowerCase().trim();
+  renderJerseyStockFilterControls_(data);
+
   var hidePrices = !!data.hidePrices || !getStagePermissions().canSeeFinance;
-  var canEdit = getStagePermissions().canSeeFinance;
-  var k = data.kpi || {};
+  var q = String(js.search || '').toLowerCase().trim();
   var items = (data.items || []).filter(function(it) {
-    if (!q) return true;
-    var hay = ((it.kodeBarang || '') + ' ' + (it.namaModel || '') + ' ' + (it.bahan || '') + ' ' + (it.ukuran || '') + ' ' + (it.warna || '') + ' ' + (it.catatan || '')).toLowerCase();
-    return hay.indexOf(q) !== -1;
+    if (js.reseller !== 'all' && (it.reseller || 'ARTEES') !== js.reseller) return false;
+    if (js.model !== 'all' && it.namaModel !== js.model) return false;
+    if (js.sizeGroup !== 'all' && detectJStockSizeGroup_(it.ukuran) !== js.sizeGroup) return false;
+    if (js.status !== 'all' && it.stockStatus !== js.status) return false;
+    if (q) {
+      var hay = [it.reseller, it.kodeBarang, it.namaModel, it.bahan, it.ukuran, it.warna, it.catatan].join(' ').toLowerCase();
+      if (hay.indexOf(q) === -1) return false;
+    }
+    return true;
   });
 
+  var filteredPcs = items.reduce(function(acc, x) { return acc + (Number(x.stokPcs) || 0); }, 0);
   if (countInfo) {
-    countInfo.innerHTML = 'Varian: <strong>' + (k.totalVarian || 0) + '</strong> • Siap Jual: <strong style="color:#0f766e;">' + (k.totalPcsReady || 0) + ' Pcs</strong>' +
-      (!hidePrices ? (' • Nilai Modal: <strong>Rp ' + (k.totalNilaiModal || 0).toLocaleString('id-ID') + '</strong>') : '');
+    countInfo.innerHTML = 'Menampilkan <strong>' + items.length + '</strong> SKU • <strong>' + filteredPcs + ' Pcs</strong>';
   }
 
   if (items.length === 0) {
-    box.innerHTML = '<div style="padding:28px;text-align:center;">' +
-      '<p style="color:var(--text-muted);margin-bottom:10px;">Belum ada data Stok Jersey Ready' + (q ? ' yang cocok dengan pencarian.' : '.') + '</p>' +
-      (canEdit ? '<button class="btn btn-primary btn-sm" onclick="openReadyJerseyModal()">+ Tambah Stok Jersey Ready</button>' : '') +
-    '</div>';
-  } else {
-    box.innerHTML = '<table class="data-table"><thead><tr>' +
-      '<th>Kode</th><th>Foto &amp; Model Jersey</th><th>Bahan &amp; Lengan</th><th>Ukuran</th><th>Stok Siap Jual</th>' +
-      (!hidePrices ? '<th>HPP Modal</th><th>Harga Jual</th>' : '') +
-      '<th>Catatan / Rak</th><th>Aksi</th>' +
+    box.innerHTML =
+      '<div style="padding:38px 20px;text-align:center;">' +
+        '<div style="font-size:32px;margin-bottom:8px;">👕</div>' +
+        '<h4 style="margin:0 0 6px;color:#0f172a;">Belum ada stok jersey yang cocok</h4>' +
+        '<p style="margin:0 0 14px;font-size:12.5px;color:var(--text-muted);">Coba reset filter atau tambahkan stok jersey baru per brand reseller (bisa langsung banyak size sekaligus).</p>' +
+        '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" onclick="jstockResetFilters_()">Reset Filter</button>' +
+          '<button type="button" class="btn btn-primary btn-sm" style="background:#0f766e;border-color:#0f766e;" onclick="openReadyJerseyBatchModal()">+ Input Stok Massal (Multi-Size)</button>' +
+        '</div>' +
+      '</div>';
+  } else if (js.viewMode === 'table') {
+    box.innerHTML =
+      '<table class="data-table"><thead><tr>' +
+        '<th>Reseller</th><th>Kode</th><th>Foto &amp; Model</th><th>Ukuran</th><th>Bahan &amp; Lengan</th><th>Klik Cepat Stok</th><th>Status</th>' +
+        (!hidePrices ? '<th>Modal HPP</th><th>Harga Jual</th>' : '') +
+        '<th>Rak / Catatan</th><th>Aksi</th>' +
       '</tr></thead><tbody>' +
       items.map(function(it) {
+        var rTheme = getJStockResellerTheme_(it.reseller);
         var stBadge = it.stockStatus === 'Habis'
-          ? '<span class="status-pill" style="background:#fee2e2;color:#dc2626;">Habis (0)</span>'
+          ? '<span class="status-pill" style="background:#fee2e2;color:#991b1b;">Habis</span>'
           : (it.stockStatus === 'Menipis'
-              ? '<span class="status-pill" style="background:#fef3c7;color:#b45309;">Menipis (' + it.stokPcs + ' Pcs)</span>'
-              : '<span class="status-pill success">' + it.stokPcs + ' Pcs</span>');
+              ? '<span class="status-pill" style="background:#fef3c7;color:#92400e;">Menipis</span>'
+              : '<span class="status-pill success">Aman</span>');
+        var safeId = String(it.barangId || '').replace(/'/g, "\\'");
         var safeTitle = String(it.namaModel || '').replace(/'/g, "\\'");
+        var safeFoto = String(it.fotoDepan || '').replace(/'/g, "\\'");
         var thumbHtml = it.fotoDepan
-          ? '<img src="' + it.fotoDepan + '" onclick="openReturPhotoPreview(\'' + String(it.fotoDepan).replace(/'/g, "\\'") + '\', \'' + safeTitle + '\')" style="width:46px;height:46px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;cursor:pointer;flex-shrink:0;background:#fff;">'
-          : '<div style="width:46px;height:46px;border-radius:8px;border:1px dashed #cbd5e1;background:#f8fafc;color:#94a3b8;font-size:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">👕</div>';
+          ? '<img src="' + it.fotoDepan + '" onclick="openReturPhotoPreview(\'' + safeFoto + '\', \'' + safeTitle + '\')" style="width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;cursor:pointer;flex-shrink:0;background:#fff;">'
+          : '<div style="width:44px;height:44px;border-radius:8px;border:1px dashed #cbd5e1;background:#f8fafc;color:#94a3b8;font-size:15px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">👕</div>';
         return '<tr>' +
+          '<td><span class="jstock-reseller-badge" style="background:' + rTheme.bg + ';color:' + rTheme.fg + ';border:1px solid ' + rTheme.bd + ';">' + escExcelHtml_(it.reseller || 'ARTEES') + '</span></td>' +
           '<td class="cell-highlight">' + escExcelHtml_(it.kodeBarang) + '</td>' +
           '<td><div style="display:flex;align-items:center;gap:10px;">' + thumbHtml +
             '<div><strong>' + escExcelHtml_(it.namaModel) + '</strong><div style="font-size:11px;color:var(--text-muted);">' + escExcelHtml_(it.warna || 'Custom') + '</div></div>' +
           '</div></td>' +
+          '<td><span class="jstock-tag">' + escExcelHtml_(it.ukuran) + '</span></td>' +
           '<td>' + escExcelHtml_(it.bahan) + ' <span style="color:var(--text-muted);font-size:11px;">• ' + escExcelHtml_(it.modelLengan || 'Pendek') + '</span></td>' +
-          '<td><strong>' + escExcelHtml_(it.ukuran) + '</strong></td>' +
+          '<td><div style="display:inline-flex;align-items:center;gap:6px;">' +
+            '<button type="button" class="jstock-qbtn minus" ' + (it.stokPcs <= 0 ? 'disabled ' : '') + 'onclick="jstockQuickAdjust_(\'' + safeId + '\', -1, this)" title="Kurangi 1 Pcs">-1</button>' +
+            '<strong style="min-width:44px;text-align:center;font-size:13px;">' + it.stokPcs + ' Pcs</strong>' +
+            '<button type="button" class="jstock-qbtn plus" onclick="jstockQuickAdjust_(\'' + safeId + '\', 1, this)" title="Tambah 1 Pcs">+1</button>' +
+          '</div></td>' +
           '<td>' + stBadge + '</td>' +
           (!hidePrices ? ('<td>Rp ' + (it.hargaBeli || 0).toLocaleString('id-ID') + '</td><td><strong style="color:#0f766e;">Rp ' + (it.hargaJual || 0).toLocaleString('id-ID') + '</strong></td>') : '') +
           '<td style="font-size:12px;color:var(--text-muted);">' + escExcelHtml_(it.catatan || '-') + '</td>' +
           '<td><div style="display:flex;gap:4px;flex-wrap:wrap;">' +
-            '<button class="btn btn-secondary btn-sm" style="color:#059669;" onclick="openAdjustReadyJerseyModal(\'' + it.barangId + '\')" title="Tambah / Kurangi / Opname Stok">± Stok</button>' +
-            (canEdit ? '<button class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openReadyJerseyModal(\'' + it.barangId + '\')">Edit</button>' : '') +
-            (canEdit ? '<button class="btn btn-secondary btn-sm" style="color:#dc2626;" onclick="handleDeleteReadyJersey(\'' + it.barangId + '\', \'' + safeTitle + '\')">Hapus</button>' : '') +
+            '<button type="button" class="btn btn-secondary btn-sm" style="color:#059669;" onclick="openAdjustReadyJerseyModal(\'' + safeId + '\')" title="Atur Stok / Opname">± Opname</button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" style="color:#2563eb;" onclick="openReadyJerseyModal(\'' + safeId + '\')">Edit</button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" style="color:#dc2626;" onclick="handleDeleteReadyJersey(\'' + safeId + '\', \'' + safeTitle + '\')">Hapus</button>' +
           '</div></td>' +
         '</tr>';
       }).join('') + '</tbody></table>';
+  } else {
+    box.innerHTML = '<div class="jstock-catalog-grid">' +
+      items.map(function(it) {
+        var rTheme = getJStockResellerTheme_(it.reseller);
+        var stBg = it.stockStatus === 'Habis' ? '#fee2e2' : (it.stockStatus === 'Menipis' ? '#fef3c7' : '#dcfce7');
+        var stFg = it.stockStatus === 'Habis' ? '#991b1b' : (it.stockStatus === 'Menipis' ? '#92400e' : '#166534');
+        var safeId = String(it.barangId || '').replace(/'/g, "\\'");
+        var safeTitle = String(it.namaModel || '').replace(/'/g, "\\'");
+        var safeFoto = String(it.fotoDepan || '').replace(/'/g, "\\'");
+        var mediaHtml = it.fotoDepan
+          ? '<img src="' + it.fotoDepan + '" alt="' + escExcelHtml_(it.namaModel) + '" onclick="openReturPhotoPreview(\'' + safeFoto + '\', \'' + safeTitle + '\')">'
+          : '<div onclick="openReadyJerseyModal(\'' + safeId + '\')" style="text-align:center;color:#94a3b8;padding:16px;"><div style="font-size:34px;">👕</div><div style="font-size:11px;font-weight:700;">Klik Edit untuk upload foto</div></div>';
+
+        return '<div class="jstock-card">' +
+          '<div class="jstock-card-media">' +
+            mediaHtml +
+            '<span class="jstock-badge-tl" style="background:' + rTheme.bg + ';color:' + rTheme.fg + ';border:1px solid ' + rTheme.bd + ';">' + escExcelHtml_(it.reseller || 'ARTEES') + '</span>' +
+            '<span class="jstock-badge-tr" style="background:' + stBg + ';color:' + stFg + ';">' + escExcelHtml_(it.stockStatus) + '</span>' +
+          '</div>' +
+          '<div class="jstock-card-body">' +
+            '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">' +
+              '<div class="jstock-card-title">' + escExcelHtml_(it.namaModel) + '</div>' +
+              '<code style="font-size:10.5px;font-weight:700;color:#1d4ed8;background:#eff6ff;border:1px solid #dbeafe;padding:2px 6px;border-radius:5px;white-space:nowrap;">' + escExcelHtml_(it.kodeBarang) + '</code>' +
+            '</div>' +
+            '<div class="jstock-meta-tags">' +
+              '<span class="jstock-tag" style="background:#0f172a;color:#ffffff;border-color:#0f172a;">' + escExcelHtml_(it.ukuran) + '</span>' +
+              '<span class="jstock-tag">' + escExcelHtml_(it.bahan) + '</span>' +
+              '<span class="jstock-tag">' + escExcelHtml_(it.modelLengan || 'Pendek') + '</span>' +
+            '</div>' +
+            (!hidePrices
+              ? '<div style="display:flex;justify-content:space-between;font-size:12px;color:#475569;padding-top:2px;">' +
+                  '<span>Modal: <strong>Rp ' + (it.hargaBeli || 0).toLocaleString('id-ID') + '</strong></span>' +
+                  '<span>Jual: <strong style="color:#0f766e;">Rp ' + (it.hargaJual || 0).toLocaleString('id-ID') + '</strong></span>' +
+                '</div>'
+              : '') +
+            (it.catatan ? '<div style="font-size:11.5px;color:#64748b;background:#f8fafc;padding:4px 8px;border-radius:6px;">📍 ' + escExcelHtml_(it.catatan) + '</div>' : '') +
+            '<div class="jstock-quick-strip">' +
+              '<button type="button" class="jstock-qbtn minus" ' + (it.stokPcs <= 0 ? 'disabled ' : '') + 'onclick="jstockQuickAdjust_(\'' + safeId + '\', -1, this)" title="Klik cepat kurangi 1 Pcs">-1</button>' +
+              '<div style="text-align:center;">' +
+                '<div style="font-size:17px;font-weight:800;color:' + (it.stokPcs <= 0 ? '#dc2626' : '#0f172a') + ';line-height:1.1;">' + it.stokPcs + ' <span style="font-size:11.5px;font-weight:700;">Pcs</span></div>' +
+                '<div style="font-size:10px;color:#64748b;font-weight:600;">Klik Cepat Stok</div>' +
+              '</div>' +
+              '<button type="button" class="jstock-qbtn plus" onclick="jstockQuickAdjust_(\'' + safeId + '\', 1, this)" title="Klik cepat tambah 1 Pcs">+1</button>' +
+            '</div>' +
+            '<div class="jstock-card-actions">' +
+              '<button type="button" class="btn btn-secondary btn-sm" style="color:#059669;justify-content:center;" onclick="openAdjustReadyJerseyModal(\'' + safeId + '\')">± Opname</button>' +
+              '<button type="button" class="btn btn-secondary btn-sm" style="color:#2563eb;justify-content:center;" onclick="openReadyJerseyModal(\'' + safeId + '\')">Edit</button>' +
+              '<button type="button" class="btn btn-secondary btn-sm" style="color:#dc2626;justify-content:center;" onclick="handleDeleteReadyJersey(\'' + safeId + '\', \'' + safeTitle + '\')">Hapus</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      }).join('') + '</div>';
   }
 
-  if (mutBox) {
-    var mList = (data.mutasiHistory || []).filter(function(h) {
-      if (!q) return true;
-      var hay = ((h.namaModel || '') + ' ' + (h.kodeBarang || '') + ' ' + (h.jenis || '') + ' ' + (h.refTransaksi || '') + ' ' + (h.catatan || '')).toLowerCase();
-      return hay.indexOf(q) !== -1;
+  renderJerseyStockMutasiTable_(data);
+}
+
+function renderJerseyStockMutasiTable_(data) {
+  var mutBox = document.getElementById('jstockMutasiBox');
+  var mutCount = document.getElementById('jstockMutasiCountInfo');
+  if (!mutBox) return;
+
+  var js = window.jerseyStockState;
+  var mq = String(js.mutasiSearch || '').toLowerCase().trim();
+  var arah = js.mutasiArah || 'all';
+  var mList = (data.mutasiHistory || []).filter(function(h) {
+    if (js.reseller !== 'all' && (h.reseller || 'ARTEES') !== js.reseller) return false;
+    if (arah === 'masuk' && !h.isMasuk) return false;
+    if (arah === 'keluar' && h.isMasuk) return false;
+    if (mq) {
+      var hay = [h.reseller, h.namaModel, h.kodeBarang, h.jenis, h.refTransaksi, h.operator, h.catatan].join(' ').toLowerCase();
+      if (hay.indexOf(mq) === -1) return false;
+    }
+    return true;
+  });
+
+  if (mutCount) mutCount.textContent = mList.length + ' mutasi stok jersey';
+  if (mList.length === 0) {
+    mutBox.innerHTML = '<p style="padding:24px;text-align:center;color:var(--text-muted);">Belum ada riwayat masuk/keluar stok jersey yang sesuai filter.</p>';
+    return;
+  }
+
+  var mutState = { page: js.mutasiPage || 1, pageSize: js.mutasiPageSize || 20 };
+  var slice = getClientPageSlice(mList, mutState);
+  js.mutasiPage = slice.page;
+  js.mutasiPageSize = slice.pageSize;
+  var canEditMutasi = getStagePermissions().canSeeFinance;
+
+  mutBox.innerHTML =
+    '<table class="data-table"><thead><tr>' +
+      '<th>Tanggal</th><th>Reseller</th><th>Model Jersey</th><th>Jenis Transaksi</th><th>Jumlah</th><th>Ref. Order</th><th>Petugas</th><th>Catatan</th>' +
+      (canEditMutasi ? '<th style="width:110px;">Aksi</th>' : '') +
+    '</tr></thead><tbody>' +
+    slice.pageItems.map(function(m) {
+      var rTheme = getJStockResellerTheme_(m.reseller);
+      var badge = m.isMasuk
+        ? '<span class="status-pill success">+ Masuk</span>'
+        : '<span class="status-pill qc">- Keluar</span>';
+      return '<tr>' +
+        '<td>' + escExcelHtml_(m.tanggal) + '</td>' +
+        '<td><span class="jstock-reseller-badge" style="background:' + rTheme.bg + ';color:' + rTheme.fg + ';border:1px solid ' + rTheme.bd + ';">' + escExcelHtml_(m.reseller || 'ARTEES') + '</span></td>' +
+        '<td><strong>' + escExcelHtml_(m.namaModel) + '</strong> <small style="color:var(--text-muted);">(' + escExcelHtml_(m.kodeBarang) + ')</small></td>' +
+        '<td>' + badge + ' <small>' + escExcelHtml_(m.jenis) + '</small></td>' +
+        '<td><strong style="color:' + (m.isMasuk ? '#16a34a' : '#dc2626') + ';">' + (m.isMasuk ? '+' : '-') + m.jumlah + ' Pcs</strong></td>' +
+        '<td class="cell-highlight">' + escExcelHtml_(m.refTransaksi) + '</td>' +
+        '<td>' + escExcelHtml_(m.operator) + '</td>' +
+        '<td style="font-size:12px;color:var(--text-muted);">' + escExcelHtml_(m.catatan) + '</td>' +
+        (canEditMutasi ? buildMutasiActionCellHtml_(m, 'jerseyStock') : '') +
+      '</tr>';
+    }).join('') + '</tbody></table>' +
+    buildArteesPaginationHtml({
+      key: 'jstockMutasi',
+      page: slice.page,
+      pageSize: slice.pageSize,
+      totalItems: slice.totalItems,
+      totalPages: slice.totalPages,
+      onChange: function(p, sz) {
+        window.jerseyStockState.mutasiPage = p;
+        window.jerseyStockState.mutasiPageSize = sz;
+        renderJerseyStockMutasiTable_(window.cachedReadyJerseyData || { mutasiHistory: [] });
+      }
     });
-    if (mutCount) mutCount.textContent = mList.length + ' mutasi stok jersey ready';
-    if (mList.length === 0) {
-      mutBox.innerHTML = '<p style="padding:24px;color:var(--text-muted);">Belum ada riwayat masuk/keluar Stok Jersey Ready.</p>';
-    } else {
-      mutBox.innerHTML = '<table class="data-table"><thead><tr><th>Tanggal</th><th>Model Jersey</th><th>Jenis Transaksi</th><th>Jumlah</th><th>Ref. Order</th><th>Petugas</th><th>Catatan</th></tr></thead><tbody>' +
-        mList.map(function(m) {
-          var badge = m.isMasuk
-            ? '<span class="status-pill success">+ Masuk</span>'
-            : '<span class="status-pill qc">- Keluar</span>';
-          return '<tr><td>' + m.tanggal + '</td><td><strong>' + escExcelHtml_(m.namaModel) + '</strong></td><td>' + badge + ' <small>' + escExcelHtml_(m.jenis) + '</small></td><td><strong style="color:' + (m.isMasuk ? '#16a34a' : '#dc2626') + ';">' + (m.isMasuk ? '+' : '-') + m.jumlah + ' Pcs</strong></td><td class="cell-highlight">' + escExcelHtml_(m.refTransaksi) + '</td><td>' + escExcelHtml_(m.operator) + '</td><td style="font-size:12px;">' + escExcelHtml_(m.catatan) + '</td></tr>';
-        }).join('') + '</tbody></table>';
+}
+
+function jstockQuickAdjust_(barangId, delta, btnEl) {
+  if (!barangId || !delta) return;
+  if (btnEl && btnEl.disabled) return;
+  var it = (window.cachedReadyJerseyList || []).find(function(x) { return x.barangId === barangId; });
+  if (!it) return;
+  if (delta < 0 && (Number(it.stokPcs) || 0) <= 0) {
+    showToast('Stok sudah 0 Pcs.', 'warning');
+    return;
+  }
+  var wrap = btnEl ? btnEl.parentElement : null;
+  var btns = wrap ? wrap.querySelectorAll('button') : [];
+  for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
+
+  callBackend('apiAdjustReadyJerseyStock', {
+    barangId: barangId,
+    jenis: delta > 0 ? 'Masuk' : 'Keluar',
+    jumlah: Math.abs(delta),
+    catatan: delta > 0 ? 'Klik cepat (+' + delta + ') di Katalog Stok Jersey' : 'Klik cepat (' + delta + ') di Katalog Stok Jersey'
+  }).then(function(res) {
+    showToast(res.message, 'success');
+    loadJerseyStockView(document.getElementById('viewContainer'), true);
+  }).catch(function(err) {
+    for (var j = 0; j < btns.length; j++) btns[j].disabled = false;
+    if (err && err.message) showToast(err.message, 'error');
+  });
+}
+
+function jstockPickResellerField_(inputId, pillContainerId, value) {
+  var inp = document.getElementById(inputId);
+  if (inp) inp.value = value;
+  var box = document.getElementById(pillContainerId);
+  if (box) {
+    box.querySelectorAll('.jstock-size-chip').forEach(function(btn) {
+      btn.classList.toggle('active', (btn.getAttribute('data-reseller') || '') === value);
+    });
+  }
+}
+
+function openReadyJerseyBatchModal() {
+  window._readyBatchPhotoB64 = '';
+  var validModels = (typeof getPricelistModels === 'function') ? getPricelistModels() : [];
+  var activeRes = (window.jerseyStockState && window.jerseyStockState.reseller !== 'all')
+    ? window.jerseyStockState.reseller
+    : 'ARC SPORT';
+
+  var resPillsHtml = JSTOCK_DEFAULT_RESELLERS.map(function(rName) {
+    var safeR = rName.replace(/'/g, "\\'");
+    return '<button type="button" class="jstock-size-chip ' + (activeRes === rName ? 'active' : '') + '" data-reseller="' + escExcelHtml_(rName) + '" onclick="jstockPickResellerField_(\'rdyBatchReseller\', \'rdyBatchResellerPills\', \'' + safeR + '\')">' + escExcelHtml_(rName) + '</button>';
+  }).join('');
+
+  var sizeCellsHtml = JSTOCK_SIZE_OPTIONS.map(function(sz, idx) {
+    var defaultOn = ['S (Dewasa)', 'M (Dewasa)', 'L (Dewasa)', 'XL (Dewasa)'].indexOf(sz) !== -1;
+    var shortLabel = sz.replace(' (Dewasa)', '');
+    return '<div class="jstock-batch-cell ' + (defaultOn ? 'selected' : '') + '" id="rdyBatchCell_' + idx + '">' +
+      '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;font-weight:700;color:#0f172a;margin-bottom:6px;">' +
+        '<input type="checkbox" id="rdyBatchChk_' + idx + '" data-size="' + escExcelHtml_(sz) + '" ' + (defaultOn ? 'checked ' : '') + 'onchange="jstockToggleBatchSize_(' + idx + ')">' +
+        '<span>' + escExcelHtml_(shortLabel) + '</span>' +
+      '</label>' +
+      '<input type="number" id="rdyBatchQty_' + idx + '" class="input-control" style="width:100%;padding:5px 8px;font-size:12.5px;font-weight:700;" min="0" value="' + (defaultOn ? '2' : '0') + '" ' + (defaultOn ? '' : 'disabled ') + 'oninput="jstockUpdateBatchSummary_()">' +
+    '</div>';
+  }).join('');
+
+  var content =
+    '<div class="modal-card" style="max-width:680px;width:96vw;">' +
+      '<div class="modal-header">' +
+        '<div>' +
+          '<h3 style="margin:0;">👕 Input Stok Jersey Massal (Multi-Size Sekaligus)</h3>' +
+          '<small style="color:var(--text-muted);">1 foto &amp; model langsung membuat banyak ukuran sekaligus ke katalog reseller</small>' +
+        '</div>' +
+        '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
+      '</div>' +
+      '<div class="modal-body">' +
+        '<form onsubmit="handleSaveReadyJerseyBatch(event)">' +
+          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-bottom:12px;">' +
+            '<label style="font-size:12px;font-weight:700;display:block;margin-bottom:6px;">Pilih Brand / Reseller *</label>' +
+            '<div id="rdyBatchResellerPills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">' + resPillsHtml + '</div>' +
+            '<input type="text" id="rdyBatchReseller" class="input-control" style="width:100%;" required value="' + escExcelHtml_(activeRes) + '" placeholder="Ketik brand reseller (misal: ARC SPORT, PIKNOWPIS, LOERUNK, RISEON)">' +
+          '</div>' +
+          '<div style="display:grid;grid-template-columns:116px 1fr;gap:12px;margin-bottom:12px;align-items:start;">' +
+            '<div>' +
+              '<label style="font-size:11px;font-weight:600;display:block;margin-bottom:4px;">Foto Desain</label>' +
+              '<div id="rdyBatchPhotoBox" onclick="document.getElementById(\'rdyBatchPhotoInput\').click()" style="width:110px;height:110px;border:1.5px dashed #cbd5e1;border-radius:10px;background:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;overflow:hidden;">' +
+                '<span style="font-size:22px;">📷</span><span style="font-size:10px;color:#64748b;">Upload Foto</span>' +
+              '</div>' +
+              '<input type="file" id="rdyBatchPhotoInput" accept="image/*" style="display:none;" onchange="handleReadyBatchPhotoPick_(this)">' +
+            '</div>' +
+            '<div>' +
+              '<div style="display:grid;grid-template-columns:1.5fr 1fr;gap:8px;margin-bottom:8px;">' +
+                '<div>' +
+                  '<label style="font-size:12px;font-weight:600;">Nama Model Jersey *</label>' +
+                  '<input type="text" id="rdyBatchModel" list="rdyBatchModelList" class="input-control" style="width:100%;" required placeholder="Mis: PSG ARC Y5A / Piknowpis Home">' +
+                  '<datalist id="rdyBatchModelList">' + validModels.map(function(m) { return '<option value="' + escExcelHtml_(m) + '">'; }).join('') + '</datalist>' +
+                '</div>' +
+                '<div>' +
+                  '<label style="font-size:12px;font-weight:600;">Prefix Kode SKU</label>' +
+                  '<input type="text" id="rdyBatchKodePrefix" class="input-control" style="width:100%;" placeholder="Mis: ARC-PSG">' +
+                '</div>' +
+              '</div>' +
+              '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">' +
+                '<div><label style="font-size:12px;font-weight:600;">Bahan *</label><input type="text" id="rdyBatchBahan" class="input-control" style="width:100%;" value="Milano" required></div>' +
+                '<div><label style="font-size:12px;font-weight:600;">Lengan</label><select id="rdyBatchLengan" class="select-control" style="width:100%;"><option value="Pendek">Pendek</option><option value="Panjang">Panjang</option></select></div>' +
+                '<div><label style="font-size:12px;font-weight:600;">Warna</label><input type="text" id="rdyBatchWarna" class="input-control" style="width:100%;" value="Custom"></div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:10px;margin-bottom:12px;">' +
+            '<div><label style="font-size:12px;font-weight:600;">Modal HPP (Rp)</label><input type="number" id="rdyBatchHargaBeli" class="input-control" style="width:100%;" min="0" value="60000"></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">Harga Jual (Rp)</label><input type="number" id="rdyBatchHargaJual" class="input-control" style="width:100%;" min="0" value="125000"></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">Catatan / Lokasi Rak</label><input type="text" id="rdyBatchCatatan" class="input-control" style="width:100%;" placeholder="Mis: Rak ARC Baris 2"></div>' +
+          '</div>' +
+          '<div style="border-top:1px solid #e2e8f0;padding-top:12px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">' +
+              '<strong style="font-size:12.5px;">Pilih Ukuran &amp; Jumlah Stok Awal (Pcs)</strong>' +
+              '<div style="display:flex;gap:5px;flex-wrap:wrap;">' +
+                '<button type="button" class="jstock-size-chip" onclick="jstockApplyBatchPreset_(\'s_xl\')">Pilih S–XL</button>' +
+                '<button type="button" class="jstock-size-chip" onclick="jstockApplyBatchPreset_(\'s_xxl\')">Pilih S–XXL</button>' +
+                '<button type="button" class="jstock-size-chip" onclick="jstockApplyBatchPreset_(\'anak\')">Pilih Anak</button>' +
+                '<button type="button" class="jstock-size-chip" onclick="jstockApplyBatchPreset_(\'none\')">Kosongkan</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="jstock-batch-grid">' + sizeCellsHtml + '</div>' +
+            '<div id="rdyBatchSummaryText" style="margin-top:10px;font-size:12px;font-weight:700;color:#0f766e;"></div>' +
+          '</div>' +
+          '<div class="modal-footer" style="padding:14px 0 0 0;background:transparent;">' +
+            '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
+            '<button type="submit" class="btn btn-primary" style="background:#0f766e;border-color:#0f766e;" id="btnSaveReadyBatch">Simpan Semua Ukuran</button>' +
+          '</div>' +
+        '</form>' +
+      '</div>' +
+    '</div>';
+  openModal(content);
+  jstockUpdateBatchSummary_();
+}
+
+function handleReadyBatchPhotoPick_(inputEl) {
+  var file = inputEl && inputEl.files ? inputEl.files[0] : null;
+  if (!file) return;
+  if (file.size > 1572864) {
+    showToast('Ukuran foto terlalu besar (maks 1.5 MB).', 'warning');
+    return;
+  }
+  var reader = new FileReader();
+  reader.onload = function(ev) {
+    window._readyBatchPhotoB64 = String(ev.target.result || '');
+    var box = document.getElementById('rdyBatchPhotoBox');
+    if (box) box.innerHTML = '<img src="' + window._readyBatchPhotoB64 + '" style="width:100%;height:100%;object-fit:cover;">';
+  };
+  reader.readAsDataURL(file);
+}
+
+function jstockToggleBatchSize_(idx) {
+  var chk = document.getElementById('rdyBatchChk_' + idx);
+  var qty = document.getElementById('rdyBatchQty_' + idx);
+  var cell = document.getElementById('rdyBatchCell_' + idx);
+  if (!chk || !qty || !cell) return;
+  var on = !!chk.checked;
+  cell.classList.toggle('selected', on);
+  qty.disabled = !on;
+  if (on && (parseInt(qty.value, 10) || 0) <= 0) qty.value = '1';
+  if (!on) qty.value = '0';
+  jstockUpdateBatchSummary_();
+}
+
+function jstockApplyBatchPreset_(preset) {
+  var picks = {
+    s_xl: ['S (Dewasa)', 'M (Dewasa)', 'L (Dewasa)', 'XL (Dewasa)'],
+    s_xxl: ['S (Dewasa)', 'M (Dewasa)', 'L (Dewasa)', 'XL (Dewasa)', 'XXL (Dewasa)'],
+    anak: ['Anak (2-4 Thn)', 'Anak (5-7 Thn)', 'Anak (8-12 Thn)'],
+    none: []
+  };
+  var target = picks[preset] || [];
+  for (var i = 0; i < JSTOCK_SIZE_OPTIONS.length; i++) {
+    var chk = document.getElementById('rdyBatchChk_' + i);
+    var qty = document.getElementById('rdyBatchQty_' + i);
+    var cell = document.getElementById('rdyBatchCell_' + i);
+    if (!chk || !qty || !cell) continue;
+    var on = target.indexOf(JSTOCK_SIZE_OPTIONS[i]) !== -1;
+    chk.checked = on;
+    cell.classList.toggle('selected', on);
+    qty.disabled = !on;
+    if (on && (parseInt(qty.value, 10) || 0) <= 0) qty.value = '2';
+    if (!on) qty.value = '0';
+  }
+  jstockUpdateBatchSummary_();
+}
+
+function jstockUpdateBatchSummary_() {
+  var sumEl = document.getElementById('rdyBatchSummaryText');
+  if (!sumEl) return;
+  var count = 0;
+  var pcs = 0;
+  for (var i = 0; i < JSTOCK_SIZE_OPTIONS.length; i++) {
+    var chk = document.getElementById('rdyBatchChk_' + i);
+    var qty = document.getElementById('rdyBatchQty_' + i);
+    if (chk && chk.checked) {
+      count++;
+      pcs += Math.max(0, parseInt(qty ? qty.value : '0', 10) || 0);
     }
   }
+  sumEl.textContent = count > 0
+    ? ('Akan dibuat ' + count + ' varian ukuran SKU • Total stok awal ' + pcs + ' Pcs')
+    : 'Belum ada ukuran yang dipilih.';
+}
+
+function handleSaveReadyJerseyBatch(e) {
+  e.preventDefault();
+  var variants = [];
+  for (var i = 0; i < JSTOCK_SIZE_OPTIONS.length; i++) {
+    var chk = document.getElementById('rdyBatchChk_' + i);
+    var qty = document.getElementById('rdyBatchQty_' + i);
+    if (chk && chk.checked) {
+      variants.push({
+        ukuran: JSTOCK_SIZE_OPTIONS[i],
+        stokPcs: Math.max(0, parseInt(qty ? qty.value : '0', 10) || 0)
+      });
+    }
+  }
+  if (variants.length === 0) {
+    showToast('Pilih minimal 1 ukuran jersey terlebih dahulu.', 'warning');
+    return;
+  }
+  var btn = document.getElementById('btnSaveReadyBatch');
+  var payload = {
+    reseller: document.getElementById('rdyBatchReseller').value.trim(),
+    namaModel: document.getElementById('rdyBatchModel').value.trim(),
+    kodePrefix: document.getElementById('rdyBatchKodePrefix').value.trim(),
+    bahan: document.getElementById('rdyBatchBahan').value.trim(),
+    modelLengan: document.getElementById('rdyBatchLengan').value,
+    warna: document.getElementById('rdyBatchWarna').value.trim(),
+    hargaBeli: document.getElementById('rdyBatchHargaBeli').value,
+    hargaJual: document.getElementById('rdyBatchHargaJual').value,
+    catatan: document.getElementById('rdyBatchCatatan').value.trim(),
+    fotoDepanBase64: window._readyBatchPhotoB64 || '',
+    variants: variants
+  };
+  callBackend('apiSaveReadyJerseyBatch', payload, btn).then(function(res) {
+    showToast(res.message, 'success');
+    closeModal();
+    if (window.jerseyStockState) {
+      window.jerseyStockState.subTab = 'ready';
+      window.jerseyStockState.reseller = payload.reseller || 'all';
+    }
+    loadJerseyStockView(document.getElementById('viewContainer'));
+  });
 }
 
 function openReadyJerseyModal(barangId) {
@@ -6571,17 +7213,30 @@ function openReadyJerseyModal(barangId) {
   window._readyJerseyRemoveFoto = false;
 
   var validModels = (typeof getPricelistModels === 'function') ? getPricelistModels() : [];
-  var sizeOpts = ['XS (Dewasa)', 'S (Dewasa)', 'M (Dewasa)', 'L (Dewasa)', 'XL (Dewasa)', 'XXL (Dewasa)', '3XL (Dewasa)', '4XL (Dewasa)', '5XL (Dewasa)', 'Anak (2-4 Thn)', 'Anak (5-7 Thn)', 'Anak (8-12 Thn)', 'Semua / Campur'];
+  var sizeOpts = JSTOCK_SIZE_OPTIONS.concat(['Semua / Campur']);
   var curUk = it ? it.ukuran : 'L (Dewasa)';
+  var curReseller = it
+    ? (it.reseller || 'ARTEES')
+    : ((window.jerseyStockState && window.jerseyStockState.reseller !== 'all') ? window.jerseyStockState.reseller : 'ARC SPORT');
+
+  var resPillsHtml = JSTOCK_DEFAULT_RESELLERS.map(function(rName) {
+    var safeR = rName.replace(/'/g, "\\'");
+    return '<button type="button" class="jstock-size-chip ' + (curReseller === rName ? 'active' : '') + '" data-reseller="' + escExcelHtml_(rName) + '" onclick="jstockPickResellerField_(\'rdyReseller\', \'rdySingleResellerPills\', \'' + safeR + '\')">' + escExcelHtml_(rName) + '</button>';
+  }).join('');
 
   var content =
-    '<div class="modal-card" style="max-width:560px;width:96vw;">' +
+    '<div class="modal-card" style="max-width:580px;width:96vw;">' +
       '<div class="modal-header">' +
-        '<h3>' + (it ? ('✏️ Edit Stok Jersey Ready: ' + escExcelHtml_(it.namaModel)) : '👕 Tambah Stok Jersey Ready') + '</h3>' +
+        '<h3>' + (it ? ('✏️ Edit Stok Jersey Ready: ' + escExcelHtml_(it.namaModel)) : '👕 Tambah 1 Varian Stok Jersey Ready') + '</h3>' +
         '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
       '</div>' +
       '<div class="modal-body">' +
         '<form onsubmit="handleSaveReadyJerseyItem(event, \'' + (barangId || '') + '\')">' +
+          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:12px;">' +
+            '<label style="font-size:12px;font-weight:700;display:block;margin-bottom:6px;">Brand / Reseller *</label>' +
+            '<div id="rdySingleResellerPills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">' + resPillsHtml + '</div>' +
+            '<input type="text" id="rdyReseller" class="input-control" style="width:100%;" required value="' + escExcelHtml_(curReseller) + '" placeholder="ARC SPORT / PIKNOWPIS / LOERUNK / RISEON / ARTEES">' +
+          '</div>' +
           '<div style="display:grid;grid-template-columns:120px 1fr;gap:12px;margin-bottom:12px;align-items:start;">' +
             '<div>' +
               '<label style="font-size:11px;font-weight:600;display:block;margin-bottom:4px;">Foto Jersey</label>' +
@@ -6629,7 +7284,7 @@ function openReadyJerseyModal(barangId) {
           '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:10px;">' +
             (!it
               ? '<div><label style="font-size:12px;font-weight:600;">Stok Awal (Pcs) *</label><input type="number" id="rdyStok" class="input-control" style="width:100%;" min="0" value="1" required></div>'
-              : '<div><label style="font-size:12px;font-weight:600;">Stok Saat Ini</label><input type="text" class="input-control" style="width:100%;background:#f8fafc;font-weight:700;" value="' + it.stokPcs + ' Pcs (ubah via ± Stok)" readonly></div>') +
+              : '<div><label style="font-size:12px;font-weight:600;">Stok Saat Ini</label><input type="text" class="input-control" style="width:100%;background:#f8fafc;font-weight:700;" value="' + it.stokPcs + ' Pcs (ubah via ± / -1 / +1)" readonly></div>') +
             '<div><label style="font-size:12px;font-weight:600;">HPP / Modal (Rp)</label><input type="number" id="rdyHargaBeli" class="input-control" style="width:100%;" min="0" value="' + (it ? it.hargaBeli : 60000) + '"></div>' +
             '<div><label style="font-size:12px;font-weight:600;">Harga Jual Default (Rp)</label><input type="number" id="rdyHargaJual" class="input-control" style="width:100%;" min="0" value="' + (it ? it.hargaJual : 125000) + '"></div>' +
           '</div>' +
@@ -6669,6 +7324,7 @@ function handleSaveReadyJerseyItem(e, barangId) {
   var btn = document.getElementById('btnSaveReadyJersey');
   var payload = {
     barangId: barangId || undefined,
+    reseller: document.getElementById('rdyReseller') ? document.getElementById('rdyReseller').value.trim() : 'ARTEES',
     kodeBarang: document.getElementById('rdyKode') ? document.getElementById('rdyKode').value : '',
     namaModel: document.getElementById('rdyNamaModel').value,
     ukuran: document.getElementById('rdyUkuran').value,
@@ -6685,8 +7341,7 @@ function handleSaveReadyJerseyItem(e, barangId) {
   callBackend('apiSaveReadyJerseyItem', payload, btn).then(function(res) {
     showToast(res.message, 'success');
     closeModal();
-    window.invSubTab = 'ready';
-    loadInventoryView(document.getElementById('viewContainer'));
+    loadJerseyStockView(document.getElementById('viewContainer'));
   });
 }
 
@@ -6698,6 +7353,7 @@ function openAdjustReadyJerseyModal(barangId) {
       '<div class="modal-header"><h3>📦 Penyesuaian Stok Jersey Ready</h3><button class="btn-icon btn-secondary" onclick="closeModal()">✕</button></div>' +
       '<div class="modal-body">' +
         '<div style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px;">' +
+          '<div style="font-size:11px;font-weight:800;color:#0f766e;margin-bottom:2px;">' + escExcelHtml_(it.reseller || 'ARTEES') + '</div>' +
           '<strong>' + escExcelHtml_(it.namaModel) + ' (' + escExcelHtml_(it.ukuran) + ')</strong>' +
           '<div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Stok saat ini: <strong>' + it.stokPcs + ' Pcs</strong></div>' +
         '</div>' +
@@ -6725,8 +7381,7 @@ function handleSaveAdjustReadyJersey(e, barangId) {
   }, btn).then(function(res) {
     showToast(res.message, 'success');
     closeModal();
-    window.invSubTab = 'ready';
-    loadInventoryView(document.getElementById('viewContainer'));
+    loadJerseyStockView(document.getElementById('viewContainer'));
   });
 }
 
@@ -6734,20 +7389,26 @@ function handleDeleteReadyJersey(barangId, namaModel) {
   if (!confirm('Hapus Stok Jersey Ready "' + namaModel + '"?')) return;
   callBackend('apiDeleteReadyJerseyItem', barangId).then(function(res) {
     showToast(res.message, 'success');
-    window.invSubTab = 'ready';
-    loadInventoryView(document.getElementById('viewContainer'));
+    loadJerseyStockView(document.getElementById('viewContainer'));
   });
 }
 
 function renderReturStockTable() {
-  var box = document.getElementById('inventoryFullBox');
-  var countInfo = document.getElementById('invTableCountInfo');
+  var box = document.getElementById('jstockMainBox') || document.getElementById('inventoryFullBox');
+  var countInfo = document.getElementById('jstockCountInfo') || document.getElementById('invTableCountInfo');
+  var filterBar = document.getElementById('jstockFilterBar');
+  var viewModeGrp = document.getElementById('jstockViewModeGroup');
+  var mutCard = document.getElementById('jstockMutasiCard');
+  var bRdy = document.getElementById('jstockSubBtnReady');
+  var bRet = document.getElementById('jstockSubBtnRetur');
   var data = window.cachedReturStockData || { kpi: {}, items: [] };
   if (!box) return;
-  var b1 = document.getElementById('invSubBtnMaster');
-  var b2 = document.getElementById('invSubBtnRetur');
-  if (b1) b1.className = 'btn btn-sm btn-secondary';
-  if (b2) b2.className = 'btn btn-sm btn-primary';
+
+  if (bRdy) bRdy.className = 'btn btn-sm btn-secondary';
+  if (bRet) bRet.className = 'btn btn-sm btn-primary';
+  if (filterBar) filterBar.style.display = 'none';
+  if (viewModeGrp) viewModeGrp.style.display = 'none';
+  if (mutCard) mutCard.style.display = 'none';
 
   var k = data.kpi || {};
   var items = data.items || [];
@@ -6837,8 +7498,8 @@ function handleUploadReturPhoto(e, returId) {
     }, btn).then(function(res) {
       showToast(res.message, 'success');
       closeModal();
-      window.invSubTab = 'retur';
-      loadInventoryView(document.getElementById('viewContainer'));
+      if (window.jerseyStockState) window.jerseyStockState.subTab = 'retur';
+      loadJerseyStockView(document.getElementById('viewContainer'));
     });
   };
   reader.readAsDataURL(file);
@@ -6879,8 +7540,8 @@ function handleJualUlangRetur(e, returId) {
   }, btn).then(function(res) {
     showToast(res.message, 'success');
     closeModal();
-    window.invSubTab = 'retur';
-    loadInventoryView(document.getElementById('viewContainer'));
+    if (window.jerseyStockState) window.jerseyStockState.subTab = 'retur';
+    loadJerseyStockView(document.getElementById('viewContainer'));
   });
 }
 
@@ -6888,8 +7549,8 @@ function handleMarkReturRusak(returId, model) {
   if (!confirm('Tandai stok retur "' + model + '" sebagai Rusak / Tidak Layak Jual?')) return;
   callBackend('apiMarkReturRusak', returId).then(function(res) {
     showToast(res.message, 'success');
-    window.invSubTab = 'retur';
-    loadInventoryView(document.getElementById('viewContainer'));
+    if (window.jerseyStockState) window.jerseyStockState.subTab = 'retur';
+    loadJerseyStockView(document.getElementById('viewContainer'));
   });
 }
 
@@ -7267,6 +7928,10 @@ function findInventoryMutasiRecord_(mutasiId) {
   for (var i = 0; i < invHist.length; i++) {
     if (invHist[i].mutasiId === mutasiId) return invHist[i];
   }
+  var rdyHist = (window.cachedReadyJerseyData && window.cachedReadyJerseyData.mutasiHistory) || [];
+  for (var r = 0; r < rdyHist.length; r++) {
+    if (rdyHist[r].mutasiId === mutasiId) return rdyHist[r];
+  }
   var cutHist = (window.cachedCuttingData && window.cachedCuttingData.history) || [];
   for (var j = 0; j < cutHist.length; j++) {
     if (cutHist[j].mutasiId === mutasiId) return cutHist[j];
@@ -7275,8 +7940,10 @@ function findInventoryMutasiRecord_(mutasiId) {
 }
 
 function openEditInventoryMutasiModal(mutasiId, sourceView) {
-  if (!getStagePermissions().canSeeFinance) {
-    showToast('Akses ditolak: Hanya Owner dan Admin yang dapat mengedit riwayat mutasi.', 'error');
+  var perms = getStagePermissions();
+  var allowed = (sourceView === 'jerseyStock') ? perms.canSeeFinance : perms.canEditInventoryMutasi;
+  if (!allowed) {
+    showToast('Akses ditolak: Anda tidak memiliki izin untuk mengedit riwayat mutasi stok.', 'error');
     return;
   }
   var mut = findInventoryMutasiRecord_(mutasiId);
@@ -7286,7 +7953,17 @@ function openEditInventoryMutasiModal(mutasiId, sourceView) {
   }
   var itemsPool = (sourceView === 'cutting' && window.cachedCuttingKainList && window.cachedCuttingKainList.length > 0)
     ? window.cachedCuttingKainList
-    : (window.cachedInventoryList || window.cachedCuttingKainList || []);
+    : (sourceView === 'jerseyStock' && window.cachedReadyJerseyList && window.cachedReadyJerseyList.length > 0)
+      ? window.cachedReadyJerseyList.map(function(x) {
+          return {
+            barangId: x.barangId,
+            namaBarang: '[' + (x.reseller || 'ARTEES') + '] ' + (x.namaModel || '-') + ' (' + (x.ukuran || '-') + ')',
+            kodeBarang: x.kodeBarang,
+            stok: x.stokPcs,
+            satuan: 'Pcs'
+          };
+        })
+      : (window.cachedInventoryList || window.cachedCuttingKainList || []);
   var hasCurrentItem = itemsPool.some(function(it) { return it.barangId === mut.barangId; });
   var itemOpts = itemsPool.map(function(it) {
     return '<option value="' + it.barangId + '"' + (it.barangId === mut.barangId ? ' selected' : '') + '>' +
@@ -7369,23 +8046,27 @@ function handleSaveEditInventoryMutasi(e, mutasiId, sourceView) {
     showToast(res.message, 'success');
     closeModal();
     if (sourceView === 'cutting') loadCuttingView(document.getElementById('viewContainer'));
+    else if (sourceView === 'jerseyStock') loadJerseyStockView(document.getElementById('viewContainer'));
     else loadInventoryView(document.getElementById('viewContainer'));
   });
 }
 
 function handleDeleteInventoryMutasi(mutasiId, sourceView) {
-  if (!getStagePermissions().canSeeFinance) {
-    showToast('Akses ditolak: Hanya Owner dan Admin yang dapat menghapus riwayat mutasi.', 'error');
+  var perms = getStagePermissions();
+  var allowed = (sourceView === 'jerseyStock') ? perms.canSeeFinance : perms.canEditInventoryMutasi;
+  if (!allowed) {
+    showToast('Akses ditolak: Anda tidak memiliki izin untuk menghapus riwayat mutasi stok.', 'error');
     return;
   }
   var mut = findInventoryMutasiRecord_(mutasiId);
   var qty = mut ? ((mut.jumlah !== undefined ? mut.jumlah : mut.jumlahKg) || 0) : 0;
-  var label = mut ? (mut.namaBarang + ' (' + (mut.isMasuk ? '+' : '-') + qty + ' ' + (mut.satuan || 'Kg') + ')') : mutasiId;
+  var label = mut ? ((mut.namaBarang || mut.namaModel || mut.barangId) + ' (' + (mut.isMasuk ? '+' : '-') + qty + ' ' + (mut.satuan || 'Kg') + ')') : mutasiId;
   if (!confirm('Hapus riwayat mutasi ' + label + '?\nStok fisik barang di gudang akan otomatis dikembalikan ke keadaan semula.')) return;
 
   callBackend('apiDeleteInventoryMutasi', mutasiId).then(function(res) {
     showToast(res.message, 'success');
     if (sourceView === 'cutting') loadCuttingView(document.getElementById('viewContainer'));
+    else if (sourceView === 'jerseyStock') loadJerseyStockView(document.getElementById('viewContainer'));
     else loadInventoryView(document.getElementById('viewContainer'));
   });
 }
@@ -12276,6 +12957,10 @@ function buildReadyJerseyOptionContentHtml_(r, allowZoomThumb) {
   var modelStr = String(r.namaModel || '-');
   var kodeStr = String(r.kodeBarang || '-');
   var sizeStr = String(r.ukuran || '-');
+  var resellerStr = String(r.reseller || 'ARTEES');
+  var rTheme = (typeof getJStockResellerTheme_ === 'function')
+    ? getJStockResellerTheme_(resellerStr)
+    : { bg: '#ccfbf1', fg: '#0f766e', bd: '#5eead4' };
   var stokNum = Math.max(0, parseInt(r.stokPcs, 10) || 0);
   var badgeBg = stokNum <= 0 ? '#fee2e2' : (stokNum <= 3 ? '#fef3c7' : '#dcfce7');
   var badgeFg = stokNum <= 0 ? '#991b1b' : (stokNum <= 3 ? '#92400e' : '#166534');
@@ -12297,6 +12982,7 @@ function buildReadyJerseyOptionContentHtml_(r, allowZoomThumb) {
     '<div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">' +
       thumbHtml +
       '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0;font-size:12px;line-height:1.35;">' +
+        '<span style="font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;background:' + rTheme.bg + ';color:' + rTheme.fg + ';border:1px solid ' + rTheme.bd + ';">' + escExcelHtml_(resellerStr) + '</span>' +
         '<strong style="color:#0f172a;">' + escExcelHtml_(modelStr) + '</strong>' +
         '<span style="color:#cbd5e1;">|</span>' +
         '<code style="font-size:11px;font-weight:700;color:#1d4ed8;background:#eff6ff;border:1px solid #dbeafe;padding:1px 6px;border-radius:4px;">' + escExcelHtml_(kodeStr) + '</code>' +
@@ -12306,6 +12992,18 @@ function buildReadyJerseyOptionContentHtml_(r, allowZoomThumb) {
     '</div>' +
     '<span style="flex-shrink:0;background:' + badgeBg + ';color:' + badgeFg + ';border:1px solid ' + badgeBd + ';padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:800;white-space:nowrap;">Stok: ' + stokNum + '</span>' +
   '</div>';
+}
+
+function resolveCustomerResellerHint_() {
+  var pelEl = document.getElementById('ordPelanggan');
+  var raw = String(pelEl ? pelEl.value : '').trim().toUpperCase();
+  if (!raw) return '';
+  if (raw.indexOf('ARC') !== -1) return 'ARC SPORT';
+  if (raw.indexOf('PIKNOW') !== -1) return 'PIKNOWPIS';
+  if (raw.indexOf('LOERUNK') !== -1) return 'LOERUNK';
+  if (raw.indexOf('RISEON') !== -1) return 'RISEON';
+  if (raw.indexOf('ARTEES') !== -1) return 'ARTEES';
+  return '';
 }
 
 function buildReadyJerseyPickerHtml_(i, it) {
@@ -12321,8 +13019,16 @@ function buildReadyJerseyPickerHtml_(i, it) {
 
   var readyList = window.cachedReadyJerseyList || [];
   var selRdy = readyList.find(function(r) { return r.barangId === it.readyStockId; }) || null;
+  var preferredReseller = resolveCustomerResellerHint_();
   var visibleList = readyList.filter(function(r) {
     return (Number(r.stokPcs) || 0) > 0 || (it.readyStockId && r.barangId === it.readyStockId);
+  }).slice().sort(function(a, b) {
+    if (preferredReseller) {
+      var aMatch = (a.reseller || '') === preferredReseller ? 0 : 1;
+      var bMatch = (b.reseller || '') === preferredReseller ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+    }
+    return String(a.reseller || '').localeCompare(String(b.reseller || '')) || String(a.namaModel || '').localeCompare(String(b.namaModel || ''));
   });
 
   var clearOptHtml = '<div class="ready-jersey-opt" data-search="tidak pakai stok produksi baru custom kosong" ' +
@@ -12343,7 +13049,7 @@ function buildReadyJerseyPickerHtml_(i, it) {
     rowsHtml += visibleList.map(function(r) {
       var isSel = it.readyStockId === r.barangId;
       var safeId = String(r.barangId || '').replace(/'/g, "\\'");
-      var searchBlob = [r.namaModel || '', r.kodeBarang || '', r.ukuran || ''].join(' ').toLowerCase();
+      var searchBlob = [r.reseller || '', r.namaModel || '', r.kodeBarang || '', r.ukuran || ''].join(' ').toLowerCase();
       return '<div class="ready-jersey-opt" data-search="' + escExcelHtml_(searchBlob) + '" ' +
         'onclick="selectReadyJerseyForItem(' + i + ', \'' + safeId + '\')" ' +
         'style="padding:7px 10px;cursor:pointer;border-bottom:1px solid #f1f5f9;background:' + (isSel ? '#eff6ff' : '#ffffff') + ';transition:background 0.12s;" ' +
@@ -14628,6 +15334,7 @@ var TAB_SYNC_DOMAINS = {
   suratJalan: ['stage', 'order', 'finance'],
   cutting: ['inventory', 'stage'],
   inventory: ['inventory', 'order'],
+  jerseyStock: ['inventory', 'order'],
   purchasing: ['inventory', 'finance'],
   finance: ['finance', 'order', 'inventory', 'hrd'],
   invoices: ['finance', 'order'],
@@ -14643,7 +15350,8 @@ var TAB_MUTATION_FN_MAP = {
   suratJalan: ['apiCreateSuratJalanBatch', 'apiUpdateSuratJalanBatch', 'apiDeleteSuratJalanBatch', 'apiTerimaSuratJalan', 'apiDeleteKonveksiReturnBatch', 'apiBayarInvoiceJahit', 'apiSaveQC', 'apiCancelQC', 'apiCancelShipping', 'apiSaveMasterModel', 'apiDeleteMasterModel', 'apiSaveMasterKonveksi'],
   rejectReport: ['apiSaveRejectReport', 'apiDeleteRejectReport'],
   cutting: ['apiCuttingKain', 'apiSaveInventoryItem', 'apiDeleteInventoryItem', 'apiAdjustInventoryStock', 'apiUpdateInventoryMutasi', 'apiDeleteInventoryMutasi', 'apiTerimaPO', 'apiSaveOrder', 'apiToggleCuttingFlag'],
-  inventory: ['apiSaveInventoryItem', 'apiDeleteInventoryItem', 'apiAdjustInventoryStock', 'apiUpdateInventoryMutasi', 'apiDeleteInventoryMutasi', 'apiSaveReadyJerseyItem', 'apiAdjustReadyJerseyStock', 'apiDeleteReadyJerseyItem', 'apiCuttingKain', 'apiTerimaPO', 'apiSaveOrder', 'apiSoftDeleteOrder', 'apiReturOrder', 'apiJualUlangRetur', 'apiMarkReturRusak', 'apiUploadReturPhoto'],
+  inventory: ['apiSaveInventoryItem', 'apiDeleteInventoryItem', 'apiAdjustInventoryStock', 'apiUpdateInventoryMutasi', 'apiDeleteInventoryMutasi', 'apiCuttingKain', 'apiTerimaPO', 'apiSaveOrder'],
+  jerseyStock: ['apiSaveReadyJerseyItem', 'apiSaveReadyJerseyBatch', 'apiAdjustReadyJerseyStock', 'apiDeleteReadyJerseyItem', 'apiUpdateInventoryMutasi', 'apiDeleteInventoryMutasi', 'apiSaveOrder', 'apiSoftDeleteOrder', 'apiReturOrder', 'apiJualUlangRetur', 'apiMarkReturRusak', 'apiUploadReturPhoto'],
   purchasing: ['apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO', 'apiTerimaPO', 'apiLunasiPO', 'apiSaveSupplier', 'apiSaveInventoryItem', 'apiAdjustInventoryStock', 'apiCuttingKain'],
   finance: ['apiRecordBiaya', 'apiDeleteBiaya', 'apiSavePayment', 'apiSaveCustomerBulkPayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiLunasiPO', 'apiBayarInvoiceJahit', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice', 'apiProsesKasbon', 'apiLunasiKasbon', 'apiMarkSlipGajiLunas', 'apiBayarCicilan', 'apiSaveOrder', 'apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO'],
   invoices: ['apiSaveOrder', 'apiSavePayment', 'apiSaveCustomerBulkPayment', 'apiUpdateOrderPayment', 'apiDeleteOrderPayment', 'apiCreateSuratJalanBatch', 'apiUpdateSuratJalanBatch', 'apiDeleteSuratJalanBatch', 'apiTerimaSuratJalan', 'apiBayarInvoiceJahit', 'apiSavePurchasingPO', 'apiUpdatePurchasingPO', 'apiDeletePurchasingPO', 'apiLunasiPO', 'apiSaveMakloonInvoice', 'apiPayMakloonInvoice', 'apiDeleteMakloonInvoice'],
@@ -14778,6 +15486,7 @@ function silentSyncActiveTabInBackground(tab) {
       rejectReport: typeof loadRejectReportView === 'function' ? loadRejectReportView : null,
       cutting: typeof loadCuttingView === 'function' ? loadCuttingView : null,
       inventory: typeof loadInventoryView === 'function' ? loadInventoryView : null,
+      jerseyStock: typeof loadJerseyStockView === 'function' ? loadJerseyStockView : null,
       purchasing: typeof loadPurchasingView === 'function' ? loadPurchasingView : null,
       finance: typeof loadFinanceView === 'function' ? loadFinanceView : null,
       invoices: typeof loadInvoicesHubView === 'function' ? loadInvoicesHubView : null,
@@ -16373,7 +17082,7 @@ function renderMobileBottomNav_(allowedTabs, activeTab) {
   var perms = typeof getStagePermissions === 'function' ? getStagePermissions() : {};
   var priorityOrder = perms.isKepalaProduksi
     ? ['productionDashboard', 'dailyChecklist', 'worksheet', 'inventory', 'purchasing', 'suratJalan', 'cutting', 'rejectReport']
-    : ['dashboard', 'orderOnline', 'worksheet', 'suratJalan', 'productionDashboard', 'dailyChecklist', 'cutting', 'finance', 'hrd', 'rejectReport', 'invoices', 'inventory'];
+    : ['dashboard', 'orderOnline', 'worksheet', 'suratJalan', 'productionDashboard', 'dailyChecklist', 'cutting', 'jerseyStock', 'finance', 'hrd', 'rejectReport', 'invoices', 'inventory'];
   var metaMap = {
     dashboard: { icon: '🏠', label: 'Beranda' },
     productionDashboard: { icon: '🏭', label: 'Produksi' },
@@ -16387,7 +17096,8 @@ function renderMobileBottomNav_(allowedTabs, activeTab) {
     hrd: { icon: '👥', label: 'HRD' },
     rejectReport: { icon: '⚠️', label: 'Reject' },
     invoices: { icon: '🧾', label: 'Invoice' },
-    inventory: { icon: '📦', label: 'Stok' }
+    inventory: { icon: '📦', label: 'Stok' },
+    jerseyStock: { icon: '👕', label: 'Jersey' }
   };
 
   var picks = [];

@@ -114,6 +114,7 @@ import {
   handleDeleteInventoryItem,
   handleGetReadyJerseyStock,
   handleSaveReadyJerseyItem,
+  handleSaveReadyJerseyBatch,
   handleAdjustReadyJerseyStock,
   handleDeleteReadyJerseyItem,
   handleGetPurchasing,
@@ -217,6 +218,7 @@ const MUTATION_DOMAIN_MAP: Record<string, SyncDomainKey[]> = {
   apiSaveInventoryItem: ['inventory', 'dashboard'],
   apiDeleteInventoryItem: ['inventory', 'dashboard'],
   apiSaveReadyJerseyItem: ['inventory', 'order'],
+  apiSaveReadyJerseyBatch: ['inventory', 'order'],
   apiAdjustReadyJerseyStock: ['inventory', 'order'],
   apiDeleteReadyJerseyItem: ['inventory', 'order'],
   apiSavePurchasingPO: ['inventory', 'finance', 'dashboard'],
@@ -604,6 +606,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         break;
       case 'apiSaveReadyJerseyItem':
         result = await handleSaveReadyJerseyItem(param, token, cookieUser);
+        break;
+      case 'apiSaveReadyJerseyBatch':
+        result = await handleSaveReadyJerseyBatch(param, token, cookieUser);
         break;
       case 'apiAdjustReadyJerseyStock':
         result = await handleAdjustReadyJerseyStock(param, token, cookieUser);

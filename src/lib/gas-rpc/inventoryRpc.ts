@@ -306,7 +306,7 @@ function assertEditableInventoryMutasi(jenis?: string | null, refTransaksi?: str
 export async function handleUpdateInventoryMutasi(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   if (!canEditInventoryMutasiRole(user.role)) {
-    throw new Error('Akses ditolak: Hanya Owner dan Kepala Produksi yang berhak mengedit riwayat mutasi stok.');
+    throw new Error('Akses ditolak: Hanya Owner, Admin, atau Kepala Produksi yang berhak mengedit riwayat mutasi stok.');
   }
 
   const mutasiId = String(payload?.mutasiId || '').trim();
@@ -357,7 +357,13 @@ export async function handleUpdateInventoryMutasi(payload: any, token?: string |
       }
       await tx.inventoryItem.update({
         where: { id: item.id },
-        data: { stok: nextStok, nilaiPersediaan: nextStok * item.hargaBeli },
+        data: {
+          stok: nextStok,
+          nilaiPersediaan: nextStok * item.hargaBeli,
+          ...(item.kategori === READY_JERSEY_CATEGORY
+            ? { status: nextStok <= 0 ? 'Habis' : nextStok <= 3 ? 'Menipis' : 'Aman' }
+            : {}),
+        },
       });
     } else {
       const [oldItem, newItem] = await Promise.all([
@@ -382,11 +388,23 @@ export async function handleUpdateInventoryMutasi(payload: any, token?: string |
 
       await tx.inventoryItem.update({
         where: { id: oldItem.id },
-        data: { stok: revertedOldStok, nilaiPersediaan: revertedOldStok * oldItem.hargaBeli },
+        data: {
+          stok: revertedOldStok,
+          nilaiPersediaan: revertedOldStok * oldItem.hargaBeli,
+          ...(oldItem.kategori === READY_JERSEY_CATEGORY
+            ? { status: revertedOldStok <= 0 ? 'Habis' : revertedOldStok <= 3 ? 'Menipis' : 'Aman' }
+            : {}),
+        },
       });
       await tx.inventoryItem.update({
         where: { id: newItem.id },
-        data: { stok: nextNewStok, nilaiPersediaan: nextNewStok * newItem.hargaBeli },
+        data: {
+          stok: nextNewStok,
+          nilaiPersediaan: nextNewStok * newItem.hargaBeli,
+          ...(newItem.kategori === READY_JERSEY_CATEGORY
+            ? { status: nextNewStok <= 0 ? 'Habis' : nextNewStok <= 3 ? 'Menipis' : 'Aman' }
+            : {}),
+        },
       });
     }
 
@@ -410,16 +428,19 @@ export async function handleUpdateInventoryMutasi(payload: any, token?: string |
     };
   });
 
-  await logGasActivity(
-    user.userId,
-    user.username,
-    'Edit Riwayat Mutasi Stok',
-    'Inventory',
-    txResult.mutasiId,
-    txResult.oldDesc,
-    txResult.newDesc,
-    `Koreksi mutasi stok oleh ${user.namaLengkap}`,
-  );
+  await Promise.all([
+    bumpSyncDomains(['inventory', 'order']),
+    logGasActivity(
+      user.userId,
+      user.username,
+      'Edit Riwayat Mutasi Stok',
+      'Inventory',
+      txResult.mutasiId,
+      txResult.oldDesc,
+      txResult.newDesc,
+      `Koreksi mutasi stok oleh ${user.namaLengkap}`,
+    ),
+  ]);
   return {
     success: true,
     message: `Riwayat mutasi berhasil diperbarui (${txResult.newDesc}) & stok otomatis disesuaikan!`,
@@ -429,7 +450,7 @@ export async function handleUpdateInventoryMutasi(payload: any, token?: string |
 export async function handleDeleteInventoryMutasi(mutasiIdRaw: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
   if (!canEditInventoryMutasiRole(user.role)) {
-    throw new Error('Akses ditolak: Hanya Owner dan Kepala Produksi yang berhak menghapus riwayat mutasi stok.');
+    throw new Error('Akses ditolak: Hanya Owner, Admin, atau Kepala Produksi yang berhak menghapus riwayat mutasi stok.');
   }
   const mutasiId = String(mutasiIdRaw || '').trim();
   if (!mutasiId) throw new Error('ID mutasi wajib diisi.');
@@ -452,7 +473,13 @@ export async function handleDeleteInventoryMutasi(mutasiIdRaw: any, token?: stri
 
     await tx.inventoryItem.update({
       where: { id: item.id },
-      data: { stok: revertedStok, nilaiPersediaan: revertedStok * item.hargaBeli },
+      data: {
+        stok: revertedStok,
+        nilaiPersediaan: revertedStok * item.hargaBeli,
+        ...(item.kategori === READY_JERSEY_CATEGORY
+          ? { status: revertedStok <= 0 ? 'Habis' : revertedStok <= 3 ? 'Menipis' : 'Aman' }
+          : {}),
+      },
     });
     await tx.inventoryMutasi.delete({ where: { id: mut.id } });
 
@@ -465,16 +492,19 @@ export async function handleDeleteInventoryMutasi(mutasiIdRaw: any, token?: stri
     };
   });
 
-  await logGasActivity(
-    user.userId,
-    user.username,
-    'Hapus Riwayat Mutasi Stok',
-    'Inventory',
-    txResult.mutasiId,
-    txResult.desc,
-    `Stok: ${txResult.prevStok} → ${txResult.revertedStok} ${txResult.satuan}`,
-    `Mutasi dibatalkan & stok dikembalikan oleh ${user.namaLengkap}`,
-  );
+  await Promise.all([
+    bumpSyncDomains(['inventory', 'order']),
+    logGasActivity(
+      user.userId,
+      user.username,
+      'Hapus Riwayat Mutasi Stok',
+      'Inventory',
+      txResult.mutasiId,
+      txResult.desc,
+      `Stok: ${txResult.prevStok} → ${txResult.revertedStok} ${txResult.satuan}`,
+      `Mutasi dibatalkan & stok dikembalikan oleh ${user.namaLengkap}`,
+    ),
+  ]);
   return {
     success: true,
     message: `Mutasi ${txResult.desc} berhasil dihapus & stok otomatis dikembalikan (${txResult.prevStok} → ${txResult.revertedStok} ${txResult.satuan}).`,
@@ -1400,8 +1430,10 @@ export async function handleSaveMakloonKainUsage(payload: any, token?: string | 
 export const READY_JERSEY_CATEGORY = 'Jersey Ready';
 export const READY_JERSEY_META_KEY = 'READY_JERSEY_META_JSON';
 export const READY_ORDER_ITEMS_KEY = 'READY_ORDER_ITEMS_JSON';
+export const READY_JERSEY_RESELLERS = ['ARC SPORT', 'PIKNOWPIS', 'LOERUNK', 'RISEON', 'ARTEES'] as const;
 
 export interface ReadyJerseyMeta {
+  reseller?: string;
   namaModel: string;
   bahan: string;
   ukuran: string;
@@ -1410,6 +1442,30 @@ export interface ReadyJerseyMeta {
   hargaJual: number;
   fotoDepan: string;
   catatan: string;
+}
+
+/** Resolve & normalize reseller/brand tag with auto-detection for legacy items. */
+export function resolveReadyJerseyReseller(
+  resellerRaw?: string | null,
+  namaModel?: string | null,
+  kodeBarang?: string | null,
+  catatan?: string | null
+): string {
+  const explicit = String(resellerRaw || '').trim();
+  const haystack = `${explicit} ${namaModel || ''} ${kodeBarang || ''} ${catatan || ''}`.toUpperCase();
+  if (explicit) {
+    if (haystack.includes('ARC')) return 'ARC SPORT';
+    if (haystack.includes('PIKNOW')) return 'PIKNOWPIS';
+    if (haystack.includes('LOERUNK')) return 'LOERUNK';
+    if (haystack.includes('RISEON')) return 'RISEON';
+    if (haystack.includes('ARTEES')) return 'ARTEES';
+    return explicit.toUpperCase();
+  }
+  if (haystack.includes('ARC')) return 'ARC SPORT';
+  if (haystack.includes('PIKNOW')) return 'PIKNOWPIS';
+  if (haystack.includes('LOERUNK')) return 'LOERUNK';
+  if (haystack.includes('RISEON')) return 'RISEON';
+  return 'ARTEES';
 }
 
 export async function getReadyJerseyStockCatalog(canSeePrice: boolean) {
@@ -1427,10 +1483,14 @@ export async function getReadyJerseyStockCatalog(canSeePrice: boolean) {
     const hargaBeli = canSeePrice ? Math.round(Number(r.hargaBeli) || 0) : 0;
     const hargaJual = Math.round(Number(m.hargaJual) || 0);
     const stockStatus = stokPcs <= 0 ? 'Habis' : stokPcs <= 3 ? 'Menipis' : 'Aman';
+    const namaModel = String(m.namaModel || r.nama || '-');
+    const catatan = String(m.catatan || '');
+    const reseller = resolveReadyJerseyReseller(m.reseller, namaModel, r.kode, catatan);
     return {
       barangId: r.id,
       kodeBarang: r.kode,
-      namaModel: String(m.namaModel || r.nama || '-'),
+      reseller,
+      namaModel,
       bahan: String(m.bahan || 'Milano'),
       ukuran: String(m.ukuran || 'L (Dewasa)'),
       warna: String(m.warna || 'Custom'),
@@ -1439,9 +1499,10 @@ export async function getReadyJerseyStockCatalog(canSeePrice: boolean) {
       hargaBeli,
       hargaJual,
       nilaiModal: canSeePrice ? Math.round(stokPcs * hargaBeli) : 0,
+      potensiOmzet: Math.round(stokPcs * hargaJual),
       stockStatus,
       fotoDepan: String(m.fotoDepan || ''),
-      catatan: String(m.catatan || ''),
+      catatan,
       hidePrices: !canSeePrice,
     };
   });
@@ -1455,20 +1516,39 @@ export async function handleGetReadyJerseyStock(_param?: any, token?: string | n
     prisma.inventoryMutasi.findMany({
       where: { barangId: { startsWith: 'RDY-' } },
       orderBy: { id: 'desc' },
-      take: 60,
+      take: 100,
     }),
   ]);
 
   const itemMap: Record<string, any> = {};
+  const resellerMap: Record<string, { reseller: string; skuCount: number; totalPcs: number; habisCount: number; menipisCount: number; nilaiModal: number }> = {};
+  for (const rName of READY_JERSEY_RESELLERS) {
+    resellerMap[rName] = { reseller: rName, skuCount: 0, totalPcs: 0, habisCount: 0, menipisCount: 0, nilaiModal: 0 };
+  }
+
   let totalPcsReady = 0;
   let lowStockCount = 0;
+  let habisCount = 0;
   let totalNilaiModal = 0;
+  let totalPotensiOmzet = 0;
 
   for (const it of items) {
     itemMap[it.barangId] = it;
     totalPcsReady += it.stokPcs;
+    if (it.stokPcs <= 0) habisCount++;
     if (it.stokPcs <= 3) lowStockCount++;
     totalNilaiModal += it.nilaiModal;
+    totalPotensiOmzet += it.potensiOmzet;
+
+    const rKey = it.reseller || 'ARTEES';
+    if (!resellerMap[rKey]) {
+      resellerMap[rKey] = { reseller: rKey, skuCount: 0, totalPcs: 0, habisCount: 0, menipisCount: 0, nilaiModal: 0 };
+    }
+    resellerMap[rKey].skuCount++;
+    resellerMap[rKey].totalPcs += it.stokPcs;
+    if (it.stokPcs <= 0) resellerMap[rKey].habisCount++;
+    else if (it.stokPcs <= 3) resellerMap[rKey].menipisCount++;
+    resellerMap[rKey].nilaiModal += it.nilaiModal;
   }
 
   let totalTerjualPcs = 0;
@@ -1482,6 +1562,7 @@ export async function handleGetReadyJerseyStock(_param?: any, token?: string | n
       tanggal: String(mr.tanggal || '-').slice(0, 10),
       barangId: mr.barangId,
       kodeBarang: info.kodeBarang || mr.barangId,
+      reseller: info.reseller || 'ARTEES',
       namaModel: info.namaModel ? `${info.namaModel} (${info.ukuran})` : mr.barangId,
       jenis: mr.jenis,
       isMasuk,
@@ -1493,13 +1574,21 @@ export async function handleGetReadyJerseyStock(_param?: any, token?: string | n
     };
   });
 
+  const resellerBreakdown = Object.values(resellerMap).map((rb) => ({
+    ...rb,
+    nilaiModal: canSeePrice ? Math.round(rb.nilaiModal) : 0,
+  }));
+
   return {
     hidePrices: !canSeePrice,
+    resellerBreakdown,
     kpi: {
       totalVarian: items.length,
       totalPcsReady,
       lowStockCount,
+      habisCount,
       totalNilaiModal: canSeePrice ? Math.round(totalNilaiModal) : 0,
+      totalPotensiOmzet: canSeePrice ? Math.round(totalPotensiOmzet) : 0,
       totalTerjualPcs,
     },
     items,
@@ -1529,6 +1618,7 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
   const editId = String(payload?.barangId || '').trim();
   const itemId = editId || `RDY-${compact}-${makeRand3()}`;
   const kode = String(payload?.kodeBarang || '').trim() || `RDY-${itemId.slice(-4)}`;
+  const reseller = resolveReadyJerseyReseller(payload?.reseller, namaModel, kode, catatan);
 
   const metaMap = await getSettingJson<Record<string, ReadyJerseyMeta>>(READY_JERSEY_META_KEY, {});
   let fotoDepanUrl = String(metaMap[itemId]?.fotoDepan || '');
@@ -1584,13 +1674,14 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
           satuan: 'Pcs',
           refTransaksi: kode,
           operator: user.namaLengkap,
-          catatan: catatan || 'Input stok awal jersey ready',
+          catatan: catatan || `Input stok awal ${reseller}`,
         },
       });
     }
   }
 
   metaMap[itemId] = {
+    reseller,
     namaModel,
     bahan,
     ukuran,
@@ -1610,7 +1701,7 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
       'Inventory',
       itemId,
       existing ? existing.nama : '-',
-      `${displayName} (${finalStok} Pcs)`,
+      `[${reseller}] ${displayName} (${finalStok} Pcs)`,
       `HPP Rp ${hargaBeli} • Jual Rp ${hargaJual}`
     ),
   ]);
@@ -1618,16 +1709,137 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
   return {
     success: true,
     message: existing
-      ? `Data Jersey Ready "${displayName}" berhasil diperbarui!`
-      : `Jersey Ready "${displayName}" (${finalStok} Pcs) ditambahkan ke gudang!`,
+      ? `Data Jersey Ready "${displayName}" (${reseller}) berhasil diperbarui!`
+      : `Jersey Ready "${displayName}" (${reseller} • ${finalStok} Pcs) ditambahkan ke gudang!`,
     barangId: itemId,
+  };
+}
+
+/** Batch multi-size creation for Ready Jersey Stock (1 photo/model -> N size SKUs). */
+export async function handleSaveReadyJerseyBatch(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat menambah Stok Jersey Ready.');
+  }
+
+  const namaModel = String(payload?.namaModel || '').trim();
+  const kodePrefix = String(payload?.kodePrefix || '').trim().toUpperCase();
+  const bahan = String(payload?.bahan || 'Milano').trim() || 'Milano';
+  const warna = String(payload?.warna || 'Custom').trim() || 'Custom';
+  const modelLengan = String(payload?.modelLengan || 'Pendek').trim() || 'Pendek';
+  const hargaBeli = Math.max(0, Math.round(parseFloat(payload?.hargaBeli) || 0));
+  const hargaJual = Math.max(0, Math.round(parseFloat(payload?.hargaJual) || 0));
+  const catatan = String(payload?.catatan || '').trim();
+  const reseller = resolveReadyJerseyReseller(payload?.reseller, namaModel, kodePrefix, catatan);
+  if (!namaModel) throw new Error('Nama Model Jersey wajib diisi.');
+
+  const rawVariants = Array.isArray(payload?.variants) ? payload.variants : [];
+  const cleanVariants = rawVariants
+    .map((v: any) => ({
+      ukuran: String(v?.ukuran || '').trim(),
+      stokPcs: Math.max(0, Math.round(parseFloat(v?.stokPcs) || 0)),
+      kodeBarang: String(v?.kodeBarang || '').trim().toUpperCase(),
+    }))
+    .filter((v: { ukuran: string }) => v.ukuran.length > 0);
+
+  if (cleanVariants.length === 0) {
+    throw new Error('Pilih minimal 1 ukuran jersey untuk dibuat.');
+  }
+
+  const rawFoto = String(payload?.fotoDepanBase64 || '').trim();
+  const compact = formatWibCompactDate();
+  const nowStr = formatWibDateOnly();
+  const metaMap = await getSettingJson<Record<string, ReadyJerseyMeta>>(READY_JERSEY_META_KEY, {});
+  const mediaVersion = Date.now();
+  const createdItems: Array<{ barangId: string; kode: string; ukuran: string; stokPcs: number }> = [];
+
+  for (let idx = 0; idx < cleanVariants.length; idx++) {
+    const v = cleanVariants[idx];
+    const itemId = `RDY-${compact}-${makeRand3()}${idx}`;
+    const sizeSlug = v.ukuran.split(' ')[0].replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6) || `V${idx + 1}`;
+    const autoKode = kodePrefix ? `${kodePrefix}-${sizeSlug}` : `RDY-${itemId.slice(-4)}-${sizeSlug}`;
+    const kode = v.kodeBarang || autoKode;
+    let fotoDepanUrl = '';
+    if (rawFoto.startsWith('data:')) {
+      await setSettingJson(`RDY_IMG_${itemId}`, rawFoto);
+      fotoDepanUrl = `/api/media?type=readyJersey&id=${encodeURIComponent(itemId)}&v=${mediaVersion}`;
+    }
+    createdItems.push({ barangId: itemId, kode, ukuran: v.ukuran, stokPcs: v.stokPcs });
+    metaMap[itemId] = {
+      reseller,
+      namaModel,
+      bahan,
+      ukuran: v.ukuran,
+      warna,
+      modelLengan,
+      hargaJual,
+      fotoDepan: fotoDepanUrl,
+      catatan,
+    };
+  }
+
+  await prisma.$transaction(async (tx) => {
+    for (const c of createdItems) {
+      const nextStatus = c.stokPcs <= 0 ? 'Habis' : c.stokPcs <= 3 ? 'Menipis' : 'Aman';
+      const displayName = `${namaModel} (${c.ukuran})`;
+      await tx.inventoryItem.create({
+        data: {
+          id: c.barangId,
+          kode: c.kode,
+          nama: displayName,
+          kategori: READY_JERSEY_CATEGORY,
+          satuan: 'Pcs',
+          stok: c.stokPcs,
+          hargaBeli,
+          nilaiPersediaan: Math.round(c.stokPcs * hargaBeli),
+          status: nextStatus,
+        },
+      });
+      if (c.stokPcs > 0) {
+        await tx.inventoryMutasi.create({
+          data: {
+            tanggal: nowStr,
+            barangId: c.barangId,
+            jenis: 'Masuk (Stok Ready Baru)',
+            jumlah: c.stokPcs,
+            satuan: 'Pcs',
+            refTransaksi: c.kode,
+            operator: user.namaLengkap,
+            catatan: catatan || `Input massal ${reseller} (${c.ukuran})`,
+          },
+        });
+      }
+    }
+  });
+
+  await setSettingJson(READY_JERSEY_META_KEY, metaMap);
+  const totalPcs = createdItems.reduce((acc, x) => acc + x.stokPcs, 0);
+  await Promise.all([
+    bumpSyncDomains(['inventory', 'order']),
+    logGasActivity(
+      user.userId,
+      user.username,
+      'Tambah Stok Jersey Massal',
+      'Inventory',
+      createdItems[0]?.barangId || compact,
+      '-',
+      `[${reseller}] ${namaModel} • ${createdItems.length} size (${totalPcs} Pcs)`,
+      createdItems.map((c) => `${c.ukuran}:${c.stokPcs}`).join(', ')
+    ),
+  ]);
+
+  return {
+    success: true,
+    createdCount: createdItems.length,
+    totalPcs,
+    message: `Berhasil membuat ${createdItems.length} ukuran "${namaModel}" (${reseller}) — total ${totalPcs} Pcs!`,
   };
 }
 
 export async function handleAdjustReadyJerseyStock(payload: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
-  if (!isOwnerOrAdminRole(user.role) && !isKepalaProduksiRole(user.role)) {
-    throw new Error('Akses ditolak: Hanya Owner, Admin, atau Kepala Produksi yang dapat mengubah stok.');
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat mengubah Stok Jersey Ready.');
   }
   const barangId = String(payload?.barangId || '').trim();
   const mode = String(payload?.jenis || 'Masuk').trim();
@@ -1673,19 +1885,19 @@ export async function handleAdjustReadyJerseyStock(payload: any, token?: string 
     }),
     ...(mutQty > 0
       ? [
-          prisma.inventoryMutasi.create({
-            data: {
-              tanggal: nowStr,
-              barangId,
-              jenis: mutJenis,
-              jumlah: mutQty,
-              satuan: 'Pcs',
-              refTransaksi: item.kode,
-              operator: user.namaLengkap,
-              catatan,
-            },
-          }),
-        ]
+        prisma.inventoryMutasi.create({
+          data: {
+            tanggal: nowStr,
+            barangId,
+            jenis: mutJenis,
+            jumlah: mutQty,
+            satuan: 'Pcs',
+            refTransaksi: item.kode,
+            operator: user.namaLengkap,
+            catatan,
+          },
+        }),
+      ]
       : []),
   ]);
 
