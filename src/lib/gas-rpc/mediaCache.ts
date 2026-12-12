@@ -155,13 +155,23 @@ export async function getOrderPaymentBuktiMetaMap(orderId: string): Promise<Reco
   const rows = await prisma.$queryRaw<Array<{ id: string; bu: string }>>(Prisma.sql`
     SELECT
       "id",
-      CASE WHEN COALESCE("buktiUrl", '') IN ('', '-') THEN COALESCE("buktiUrl", '-') WHEN "buktiUrl" LIKE 'data:%' THEN 'DATA:' || md5("buktiUrl") ELSE "buktiUrl" END AS bu
+      CASE
+        WHEN COALESCE("buktiUrl", '') IN ('', '-') THEN COALESCE("buktiUrl", '-')
+        WHEN "buktiUrl" LIKE 'data:application/pdf%' THEN 'PDF:' || md5("buktiUrl")
+        WHEN "buktiUrl" LIKE 'data:%' THEN 'DATA:' || md5("buktiUrl")
+        ELSE "buktiUrl"
+      END AS bu
     FROM "OrderPayment"
     WHERE "orderId" = ${orderId}
   `);
   const map: Record<string, string> = {};
   for (const r of rows) {
-    map[r.id] = dehydratePhotoMeta(r.bu, { type: 'payment', id: r.id });
+    if (String(r.bu || '').startsWith('PDF:')) {
+      const v = r.bu.slice(4, 16) || '1';
+      map[r.id] = `/api/media?type=payment&id=${encodeURIComponent(r.id)}&fmt=pdf&v=${encodeURIComponent(v)}`;
+    } else {
+      map[r.id] = dehydratePhotoMeta(r.bu, { type: 'payment', id: r.id });
+    }
   }
   return map;
 }

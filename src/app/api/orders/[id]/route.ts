@@ -1,18 +1,26 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { isOwnerOrAdminRole } from '@/lib/gas-rpc/context';
+import {
+  getOrderItemPhotoMetaMap,
+  getOrderPaymentBuktiMetaMap,
+  ORDER_ITEM_LIGHT_SELECT,
+} from '@/lib/gas-rpc/mediaCache';
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { id } = await context.params;
+  const canSeeFinance = isOwnerOrAdminRole(user.role);
+
   const order = await prisma.order.findFirst({
     where: { OR: [{ id }, { nomorOrder: id }] },
     include: {
-      items: true,
+      items: { select: ORDER_ITEM_LIGHT_SELECT },
       namesets: true,
-      payments: true,
+      payments: canSeeFinance,
       sublim: true,
       qc: true,
       konveksiKirim: true,
@@ -22,7 +30,43 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   });
 
   if (!order) return NextResponse.json({ error: 'Order tidak ditemukan.' }, { status: 404 });
-  return NextResponse.json({ order });
+  if (order.isDeleted && !canSeeFinance) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
+  const [photoMap, buktiMap] = await Promise.all([
+    getOrderItemPhotoMetaMap([order.id]),
+    canSeeFinance ? getOrderPaymentBuktiMetaMap(order.id) : Promise.resolve({} as Record<string, string>),
+  ]);
+
+  const safeOrder = {
+    ...order,
+    hargaKotor: canSeeFinance ? order.hargaKotor : null,
+    diskon: canSeeFinance ? order.diskon : null,
+    biayaTambahan: canSeeFinance ? order.biayaTambahan : null,
+    biayaAdminMarketplace: canSeeFinance ? order.biayaAdminMarketplace : null,
+    totalTagihan: canSeeFinance ? order.totalTagihan : null,
+    totalBayar: canSeeFinance ? order.totalBayar : null,
+    sisaTagihan: canSeeFinance ? order.sisaTagihan : null,
+    statusBayar: canSeeFinance ? order.statusBayar : '-',
+    items: order.items.map((it) => ({
+      ...it,
+      hargaSatuan: canSeeFinance ? it.hargaSatuan : 0,
+      subtotal: canSeeFinance ? it.subtotal : 0,
+      fotoDepan: photoMap[it.id]?.fotoDepan || '',
+      fotoBelakang: photoMap[it.id]?.fotoBelakang || '',
+      fotoKerah: photoMap[it.id]?.fotoKerah || '',
+      fotoBawah: photoMap[it.id]?.fotoBawah || '',
+    })),
+    payments: canSeeFinance && Array.isArray(order.payments)
+      ? order.payments.map((p) => ({
+          ...p,
+          buktiUrl: buktiMap[p.id] || '-',
+        }))
+      : [],
+  };
+
+  return NextResponse.json({ order: safeOrder, canSeeFinance });
 }
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {

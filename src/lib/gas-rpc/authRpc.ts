@@ -35,6 +35,11 @@ import {
   dehydrateRawPhotoValue,
   withServerMicroCache,
 } from './mediaCache';
+import {
+  MAX_COMPACT_IMAGE_BYTES,
+  canAccessSignatureOrPaymentRole,
+  validateAndNormalizeDataUri,
+} from '@/lib/mediaSecurity';
 
 export const DEFAULT_BUSINESS_PROFILE = {
   namaUsaha: 'ARTEES SUBLIME PRINTING',
@@ -68,11 +73,10 @@ function sanitizeBusinessProfileInput(raw: any) {
 }
 
 function normalizeImageDataUri(base64Data: unknown, mimeType?: unknown): string {
-  const s = String(base64Data || '').trim();
-  if (!s) throw new Error('Data gambar tidak ditemukan.');
-  if (s.length > 2_000_000) throw new Error('Ukuran file gambar maksimal 1 MB.');
-  const mime = String(mimeType || 'image/png').trim() || 'image/png';
-  return s.includes('base64,') ? s : `data:${mime};base64,${s}`;
+  return validateAndNormalizeDataUri(base64Data, 'RASTER_IMAGE_ONLY', {
+    mimeHint: mimeType || 'image/png',
+    maxBytes: MAX_COMPACT_IMAGE_BYTES,
+  }).dataUri;
 }
 
 export async function handleAuthLogin(username: string, password: string, clientIp = 'direct-local') {
@@ -424,8 +428,10 @@ export async function handleDeleteUser(userId: string, token?: string | null, co
   return { success: true, message: 'Akun "' + target.namaLengkap + '" berhasil dihapus.' };
 }
 
-export async function handleGetAppBranding() {
-  return withServerMicroCache('appBranding', ['master'], 60000, async () => {
+export async function handleGetAppBranding(token?: string | null, cookieUser?: GasUser | null) {
+  const verified = (token ? await verifyGasToken(token) : null) || cookieUser || null;
+  const activeUser = verified && verified.userId && (await isUserActiveInDb(verified.userId)) ? verified : null;
+  const base = await withServerMicroCache('appBranding', ['master'], 60000, async () => {
     const [logoUrl, signatureUrl, savedProfile, avatarMap] = await Promise.all([
       getAppBrandingLogoMeta(),
       getAppSignatureMeta(),
@@ -439,6 +445,25 @@ export async function handleGetAppBranding() {
       roleAvatars: avatarMap,
     };
   });
+
+  if (!activeUser) {
+    return {
+      logoUrl: base.logoUrl,
+      signatureUrl: '',
+      businessProfile: {
+        namaUsaha: base.businessProfile.namaUsaha,
+        tagline: base.businessProfile.tagline,
+      },
+      roleAvatars: {},
+    };
+  }
+
+  return {
+    logoUrl: base.logoUrl,
+    signatureUrl: canAccessSignatureOrPaymentRole(activeUser.role) ? base.signatureUrl : '',
+    businessProfile: base.businessProfile,
+    roleAvatars: base.roleAvatars,
+  };
 }
 
 export async function handleSaveSignatureLogo(payload: any, token?: string | null, cookieUser?: GasUser | null) {
@@ -487,10 +512,7 @@ export async function handleSaveAppLogo(payload: any, token?: string | null, coo
     await logGasActivity(user.userId, user.username, 'Reset Logo Aplikasi', 'Settings', 'APP_LOGO', '-', 'Default', 'Reset logo aplikasi');
     return { success: true, logoUrl, message: 'Logo aplikasi dikembalikan ke default!' };
   }
-  const base64Data = String(payload?.base64Data || '');
-  if (!base64Data) throw new Error('Data gambar logo tidak ditemukan.');
-  const mime = payload?.mimeType || 'image/png';
-  const dataUri = base64Data.includes('base64,') ? base64Data : `data:${mime};base64,${base64Data}`;
+  const dataUri = normalizeImageDataUri(payload?.base64Data, payload?.mimeType);
   await setSettingJson('APP_LOGO_URL', dataUri);
   await logGasActivity(user.userId, user.username, 'Ganti Logo Aplikasi', 'Settings', 'APP_LOGO', '-', 'Custom Logo', 'Update logo aplikasi');
   return { success: true, logoUrl: dehydrateRawPhotoValue(dataUri, { type: 'branding', id: 'APP_LOGO_URL' }), message: 'Logo aplikasi berhasil diperbarui!' };

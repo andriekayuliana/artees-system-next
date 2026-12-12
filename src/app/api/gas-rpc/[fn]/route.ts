@@ -333,7 +333,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         result = await handleDeleteUser(String(param || args[0] || ''), token, cookieUser);
         break;
       case 'apiGetAppBranding':
-        result = await handleGetAppBranding();
+        result = await handleGetAppBranding(token, cookieUser);
         break;
       case 'apiSaveAppLogo':
         result = await handleSaveAppLogo(param, token, cookieUser);

@@ -18,6 +18,7 @@ import {
   setSettingJson,
   bumpSyncDomains,
 } from './context';
+import { validateAndNormalizeDataUri } from '@/lib/mediaSecurity';
 
 export async function handleGetInventory(filters: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
@@ -1710,7 +1711,10 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
   let fotoHash = String(metaMap[itemId]?.fotoHash || '');
   let groupKey = String(payload?.groupKey || metaMap[itemId]?.groupKey || '').trim();
 
-  const rawFoto = String(payload?.fotoDepanBase64 || '').trim();
+  const rawFotoInput = String(payload?.fotoDepanBase64 || '').trim();
+  const rawFoto = rawFotoInput && !payload?.removeFoto
+    ? validateAndNormalizeDataUri(rawFotoInput, 'RASTER_IMAGE_ONLY').dataUri
+    : '';
   const copyFotoFromId = String(payload?.copyFotoFromBarangId || '').trim();
   if (payload?.removeFoto) {
     await prisma.appSetting.deleteMany({ where: { key: `RDY_IMG_${itemId}` } });
@@ -1865,7 +1869,8 @@ export async function handleSaveReadyJerseyBatch(payload: any, token?: string | 
     throw new Error('Pilih minimal 1 ukuran jersey untuk dibuat.');
   }
 
-  const rawFoto = String(payload?.fotoDepanBase64 || '').trim();
+  const rawFotoInput = String(payload?.fotoDepanBase64 || '').trim();
+  const rawFoto = rawFotoInput ? validateAndNormalizeDataUri(rawFotoInput, 'RASTER_IMAGE_ONLY').dataUri : '';
   const compact = formatWibCompactDate();
   const nowStr = formatWibDateOnly();
   const metaMap = await getSettingJson<Record<string, ReadyJerseyMeta>>(READY_JERSEY_META_KEY, {});
@@ -1982,15 +1987,11 @@ export async function handleAnalyzeReadyJerseyPhoto(payload: any, token?: string
   const rawData = String(payload?.base64Data || '').trim();
   if (!rawData) throw new Error('Data gambar wajib dikirim.');
 
-  let mimeType = String(payload?.mimeType || '').trim();
-  let pureBase64 = rawData;
-  const dataUriMatch = /^data:([^;]+);base64,(.+)$/i.exec(rawData);
-  if (dataUriMatch) {
-    mimeType = mimeType || dataUriMatch[1];
-    pureBase64 = dataUriMatch[2];
-  }
-  mimeType = mimeType || 'image/jpeg';
-  pureBase64 = pureBase64.replace(/\s+/g, '');
+  const validated = validateAndNormalizeDataUri(rawData, 'RASTER_IMAGE_ONLY', {
+    mimeHint: payload?.mimeType || 'image/jpeg',
+  });
+  const mimeType = validated.mime;
+  const pureBase64 = validated.dataUri.split(',')[1] || '';
 
   const canSeeModal = isOwnerRole(user.role);
   const fotoHash = computeReadyFotoSha256(pureBase64);

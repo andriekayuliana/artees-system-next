@@ -40,6 +40,7 @@ import {
   dehydrateRawPhotoValue,
   withServerMicroCache,
 } from './mediaCache';
+import { sanitizeAndValidateMediaInput, validateAndNormalizeDataUri } from '@/lib/mediaSecurity';
 
 function extractSuratJalanColors(text: string): string {
   const s = String(text || '').toLowerCase();
@@ -621,12 +622,15 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
   };
   const resolvePhoto = (existingUrl: string, b64OrRef: string | undefined): string => {
     const restoredExisting = unwrapExistingMediaUrl(existingUrl);
-    if (!b64OrRef) return restoredExisting;
+    if (!b64OrRef) return sanitizeAndValidateMediaInput(restoredExisting, 'RASTER_IMAGE_ONLY');
     const s = String(b64OrRef);
-    if (s.startsWith('@REF:')) return uploadedByRef[s.substring(5)] || restoredExisting;
+    if (s.startsWith('@REF:')) {
+      const refVal = uploadedByRef[s.substring(5)] || restoredExisting;
+      return sanitizeAndValidateMediaInput(refVal, 'RASTER_IMAGE_ONLY');
+    }
     const restoredRef = unwrapExistingMediaUrl(s);
-    if (restoredRef !== s) return restoredRef;
-    return s.startsWith('data:') || s.startsWith('http') ? s : `data:image/jpeg;base64,${s}`;
+    if (restoredRef !== s) return sanitizeAndValidateMediaInput(restoredRef, 'RASTER_IMAGE_ONLY');
+    return sanitizeAndValidateMediaInput(s, 'RASTER_IMAGE_ONLY');
   };
 
   let nomorOrder = payload.nomorOrder || existingOrder?.nomorOrder;
@@ -937,24 +941,26 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
       if (!ep) continue;
       const rawUrl = String(ep.url || ep.dataUrl || '').trim();
       if (!rawUrl) continue;
+      const safeMediaVal = sanitizeAndValidateMediaInput(rawUrl, 'RASTER_IMAGE_ONLY');
+      if (!safeMediaVal) continue;
       const label = String(ep.label || '').trim() || `Panel Aplikasi #${pi + 1}`;
-      if (rawUrl.startsWith('data:')) {
+      if (safeMediaVal.startsWith('data:')) {
         const imgId = `MP-${compactDate}-${Math.floor(10000 + Math.random() * 90000)}-${pi + 1}`;
-        await setSettingJson(`MKL_IMG_${imgId}`, rawUrl);
+        await setSettingJson(`MKL_IMG_${imgId}`, safeMediaVal);
         keptIds.add(imgId);
         nextList.push({
           id: imgId,
           label,
-          url: `/api/media?type=makloonPanel&id=${encodeURIComponent(imgId)}&v=${rawUrl.length}`,
+          url: `/api/media?type=makloonPanel&id=${encodeURIComponent(imgId)}&v=${safeMediaVal.length}`,
         });
       } else {
-        const parsedRef = parseMediaRefFromUrl(rawUrl);
+        const parsedRef = parseMediaRefFromUrl(safeMediaVal);
         const existingId = (parsedRef && parsedRef.type === 'makloonPanel' ? parsedRef.id : '') || String(ep.id || '').trim();
         if (existingId) keptIds.add(existingId);
         nextList.push({
           id: existingId || `MP-EXT-${pi + 1}`,
           label,
-          url: rawUrl,
+          url: safeMediaVal,
         });
       }
     }
@@ -1069,6 +1075,9 @@ export async function handleSavePayment(payload: any, token?: string | null, coo
   const noPayment = 'PAY-' + compactDate + '-' + String(payCount + 1).padStart(4, '0');
   const paymentId = 'PAY-ID-' + compactDate + '-' + Math.floor(Math.random() * 10000);
 
+  const safeBuktiUrl = payload?.buktiUrl
+    ? sanitizeAndValidateMediaInput(payload.buktiUrl, 'PAYMENT_PROOF', { mimeHint: payload?.buktiMimeType })
+    : '';
   const newPaid = (ord.totalBayar || 0) + nominal;
   const newSisa = (ord.totalTagihan || 0) - newPaid;
   let newStatus = 'Belum Bayar';
@@ -1085,7 +1094,7 @@ export async function handleSavePayment(payload: any, token?: string | null, coo
         tahap: payload.tahapBayar || 'DP',
         metode: payload.metodeBayar || 'Transfer',
         nominal,
-        buktiUrl: payload.buktiUrl || '',
+        buktiUrl: safeBuktiUrl,
         catatan: payload.catatan || '-',
         createdBy: user.namaLengkap,
       },
@@ -1130,6 +1139,10 @@ export async function handleSaveCustomerBulkPayment(payload: any, token?: string
 
   const nominal = Math.round(parseFloat(payload?.nominal) || 0);
   if (nominal <= 0) throw new Error('Nominal pembayaran harus lebih besar dari Rp 0.');
+
+  const safeBulkBuktiUrl = payload?.buktiUrl
+    ? sanitizeAndValidateMediaInput(payload.buktiUrl, 'PAYMENT_PROOF', { mimeHint: payload?.buktiMimeType })
+    : '';
 
   const strategyRaw = String(payload?.strategy || 'orders_first_fifo').trim();
   const strategy =
@@ -1338,7 +1351,7 @@ export async function handleSaveCustomerBulkPayment(payload: any, token?: string
           tahap,
           metode: metodeBayar,
           nominal: alloc,
-          buktiUrl: String(payload?.buktiUrl || ''),
+          buktiUrl: safeBulkBuktiUrl,
           catatan: noteText,
           createdBy: user.namaLengkap,
         },
@@ -1613,7 +1626,6 @@ export async function handleUploadOrderPhoto(args: unknown[], cookieUser?: GasUs
   }
   if (!orderId || !slotKey || !base64Data) throw new Error('Parameter upload tidak lengkap.');
 
-  const dataUri = base64Data.includes(';base64,') ? base64Data : `data:${mimeType || 'image/jpeg'};base64,${base64Data}`;
   const slotMap: Record<string, string> = {
     fotoDepan: 'fotoDepan',
     fotoBelakang: 'fotoBelakang',
@@ -1621,11 +1633,15 @@ export async function handleUploadOrderPhoto(args: unknown[], cookieUser?: GasUs
     fotoBawah: 'fotoBawah',
   };
   const col = slotMap[slotKey];
-  if (col) {
-    const firstItem = await prisma.orderItem.findFirst({ where: { orderId }, select: { id: true } });
-    if (firstItem) {
-      await prisma.orderItem.update({ where: { id: firstItem.id }, data: { [col]: dataUri } });
-    }
+  if (!col) throw new Error('Slot foto tidak valid.');
+
+  const safeDataUri = sanitizeAndValidateMediaInput(base64Data, 'RASTER_IMAGE_ONLY', {
+    mimeHint: mimeType || 'image/jpeg',
+    allowEmpty: false,
+  });
+  const firstItem = await prisma.orderItem.findFirst({ where: { orderId }, select: { id: true } });
+  if (firstItem) {
+    await prisma.orderItem.update({ where: { id: firstItem.id }, data: { [col]: safeDataUri } });
   }
   await logGasActivity(user.userId, user.username, 'Upload Foto ' + slotKey, 'Order', orderId, '-', 'Saved', 'Upload referensi foto');
   try {
@@ -1643,7 +1659,7 @@ export async function handleUploadOrderPhoto(args: unknown[], cookieUser?: GasUs
   } catch (rtErr) {
     console.error('[RealtimeOrderPhotoError]', rtErr);
   }
-  return { success: true, message: 'Foto referensi berhasil diunggah!', fileId: 'NEON-IMG', url: dataUri, slotKey, orderId };
+  return { success: true, message: 'Foto referensi berhasil diunggah!', fileId: 'NEON-IMG', url: safeDataUri, slotKey, orderId };
 }
 
 export async function handleReturOrder(payload: any, token?: string | null, cookieUser?: GasUser | null) {
@@ -1859,8 +1875,9 @@ export async function handleUploadReturPhoto(payload: any, token?: string | null
   if (!isOwnerOrAdminRole(user.role)) throw new Error('Akses ditolak.');
   const item = await prisma.returStock.findUnique({ where: { id: payload.returId } });
   if (!item) throw new Error('Data retur tidak ditemukan.');
-  const b64 = String(payload.base64Data || '');
-  const dataUri = b64.includes('base64,') ? b64 : `data:${payload.mimeType || 'image/jpeg'};base64,${b64}`;
+  const dataUri = validateAndNormalizeDataUri(payload?.base64Data, 'RASTER_IMAGE_ONLY', {
+    mimeHint: payload?.mimeType || 'image/jpeg',
+  }).dataUri;
   await prisma.returStock.update({ where: { id: item.id }, data: { fotoDepan: dataUri } });
   await logGasActivity(user.userId, user.username, 'Upload Foto Retur', 'Inventory', item.id, '-', 'Saved', 'Upload foto depan barang retur');
   return { success: true, message: 'Foto produk retur berhasil diunggah!', url: dehydrateRawPhotoValue(dataUri, { type: 'retur', id: item.id }) };

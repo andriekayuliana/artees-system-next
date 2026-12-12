@@ -29,6 +29,7 @@ import {
   OrderItemPhotoUrls,
 } from './mediaCache';
 import { READY_ORDER_ITEMS_KEY } from './inventoryRpc';
+import { decodeSafeStoredMedia, fetchSafeExternalImage, MAX_EXTERNAL_FETCH_BYTES } from '@/lib/mediaSecurity';
 
 const ORDER_ITEM_LIGHT_SELECT = {
   id: true,
@@ -3278,38 +3279,24 @@ async function resolveCatalogImage(
   }
 
   let resolved: ResolvedCatalogImage | null = null;
-  if (src.startsWith('data:image/')) {
-    const commaIdx = src.indexOf(',');
-    if (commaIdx !== -1) {
-      const meta = src.slice(5, commaIdx);
-      const b64Part = src.slice(commaIdx + 1);
-      if (b64Part) {
-        try {
-          const buf = Buffer.from(b64Part, 'base64');
-          if (buf.length > 0) {
-            const hash = crypto.createHash('sha256').update(buf).digest('hex');
-            const det = detectImageFormatFromBuffer(buf, meta);
-            resolved = { dataUri: `data:${det.mime};base64,${b64Part}`, hash, format: det.format };
-          }
-        } catch { }
-      }
+  if (src.startsWith('data:')) {
+    const safeMedia = decodeSafeStoredMedia(src, 'RASTER_IMAGE_ONLY');
+    if (safeMedia && safeMedia.buffer.length > 0 && safeMedia.mime !== 'image/gif') {
+      const hash = crypto.createHash('sha256').update(safeMedia.buffer).digest('hex');
+      const det = detectImageFormatFromBuffer(safeMedia.buffer, safeMedia.mime);
+      resolved = { dataUri: safeMedia.dataUri, hash, format: det.format };
     }
-  } else if (src.startsWith('http://') || src.startsWith('https://')) {
-    try {
-      const res = await fetch(src, { signal: AbortSignal.timeout(10000) });
-      if (res.ok) {
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length > 0) {
-          const hash = crypto.createHash('sha256').update(buf).digest('hex');
-          const det = detectImageFormatFromBuffer(buf, res.headers.get('content-type'));
-          resolved = {
-            dataUri: `data:${det.mime};base64,${buf.toString('base64')}`,
-            hash,
-            format: det.format,
-          };
-        }
-      }
-    } catch { }
+  } else if (src.startsWith('https://')) {
+    const safeFetched = await fetchSafeExternalImage(src, { maxBytes: MAX_EXTERNAL_FETCH_BYTES });
+    if (safeFetched && safeFetched.buffer.length > 0 && safeFetched.mime !== 'image/gif') {
+      const hash = crypto.createHash('sha256').update(safeFetched.buffer).digest('hex');
+      const det = detectImageFormatFromBuffer(safeFetched.buffer, safeFetched.mime);
+      resolved = {
+        dataUri: safeFetched.dataUri,
+        hash,
+        format: det.format,
+      };
+    }
   }
 
   cache.set(originalKey, resolved);

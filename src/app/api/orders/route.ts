@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { getOrderItemPhotoMetaMap, ORDER_ITEM_LIGHT_SELECT, invalidateServerMicroCache } from '@/lib/gas-rpc/mediaCache';
+import { sanitizeAndValidateMediaInput } from '@/lib/mediaSecurity';
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();
@@ -175,10 +176,10 @@ export async function POST(req: Request) {
         totalPcs: q,
         hargaSatuan: h,
         subtotal: Math.round(q * h),
-        fotoDepan: strOr(it.fotoDepan, ''),
-        fotoBelakang: strOr(it.fotoBelakang, ''),
-        fotoKerah: strOr(it.fotoKerah, ''),
-        fotoBawah: strOr(it.fotoBawah, ''),
+        fotoDepan: sanitizeAndValidateMediaInput(it.fotoDepan, 'RASTER_IMAGE_ONLY'),
+        fotoBelakang: sanitizeAndValidateMediaInput(it.fotoBelakang, 'RASTER_IMAGE_ONLY'),
+        fotoKerah: sanitizeAndValidateMediaInput(it.fotoKerah, 'RASTER_IMAGE_ONLY'),
+        fotoBawah: sanitizeAndValidateMediaInput(it.fotoBawah, 'RASTER_IMAGE_ONLY'),
         catatanItem: catItem,
       });
 

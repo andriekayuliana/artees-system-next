@@ -477,7 +477,7 @@ function applyTopAppLogo(logoUrl) {
   }
   if (prev) {
     prev.innerHTML = logoUrl
-      ? '<img src="' + logoUrl + '" style="max-height:64px;max-width:180px;object-fit:contain;border-radius:8px;">'
+      ? '<img src="' + escExcelHtml_(logoUrl) + '" style="max-height:64px;max-width:180px;object-fit:contain;border-radius:8px;">'
       : '<span style="font-size:16px;font-weight:900;color:#4f46e5;">A — Default</span>';
   }
 }
@@ -13980,6 +13980,7 @@ function handleSaveOrder(e, tipeOrder, editOrderId) {
 // Payment Modal (Dengan Riwayat Pembayaran, Revisi/Hapus Owner/Admin, & Peringatan Kelebihan Bayar)
 function openPaymentModal(orderId, noOrder, sisa) {
   window._activePaymentModal = { orderId: orderId, noOrder: noOrder, sisa: parseFloat(sisa) || 0, payments: [] };
+  window._payBuktiUpload = null;
   var sisaNum = parseFloat(sisa) || 0;
   var sisaLabel = sisaNum < 0
     ? ('<strong style="color:#dc2626;">Kelebihan Bayar Rp ' + Math.abs(sisaNum).toLocaleString('id-ID') + ' (Sisa -Rp ' + Math.abs(sisaNum).toLocaleString('id-ID') + ')</strong>')
@@ -14024,9 +14025,14 @@ function openPaymentModal(orderId, noOrder, sisa) {
               '</select>' +
             '</div>' +
           '</div>' +
-          '<div style="margin-bottom:12px;">' +
+          '<div style="margin-bottom:10px;">' +
             '<label style="font-size:12px;font-weight:600;">Nominal Dibayar (Rp) *</label>' +
             '<input type="number" id="payNominal" class="input-control" style="width:100%;" min="1" required value="' + (sisaNum > 0 ? sisaNum : '') + '">' +
+          '</div>' +
+          '<div style="margin-bottom:12px;">' +
+            '<label style="font-size:12px;font-weight:600;">Bukti Transfer / PDF (Opsional • JPG, PNG, WebP, PDF maks. 5 MB)</label>' +
+            '<input type="file" id="payBuktiFileInput" accept="image/jpeg,image/png,image/webp,application/pdf" class="input-control" style="width:100%;font-size:11.5px;padding:5px;" onchange="handlePaymentBuktiFileChange_(event, \'single\')">' +
+            '<div id="payBuktiFileStatus" style="font-size:11px;color:var(--text-muted);margin-top:4px;"></div>' +
           '</div>' +
           '<div class="modal-footer" style="padding:12px 0 0 0;background:transparent;">' +
             '<button type="button" class="btn btn-secondary" onclick="closeModal()">Tutup</button>' +
@@ -14117,10 +14123,24 @@ function renderPaymentModalHistory(editingPaymentId) {
       '</div>';
     }
 
+    var safeBukti = (p.buktiUrl && p.buktiUrl !== '-') ? String(p.buktiUrl) : '';
+    var isPdfBukti = safeBukti && (/fmt=pdf/i.test(safeBukti) || /\.pdf($|\?)/i.test(safeBukti) || safeBukti.indexOf('data:application/pdf') === 0);
+    var escBuktiUrl = escExcelHtml_(safeBukti);
+    var escBuktiTitle = escExcelHtml_('Bukti_' + (p.nomorPayment || 'Bayar'));
+    var buktiActionsHtml = safeBukti
+      ? ('<div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;">' +
+          (isPdfBukti
+            ? '<button type="button" class="btn btn-secondary btn-sm" style="padding:2px 7px;font-size:10.5px;color:#0f766e;" data-media-url="' + escBuktiUrl + '" onclick="window.open(this.getAttribute(\'data-media-url\'), \'_blank\', \'noopener\')">📄 Lihat PDF</button>'
+            : '<button type="button" class="btn btn-secondary btn-sm" style="padding:2px 7px;font-size:10.5px;color:#0f766e;" data-media-url="' + escBuktiUrl + '" data-media-title="' + escBuktiTitle + '" onclick="openLightbox(this.getAttribute(\'data-media-url\'), this.getAttribute(\'data-media-title\'))">🖼️ Lihat Bukti</button>') +
+          '<button type="button" class="btn btn-secondary btn-sm" style="padding:2px 7px;font-size:10.5px;" data-media-url="' + escBuktiUrl + '" data-media-title="' + escBuktiTitle + '" onclick="downloadArteesMediaFile_(this.getAttribute(\'data-media-url\'), this.getAttribute(\'data-media-title\'))">⬇️ Unduh</button>' +
+        '</div>')
+      : '';
+
     return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px;border-bottom:1px solid #f1f5f9;">' +
       '<div>' +
         '<div style="color:var(--text-main);font-weight:700;">' + (p.nomorPayment || '-') + ' • <span style="color:#16a34a;">Rp ' + (parseFloat(p.nominal) || 0).toLocaleString('id-ID') + '</span></div>' +
         '<div style="font-size:11px;color:var(--text-muted);">' + (p.tanggal || '-') + ' • ' + (p.tahap || '-') + ' • ' + (p.metode || '-') + ' • Oleh: ' + (p.createdBy || '-') + '</div>' +
+        buktiActionsHtml +
       '</div>' +
       (canManage
         ? '<div style="display:flex;gap:4px;flex-shrink:0;">' +
@@ -14165,6 +14185,63 @@ function deleteOrderPaymentRow(btn, paymentId, noPayment, nominal) {
   });
 }
 
+function handlePaymentBuktiFileChange_(event, mode) {
+  var file = event.target && event.target.files && event.target.files[0];
+  var statusId = mode === 'bulk' ? 'bulkPayBuktiStatus' : 'payBuktiFileStatus';
+  var statusEl = document.getElementById(statusId);
+  if (!file) {
+    if (mode === 'bulk') window._bulkPayBuktiUpload = null;
+    else window._payBuktiUpload = null;
+    if (statusEl) statusEl.textContent = '';
+    return;
+  }
+  var allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf'];
+  var mime = String(file.type || '').toLowerCase();
+  var extOk = /\.(jpe?g|png|webp|pdf)$/i.test(String(file.name || ''));
+  if ((mime && allowed.indexOf(mime) === -1) || (!mime && !extOk)) {
+    showToast('Format bukti transfer harus JPG, PNG, WebP, atau PDF!', 'error');
+    event.target.value = '';
+    if (mode === 'bulk') window._bulkPayBuktiUpload = null;
+    else window._payBuktiUpload = null;
+    if (statusEl) statusEl.textContent = '';
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    showToast('Ukuran file bukti maksimal 5 MB!', 'error');
+    event.target.value = '';
+    if (mode === 'bulk') window._bulkPayBuktiUpload = null;
+    else window._payBuktiUpload = null;
+    if (statusEl) statusEl.textContent = '';
+    return;
+  }
+  var reader = new FileReader();
+  reader.onload = function(ev) {
+    var obj = { dataUri: String((ev && ev.target && ev.target.result) || ''), mimeType: mime || '', fileName: file.name || '' };
+    if (mode === 'bulk') window._bulkPayBuktiUpload = obj;
+    else window._payBuktiUpload = obj;
+    if (statusEl) statusEl.textContent = 'Siap diunggah: ' + (file.name || 'lampiran') + ' (' + Math.ceil(file.size / 1024) + ' KB)';
+  };
+  reader.readAsDataURL(file);
+}
+
+function downloadArteesMediaFile_(rawUrl, titleHint) {
+  var url = String(rawUrl || '').trim();
+  if (!url || url === '-') return;
+  var resolved = resolveArteesImgUrl(url, 'w1600');
+  var target = resolved;
+  if (resolved.indexOf('/api/media?') === 0 || resolved.indexOf('/api/drive-image?') === 0) {
+    target = resolved + (resolved.indexOf('?') !== -1 ? '&' : '?') + 'download=1';
+  }
+  var a = document.createElement('a');
+  a.href = target;
+  var safeName = String(titleHint || 'artees-media').replace(/[^a-zA-Z0-9_.-]+/g, '_').slice(0, 64);
+  a.download = safeName || 'artees-media';
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 function handleSavePayment(e, orderId) {
   e.preventDefault();
   var btn = document.getElementById('btnSavePaySubmit');
@@ -14181,10 +14258,13 @@ function handleSavePayment(e, orderId) {
     orderId: orderId,
     tahapBayar: document.getElementById('payTahap').value,
     metodeBayar: document.getElementById('payMetode').value,
-    nominal: nominal
+    nominal: nominal,
+    buktiUrl: window._payBuktiUpload ? window._payBuktiUpload.dataUri : '',
+    buktiMimeType: window._payBuktiUpload ? window._payBuktiUpload.mimeType : ''
   };
 
   callBackend('apiSavePayment', payload, btn).then(function(res) {
+    window._payBuktiUpload = null;
     showToast(res.message, 'success');
     closeModal();
     renderActiveView(appState.currentTab);
@@ -14202,6 +14282,7 @@ window._bulkPayState = window._bulkPayState || {
 };
 
 function openCustomerBulkPaymentModal(preselectCustomer) {
+  window._bulkPayBuktiUpload = null;
   var targetCust = String(preselectCustomer || '').trim();
   openModal(
     '<div class="modal-card" style="max-width:740px;width:96vw;">' +
@@ -14367,6 +14448,11 @@ function renderCustomerBulkPaymentBody_() {
         '<label style="font-size:11.5px;font-weight:700;">Catatan / Keterangan Transfer (Opsional)</label>' +
         '<input type="text" id="bulkPayCatatan" class="input-control" style="width:100%;font-size:12px;" placeholder="Contoh: TF BCA an ARC tgl 7 Des">' +
       '</div>' +
+      '<div style="margin-bottom:10px;">' +
+        '<label style="font-size:11.5px;font-weight:700;">Bukti Transfer / PDF (Opsional • JPG, PNG, WebP, PDF maks. 5 MB)</label>' +
+        '<input type="file" id="bulkPayBuktiInput" accept="image/jpeg,image/png,image/webp,application/pdf" class="input-control" style="width:100%;font-size:11.5px;padding:5px;" onchange="handlePaymentBuktiFileChange_(event, \'bulk\')">' +
+        '<div id="bulkPayBuktiStatus" style="font-size:11px;color:var(--text-muted);margin-top:4px;"></div>' +
+      '</div>' +
       '<div id="bulkPayPreviewBox" style="margin-bottom:12px;"></div>' +
       '<div class="modal-footer" style="padding:10px 0 0 0;background:transparent;">' +
         '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
@@ -14502,8 +14588,11 @@ function submitCustomerBulkPayment_(e) {
     manualOrderIds: manualIds,
     metodeBayar: metodeBayar,
     tanggalBayar: tanggalBayar,
-    catatan: catatan
+    catatan: catatan,
+    buktiUrl: window._bulkPayBuktiUpload ? window._bulkPayBuktiUpload.dataUri : '',
+    buktiMimeType: window._bulkPayBuktiUpload ? window._bulkPayBuktiUpload.mimeType : ''
   }, btn).then(function(res) {
+    window._bulkPayBuktiUpload = null;
     showToast(res.message, 'success');
     showBulkPayReceiptModal_(res);
     renderActiveView(appState.currentTab);
@@ -14920,7 +15009,10 @@ function openLightbox(imgUrl, title) {
     '<div class="lightbox-content">' +
       '<button class="lightbox-close" onclick="closeLightbox()">✕</button>' +
       '<img src="' + resolvedUrl.replace(/"/g, '&quot;') + '" data-raw-src="' + safeRaw + '" data-img-sz="w1200" alt="' + safeAlt + '" onerror="handleArteesImgError(this)">' +
-      '<div class="lightbox-title">' + (title || 'Preview Gambar Google Drive') + '</div>' +
+      '<div class="lightbox-title" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">' +
+        '<span>' + escExcelHtml_(title || 'Preview Gambar') + '</span>' +
+        '<button type="button" class="btn btn-secondary btn-sm" style="padding:4px 10px;font-size:11.5px;" data-media-url="' + escExcelHtml_(imgUrl || '') + '" data-media-title="' + escExcelHtml_(title || 'artees-desain') + '" onclick="downloadArteesMediaFile_(this.getAttribute(\'data-media-url\'), this.getAttribute(\'data-media-title\'))">⬇️ Download</button>' +
+      '</div>' +
     '</div>';
   document.body.appendChild(lb);
 }
