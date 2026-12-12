@@ -1,19 +1,41 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { isOwnerOrAdminRole } from '@/lib/gas-rpc/context';
 import { invalidateServerMicroCache } from '@/lib/gas-rpc/mediaCache';
 
 export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const [items, mutasi, pos] = await Promise.all([
+  const canSeePrice = isOwnerOrAdminRole(user.role);
+
+  const [rawItems, mutasi, rawPos] = await Promise.all([
     prisma.inventoryItem.findMany({ orderBy: [{ nama: 'asc' }] }),
     prisma.inventoryMutasi.findMany({ orderBy: [{ tanggal: 'desc' }, { id: 'desc' }], take: 100 }),
     prisma.purchasingPO.findMany({ orderBy: [{ tanggal: 'desc' }], take: 100 }),
   ]);
 
-  return NextResponse.json({ items, mutasi, pos });
+  const items = rawItems.map((r) => ({
+    ...r,
+    hargaBeli: canSeePrice ? r.hargaBeli : 0,
+    nilaiPersediaan: canSeePrice ? r.nilaiPersediaan : 0,
+    hidePrices: !canSeePrice,
+  }));
+
+  const pos = rawPos.map((po) => ({
+    ...po,
+    totalNilai: canSeePrice ? po.totalNilai : 0,
+    metodeBayar: canSeePrice ? po.metodeBayar : '-',
+    jatuhTempo: canSeePrice ? po.jatuhTempo : '-',
+    statusBayar: canSeePrice
+      ? po.statusBayar
+      : po.totalNilai > 0
+        ? 'Harga Diinput Admin'
+        : 'Menunggu Harga Admin',
+  }));
+
+  return NextResponse.json({ items, mutasi, pos, canSeePrice });
 }
 
 export async function POST(req: Request) {

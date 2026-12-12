@@ -58,6 +58,15 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
       fotoKerah: photoMap[it.id]?.fotoKerah || '',
       fotoBawah: photoMap[it.id]?.fotoBawah || '',
     })),
+    konveksiKirim: order.konveksiKirim.map((kk) => ({
+      ...kk,
+      tarifPcs: canSeeFinance ? kk.tarifPcs : 0,
+      totalEstimasi: canSeeFinance ? kk.totalEstimasi : 0,
+    })),
+    konveksiKembali: order.konveksiKembali.map((kb) => ({
+      ...kb,
+      biayaAktual: canSeeFinance ? kb.biayaAktual : 0,
+    })),
     payments: canSeeFinance && Array.isArray(order.payments)
       ? order.payments.map((p) => ({
           ...p,

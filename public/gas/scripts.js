@@ -184,23 +184,24 @@ function resolveArteesImgUrl(url, sz) {
 
 function handleArteesImgError(imgEl) {
   if (!imgEl) return;
-  var raw = imgEl.getAttribute('data-raw-src') || imgEl.src || '';
-  var sz = imgEl.getAttribute('data-img-sz') || 'w480';
-  var id = extractDriveFileId(raw);
+  var isPublicLogo =
+    imgEl.id === 'loginBrandLogoImg' ||
+    imgEl.id === 'sidebarLogoImg' ||
+    imgEl.getAttribute('data-public-logo') === '1';
   var step = imgEl.getAttribute('data-fb-step') || '0';
-  if (id && step === '0') {
+  if (isPublicLogo && step === '0') {
     imgEl.setAttribute('data-fb-step', '1');
-    imgEl.referrerPolicy = 'no-referrer';
-    imgEl.src = 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(id) + '=' + sz;
-    return;
-  }
-  if (id && step === '1') {
-    imgEl.setAttribute('data-fb-step', '2');
-    imgEl.referrerPolicy = 'no-referrer';
-    imgEl.src = 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=' + sz;
+    imgEl.src = '/gas/logo.svg';
     return;
   }
   imgEl.style.display = 'none';
+  if (imgEl.parentNode && !imgEl.parentNode.querySelector('.artees-img-fallback')) {
+    var fb = document.createElement('div');
+    fb.className = 'artees-img-fallback';
+    fb.style.cssText = 'max-width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:4px;padding:8px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc;color:#64748b;font-size:10.5px;text-align:center;line-height:1.2;';
+    fb.textContent = '🖼️ Foto tidak dapat dimuat';
+    imgEl.parentNode.appendChild(fb);
+  }
 }
 
 function buildArteesImgTag(rawUrl, altText, sz, extraAttrs) {

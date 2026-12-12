@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { isOwnerOrAdminRole } from '@/lib/gas-rpc/context';
 import { publishRealtimeEvent } from '@/lib/realtime/ablyServer';
 import { getOrderItemPhotoMetaMap, ORDER_ITEM_LIGHT_SELECT, invalidateServerMicroCache } from '@/lib/gas-rpc/mediaCache';
 
 export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const canSeeFinance = isOwnerOrAdminRole(user.role);
 
   const orders = await prisma.order.findMany({
     where: { isDeleted: false, statusOrder: { not: 'Dibatalkan' } },
@@ -26,16 +29,35 @@ export async function GET() {
   const photoMap = await getOrderItemPhotoMetaMap(orders.map((o) => o.id));
   const dehydrated = orders.map((o) => ({
     ...o,
+    hargaKotor: canSeeFinance ? o.hargaKotor : null,
+    diskon: canSeeFinance ? o.diskon : null,
+    biayaTambahan: canSeeFinance ? o.biayaTambahan : null,
+    biayaAdminMarketplace: canSeeFinance ? o.biayaAdminMarketplace : null,
+    totalTagihan: canSeeFinance ? o.totalTagihan : null,
+    totalBayar: canSeeFinance ? o.totalBayar : null,
+    sisaTagihan: canSeeFinance ? o.sisaTagihan : null,
+    statusBayar: canSeeFinance ? o.statusBayar : '-',
     items: o.items.map((it) => ({
       ...it,
+      hargaSatuan: canSeeFinance ? it.hargaSatuan : 0,
+      subtotal: canSeeFinance ? it.subtotal : 0,
       fotoDepan: photoMap[it.id]?.fotoDepan || '',
       fotoBelakang: photoMap[it.id]?.fotoBelakang || '',
       fotoKerah: photoMap[it.id]?.fotoKerah || '',
       fotoBawah: photoMap[it.id]?.fotoBawah || '',
     })),
+    konveksiKirim: o.konveksiKirim.map((kk) => ({
+      ...kk,
+      tarifPcs: canSeeFinance ? kk.tarifPcs : 0,
+      totalEstimasi: canSeeFinance ? kk.totalEstimasi : 0,
+    })),
+    konveksiKembali: o.konveksiKembali.map((kb) => ({
+      ...kb,
+      biayaAktual: canSeeFinance ? kb.biayaAktual : 0,
+    })),
   }));
 
-  return NextResponse.json({ orders: dehydrated, role: user.role });
+  return NextResponse.json({ orders: dehydrated, role: user.role, canSeeFinance });
 }
 
 export async function PATCH(req: Request) {

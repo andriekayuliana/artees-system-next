@@ -1,4 +1,5 @@
 import dns from 'dns/promises';
+import https from 'https';
 import net from 'net';
 import { NextRequest } from 'next/server';
 import { Prisma } from '@prisma/client';
@@ -365,13 +366,161 @@ export function isPrivateOrReservedIp(ipRaw: string): boolean {
 
 export type DnsLookupFn = (hostname: string) => Promise<Array<{ address: string }>>;
 
+export type PinnedHttpsRequestInput = {
+  url: URL;
+  pinnedIp: string;
+  pinnedFamily: 4 | 6;
+  headers: Record<string, string>;
+  timeoutMs: number;
+  maxBytes: number;
+  onSocketConnect?: (info: { hostname: string; pinnedIp: string; remoteAddress?: string }) => void;
+};
+
+export type PinnedHttpsResponse = {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: Buffer;
+  pinnedIp: string;
+  remoteAddress?: string;
+};
+
 const defaultDnsLookup: DnsLookupFn = async (hostname: string) => {
   return dns.lookup(hostname, { all: true, verbatim: true });
 };
 
 /**
- * Fetches an external raster image safely against SSRF, DNS rebinding, malicious redirects,
- * SVG responses, and oversized payloads.
+ * Performs an HTTPS GET pinned strictly to the validated public IP (`pinnedIp`)
+ * using a dedicated single-use `https.Agent` and a synchronous `lookup` callback
+ * so no second DNS lookup or keep-alive socket reuse can bypass validation.
+ */
+async function performPinnedHttpsGet(input: PinnedHttpsRequestInput): Promise<PinnedHttpsResponse> {
+  const { url, pinnedIp, pinnedFamily, headers, timeoutMs, maxBytes, onSocketConnect } = input;
+
+  return new Promise<PinnedHttpsResponse>((resolve, reject) => {
+    const pinnedLookup = (
+      _hostname: string,
+      optionsOrCb: unknown,
+      maybeCb?: (...args: unknown[]) => void
+    ) => {
+      const cb = typeof optionsOrCb === 'function'
+        ? (optionsOrCb as (...args: unknown[]) => void)
+        : maybeCb!;
+      const wantsAll =
+        typeof optionsOrCb === 'object' &&
+        optionsOrCb !== null &&
+        Boolean((optionsOrCb as { all?: boolean }).all);
+      if (wantsAll) {
+        cb(null, [{ address: pinnedIp, family: pinnedFamily }]);
+      } else {
+        cb(null, pinnedIp, pinnedFamily);
+      }
+    };
+
+    const agent = new https.Agent({
+      keepAlive: false,
+      maxSockets: 1,
+      lookup: pinnedLookup as never,
+    });
+
+    let settled = false;
+    let connectedRemoteAddress: string | undefined;
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      agent.destroy();
+      reject(err);
+    };
+
+    const portNum = url.port ? Number(url.port) : 443;
+    const req = https.request(
+      {
+        protocol: 'https:',
+        hostname: url.hostname,
+        port: portNum,
+        path: `${url.pathname}${url.search}`,
+        method: 'GET',
+        agent,
+        lookup: pinnedLookup as never,
+        servername: url.hostname,
+        rejectUnauthorized: true,
+        timeout: timeoutMs,
+        headers: {
+          Host: url.host,
+          ...headers,
+        },
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        const contentLenHeader = Number(res.headers['content-length'] || '0');
+        if (Number.isFinite(contentLenHeader) && contentLenHeader > maxBytes) {
+          res.destroy();
+          req.destroy();
+          fail(new Error('Payload exceeds maximum allowed size'));
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        let total = 0;
+
+        res.on('data', (chunk: Buffer) => {
+          total += chunk.byteLength;
+          if (total > maxBytes) {
+            res.destroy();
+            req.destroy();
+            fail(new Error('Stream exceeds maximum allowed size'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+
+        res.on('end', () => {
+          if (settled) return;
+          settled = true;
+          agent.destroy();
+          resolve({
+            status,
+            headers: res.headers,
+            body: Buffer.concat(chunks, total),
+            pinnedIp,
+            remoteAddress: connectedRemoteAddress,
+          });
+        });
+
+        res.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
+      }
+    );
+
+    req.on('socket', (socket) => {
+      socket.on('connect', () => {
+        connectedRemoteAddress = socket.remoteAddress;
+        if (onSocketConnect) {
+          onSocketConnect({
+            hostname: url.hostname,
+            pinnedIp,
+            remoteAddress: connectedRemoteAddress,
+          });
+        }
+        if (connectedRemoteAddress && isPrivateOrReservedIp(connectedRemoteAddress)) {
+          req.destroy(new Error('Connected socket resolved to a restricted IP address'));
+        }
+      });
+    });
+
+    req.on('timeout', () => {
+      req.destroy(new Error('External HTTPS request timed out'));
+    });
+
+    req.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
+    req.end();
+  });
+}
+
+export type PinnedTransportFn = (input: PinnedHttpsRequestInput) => Promise<PinnedHttpsResponse>;
+
+/**
+ * Fetches an external raster image safely against SSRF, DNS rebinding (TOCTOU via pinned socket lookup),
+ * malicious redirects, SVG responses, and oversized payloads.
  */
 export async function fetchSafeExternalImage(
   rawUrl: string,
@@ -380,15 +529,16 @@ export async function fetchSafeExternalImage(
     timeoutMs?: number;
     maxRedirects?: number;
     dnsLookup?: DnsLookupFn;
-    fetchImpl?: typeof fetch;
+    pinnedTransport?: PinnedTransportFn;
     headers?: Record<string, string>;
+    onPinnedConnect?: (info: { hostname: string; pinnedIp: string; remoteAddress?: string }) => void;
   }
 ): Promise<ValidatedMediaPayload | null> {
   const maxBytes = opts?.maxBytes ?? MAX_EXTERNAL_FETCH_BYTES;
   const timeoutMs = opts?.timeoutMs ?? 10_000;
   const maxRedirects = opts?.maxRedirects ?? 3;
   const lookupFn = opts?.dnsLookup ?? defaultDnsLookup;
-  const doFetch = opts?.fetchImpl ?? fetch;
+  const transportFn = opts?.pinnedTransport ?? performPinnedHttpsGet;
 
   let currentUrl = rawUrl;
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -406,11 +556,20 @@ export async function fetchSafeExternalImage(
       return null;
     }
 
-    let res: Response;
+    const pinnedIp = resolvedIps[0].address;
+    const ipVer = net.isIP(pinnedIp);
+    if (ipVer !== 4 && ipVer !== 6) return null;
+    const pinnedFamily: 4 | 6 = ipVer === 6 ? 6 : 4;
+
+    let res: PinnedHttpsResponse;
     try {
-      res = await doFetch(parsed.toString(), {
-        redirect: 'manual',
-        signal: AbortSignal.timeout(timeoutMs),
+      res = await transportFn({
+        url: parsed,
+        pinnedIp,
+        pinnedFamily,
+        timeoutMs,
+        maxBytes,
+        onSocketConnect: opts?.onPinnedConnect,
         headers: {
           'User-Agent': 'Mozilla/5.0 (compatible; ArteesMediaProxy/1.0)',
           Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.5',
@@ -422,7 +581,8 @@ export async function fetchSafeExternalImage(
     }
 
     if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers.get('location');
+      const rawLoc = res.headers['location'];
+      const loc = Array.isArray(rawLoc) ? rawLoc[0] : rawLoc;
       if (!loc || hop >= maxRedirects) return null;
       try {
         currentUrl = new URL(loc, parsed.toString()).toString();
@@ -432,51 +592,21 @@ export async function fetchSafeExternalImage(
       continue;
     }
 
-    if (!res.ok) return null;
+    if (res.status < 200 || res.status >= 300) return null;
 
-    const ct = normalizeDeclaredMime(res.headers.get('content-type') || '');
+    const rawCt = res.headers['content-type'];
+    const ctVal = Array.isArray(rawCt) ? rawCt[0] : rawCt || '';
+    const ct = normalizeDeclaredMime(ctVal);
     if (ct && BLOCKED_DECLARED_MIMES.has(ct)) return null;
     if (ct && !ct.startsWith('image/') && ct !== 'application/octet-stream') return null;
 
-    const contentLenHeader = Number(res.headers.get('content-length') || '0');
-    if (Number.isFinite(contentLenHeader) && contentLenHeader > maxBytes) {
-      return null;
-    }
-
-    const bodyReader = res.body?.getReader();
-    let buffer: Buffer;
-    if (bodyReader) {
-      const chunks: Buffer[] = [];
-      let total = 0;
-      while (true) {
-        const { done, value } = await bodyReader.read();
-        if (done) break;
-        if (!value) continue;
-        total += value.byteLength;
-        if (total > maxBytes) {
-          try {
-            await bodyReader.cancel();
-          } catch {
-            // ignore cancel error
-          }
-          return null;
-        }
-        chunks.push(Buffer.from(value));
-      }
-      buffer = Buffer.concat(chunks, total);
-    } else {
-      const ab = await res.arrayBuffer();
-      if (ab.byteLength > maxBytes) return null;
-      buffer = Buffer.from(ab);
-    }
-
     try {
-      const detected = assertBinaryMatchesProfile(buffer, ct, 'RASTER_IMAGE_ONLY', maxBytes);
+      const detected = assertBinaryMatchesProfile(res.body, ct, 'RASTER_IMAGE_ONLY', maxBytes);
       return {
-        buffer,
+        buffer: res.body,
         mime: detected.mime,
         ext: detected.ext,
-        dataUri: `data:${detected.mime};base64,${buffer.toString('base64')}`,
+        dataUri: `data:${detected.mime};base64,${res.body.toString('base64')}`,
       };
     } catch {
       return null;
@@ -579,14 +709,52 @@ export async function getPublicLogoDriveId(): Promise<string> {
   return extractDriveFileIdFromUrl(chosen);
 }
 
-/** Identifies which business scope owns a Google Drive file ID in the DB (null if unknown). */
+/**
+ * Identifies which business scope owns a Google Drive file ID in the DB (null if unknown).
+ * Priority order strictly checks most sensitive financial/signature scopes first so a shared
+ * Drive ID can never be downgraded to `ACTIVE_ITEM` or `AVATAR`.
+ */
 export async function resolveDriveAssetScope(driveId: string): Promise<DriveAssetScope | null> {
   if (!SAFE_DRIVE_ID_RE.test(driveId)) return null;
 
+  // 1. PUBLIC_LOGO
   const publicLogoId = await getPublicLogoDriveId();
   if (publicLogoId && publicLogoId === driveId) {
     return 'PUBLIC_LOGO';
   }
+
+  // 2. OrderPayment / PAYMENT
+  const payRows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT "id" FROM "OrderPayment"
+    WHERE strpos(COALESCE("buktiUrl", ''), ${driveId}) > 0
+    LIMIT 1
+  `);
+  if (payRows.length > 0) return 'PAYMENT';
+
+  // 3-4. Fetch all matching AppSetting keys deterministically (SIGNATURE > READY_JERSEY > MAKLOON_PANEL > AVATAR)
+  const settingRows = await prisma.$queryRaw<Array<{ key: string }>>(Prisma.sql`
+    SELECT "key"
+    FROM "AppSetting"
+    WHERE (
+      "key" IN ('APP_SIGNATURE_URL', 'APP_LOGO_URL', 'BRAND_LOGO_DATA_URI')
+      OR "key" LIKE 'RDY_IMG_%'
+      OR "key" LIKE 'MKL_IMG_%'
+      OR "key" LIKE 'USER_AVATAR_%'
+    )
+      AND strpos(COALESCE("value", ''), ${driveId}) > 0
+  `);
+  const settingKeys = settingRows.map((r) => String(r.key || ''));
+  if (settingKeys.includes('APP_SIGNATURE_URL')) return 'SIGNATURE';
+  if (settingKeys.some((k) => k.startsWith('RDY_IMG_'))) return 'READY_JERSEY';
+
+  const returRows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT "id" FROM "ReturStock"
+    WHERE "isDeleted" = false AND strpos(COALESCE("fotoDepan", ''), ${driveId}) > 0
+    LIMIT 1
+  `);
+  if (returRows.length > 0) return 'RETUR';
+
+  if (settingKeys.some((k) => k.startsWith('MKL_IMG_'))) return 'MAKLOON_PANEL';
 
   const itemRows = await prisma.$queryRaw<Array<{ isDeleted: boolean }>>(Prisma.sql`
     SELECT o."isDeleted"
@@ -603,40 +771,7 @@ export async function resolveDriveAssetScope(driveId: string): Promise<DriveAsse
     return itemRows[0].isDeleted ? 'DELETED_ITEM' : 'ACTIVE_ITEM';
   }
 
-  const settingRows = await prisma.$queryRaw<Array<{ key: string }>>(Prisma.sql`
-    SELECT "key"
-    FROM "AppSetting"
-    WHERE (
-      "key" IN ('APP_SIGNATURE_URL', 'APP_LOGO_URL', 'BRAND_LOGO_DATA_URI')
-      OR "key" LIKE 'RDY_IMG_%'
-      OR "key" LIKE 'MKL_IMG_%'
-      OR "key" LIKE 'USER_AVATAR_%'
-    )
-      AND strpos(COALESCE("value", ''), ${driveId}) > 0
-    LIMIT 1
-  `);
-  if (settingRows.length > 0) {
-    const k = settingRows[0].key;
-    if (k === 'APP_LOGO_URL' || k === 'BRAND_LOGO_DATA_URI') return 'PUBLIC_LOGO';
-    if (k === 'APP_SIGNATURE_URL') return 'SIGNATURE';
-    if (k.startsWith('RDY_IMG_')) return 'READY_JERSEY';
-    if (k.startsWith('MKL_IMG_')) return 'MAKLOON_PANEL';
-    if (k.startsWith('USER_AVATAR_')) return 'AVATAR';
-  }
-
-  const returRows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-    SELECT "id" FROM "ReturStock"
-    WHERE "isDeleted" = false AND strpos(COALESCE("fotoDepan", ''), ${driveId}) > 0
-    LIMIT 1
-  `);
-  if (returRows.length > 0) return 'RETUR';
-
-  const payRows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-    SELECT "id" FROM "OrderPayment"
-    WHERE strpos(COALESCE("buktiUrl", ''), ${driveId}) > 0
-    LIMIT 1
-  `);
-  if (payRows.length > 0) return 'PAYMENT';
+  if (settingKeys.some((k) => k.startsWith('USER_AVATAR_'))) return 'AVATAR';
 
   return null;
 }
