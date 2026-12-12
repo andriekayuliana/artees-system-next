@@ -12307,7 +12307,7 @@ function openOrderModal(tipeOrder, editData) {
         })(),
         namaPemain: matchNs ? (matchNs.namaPemain || '') : '',
         noPunggung: matchNs ? (matchNs.nomorPunggung || '') : '',
-        harga: parseFloat(itm.hargaSatuan) || 125000,
+        harga: (itm.hargaSatuan !== undefined && itm.hargaSatuan !== null) ? (parseFloat(itm.hargaSatuan) || 0) : (itm.readyStockId ? 0 : 125000),
         totalPcs: parseInt(itm.totalPcs, 10) || 1,
         fotoDepan: itm.fotoDepan || '',
         fotoBelakang: itm.fotoBelakang || '',
@@ -13167,8 +13167,8 @@ function renderOrderItemsList() {
                 '<input type="number" class="input-control" style="width:100%;font-size:12px;font-weight:700;text-align:center;" value="' + (it.totalPcs || 1) + '" min="1" oninput="updateItemField(' + i + ', \'totalPcs\', this.value)">' +
               '</div>' +
               '<div>' +
-                '<label style="font-size:11px;font-weight:600;">Harga (Rp)</label>' +
-                '<input type="number" id="itemHarga_' + i + '" class="input-control" style="width:100%;font-size:12px;" value="' + (it.harga || 125000) + '" min="0" oninput="updateItemField(' + i + ', \'harga\', this.value)">' +
+                '<label style="font-size:11px;font-weight:600;">Harga (Rp)' + (it.readyStockId ? ' <span style="color:#0f766e;">(Stok Ready: Rp 0)</span>' : '') + '</label>' +
+                '<input type="number" id="itemHarga_' + i + '" class="input-control" style="width:100%;font-size:12px;' + (it.readyStockId ? 'background:#f0fdfa;font-weight:700;color:#0f766e;' : '') + '" value="' + (it.harga !== undefined && it.harga !== null ? it.harga : 125000) + '" min="0" oninput="updateItemField(' + i + ', \'harga\', this.value)">' +
               '</div>' +
             '</div>' +
             (function() {
@@ -13406,11 +13406,15 @@ function selectReadyJerseyForItem(idx, barangId) {
     it.materialKain = rdy.bahan || 'Milano';
     it.ukuran = rdy.ukuran || 'L (Dewasa)';
     it.lengan = rdy.modelLengan || 'Pendek';
-    if (rdy.hargaJual > 0) it.harga = rdy.hargaJual;
+    // Stok Ready sudah masuk omzet saat produksi awal: tagihan & omzet order baru otomatis Rp 0
+    it.harga = 0;
     if (rdy.fotoDepan) it.fotoDepan = rdy.fotoDepan;
     if (rdy.stokPcs > 0 && (parseInt(it.totalPcs, 10) || 1) > rdy.stokPcs) {
       it.totalPcs = rdy.stokPcs;
     }
+  } else if (typeof computeAutoPricelistPrice === 'function') {
+    var restoredHarga = computeAutoPricelistPrice(it.namaModel, it.materialKain, it.ukuran, null, it.lengan, it.customAddons);
+    it.harga = restoredHarga > 0 ? restoredHarga : 125000;
   }
   renderOrderItemsList();
 }

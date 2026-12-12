@@ -558,7 +558,10 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
   let totalBayar = payload.totalBayar !== undefined ? parseFloat(payload.totalBayar) || 0 : existingOrder ? existingOrder.totalBayar : 0;
   const sisaTagihan = totalTagihan - totalBayar;
   let statusBayar = 'Belum Bayar';
-  if (totalBayar >= totalTagihan && totalTagihan > 0) statusBayar = 'Lunas';
+  const hasReadyPick = Array.isArray(payload.items) && payload.items.some((it: any) => Boolean(it && String(it.readyStockId || '').trim()));
+  const legacyReadyCheck = String(payload.jenisPesanan || '').toLowerCase() === 'ready stock';
+  if (totalTagihan <= 0 && (hasReadyPick || legacyReadyCheck)) statusBayar = 'Lunas';
+  else if (totalBayar >= totalTagihan && totalTagihan > 0) statusBayar = 'Lunas';
   else if (totalBayar > 0) statusBayar = 'DP / Sebagian';
 
   const defaultJenisProdukForOrder = (() => {
@@ -649,9 +652,11 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
   let itemNamesetsWritten = 0;
 
   itemsToSave.forEach((it, m) => {
-    const itmPcs = Math.max(1, parseInt(it.totalPcs, 10) || 1);
-    const itmHrg = parseFloat(it.hargaSatuan) || (totalPcs > 0 ? hargaKotor / totalPcs : 0);
+    const itmPcs = parseInt(it.totalPcs, 10) || 1;
     const isItemReady = legacyFullReady || itemHasReady(it);
+    const itmHrg = it.hargaSatuan !== undefined && it.hargaSatuan !== null
+      ? (parseFloat(it.hargaSatuan) || 0)
+      : (isItemReady ? 0 : (totalPcs > 0 ? hargaKotor / totalPcs : 0));
     const pDepan = resolvePhoto(it.fotoDepan || '', it.fotoDepanBase64);
     if (it.fotoDepanRef && pDepan) uploadedByRef[it.fotoDepanRef] = pDepan;
     const pBelakang = resolvePhoto(it.fotoBelakang || '', it.fotoBelakangBase64);

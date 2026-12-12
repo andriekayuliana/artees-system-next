@@ -744,7 +744,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     ['dashboard', 'order', 'stage', 'finance', 'inventory'],
     60000,
     async () => {
-  const [orderRows, biayaRows, hppRows, masterModels, invRows, makloonRows, wsKpi, todayChecklistSummary, makloonKainMap, makloonInvLinkMap] = await Promise.all([
+  const [orderRows, biayaRows, hppRows, masterModels, invRows, makloonRows, wsKpi, todayChecklistSummary, makloonKainMap, makloonInvLinkMap, readyOrderMap] = await Promise.all([
     prisma.order.findMany({
       where: { isDeleted: false, NOT: { statusOrder: { in: ['Dibatalkan', 'Retur'] } } },
       select: {
@@ -765,7 +765,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
         totalBayar: true,
         sisaTagihan: true,
         qc: { select: { jmlSiapJahit: true } },
-        items: { select: { namaModel: true, totalPcs: true, subtotal: true } },
+        items: { select: { id: true, jenisProduk: true, namaModel: true, totalPcs: true, subtotal: true } },
       },
     }),
     prisma.financeBiaya.findMany(),
@@ -777,7 +777,15 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
     getTodayDailyChecklistSummary().catch(() => null),
     isOwner ? getSettingJson<Record<string, any>>('WORKSHEET_MAKLOON_KAIN_JSON', {}) : Promise.resolve({} as Record<string, any>),
     isOwner ? getSettingJson<Record<string, { refOrderId?: string }>>('MAKLOON_INVOICE_LINK_JSON', {}) : Promise.resolve({} as Record<string, { refOrderId?: string }>),
+    isOwner ? getSettingJson<Record<string, Array<{ itemId?: string }>>>('READY_ORDER_ITEMS_JSON', {}) : Promise.resolve({} as Record<string, Array<{ itemId?: string }>>),
   ]);
+  const isReadyDispatchItem = (ord: any, itm: any): boolean => {
+    if (String(itm?.jenisProduk || '').trim().toLowerCase() === 'ready stock') return true;
+    if (String(ord?.jenisPesanan || '').trim().toLowerCase() === 'ready stock') return true;
+    const readyList = readyOrderMap?.[ord?.id];
+    if (Array.isArray(readyList) && itm?.id && readyList.some((rl) => rl?.itemId === itm.id)) return true;
+    return false;
+  };
   const invById: Record<string, any> = {};
   for (const ir of invRows) invById[ir.id] = ir;
 
@@ -979,11 +987,12 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
         modelMap[mName].omzet += mSub;
 
         if (isOwner) {
+          const skipReadyHpp = isReadyDispatchItem(o, it) && mSub <= 0;
           const mKey = mName.toLowerCase();
           const hppUnit = hppMap[mKey] || defaultHppVal;
           const jahitUnit = jahitMap[mKey] || 0;
-          const lineHpp = mPcs * hppUnit;
-          const lineJahit = mPcs * jahitUnit;
+          const lineHpp = skipReadyHpp ? 0 : mPcs * hppUnit;
+          const lineJahit = skipReadyHpp ? 0 : mPcs * jahitUnit;
           ordHppBahan += lineHpp;
           ordJahit += lineJahit;
           if (!profitByModelMap[mName]) {
@@ -1004,7 +1013,7 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
           profitByModelMap[mName].tarifJahit += lineJahit;
         }
       }
-    } else if (isOwner) {
+    } else if (isOwner && String(o.jenisPesanan || '').trim().toLowerCase() !== 'ready stock') {
       ordHppBahan += oPcs * defaultHppVal;
     }
 
@@ -1193,10 +1202,11 @@ export async function handleGetDashboardAnalytics(filterObj: any, token?: string
       if (isOwner) {
         if (o.items.length > 0) {
           for (const mi of o.items) {
+            if (isReadyDispatchItem(o, mi) && (mi.subtotal || 0) <= 0) continue;
             const mn = mi.namaModel.trim().toLowerCase();
             t.modal += (mi.totalPcs || 1) * ((hppMap[mn] || defaultHppVal) + (jahitMap[mn] || 0));
           }
-        } else {
+        } else if (String(o.jenisPesanan || '').trim().toLowerCase() !== 'ready stock') {
           t.modal += o.totalPcs * defaultHppVal;
         }
       }
