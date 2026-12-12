@@ -6767,7 +6767,13 @@ function getJStockBaseKode_(it) {
 }
 
 function getJStockGroupKey_(it) {
-  return [
+  if (it && it.fotoHash) {
+    return 'HASH||' + String(it.fotoHash).trim();
+  }
+  if (it && it.groupKey) {
+    return 'GRP||' + String(it.groupKey).trim();
+  }
+  return 'NOIMG||' + [
     String((it && it.reseller) || 'ARTEES').trim().toUpperCase(),
     String((it && it.namaModel) || '-').trim().toUpperCase(),
     String((it && it.modelLengan) || 'PENDEK').trim().toUpperCase(),
@@ -7087,6 +7093,10 @@ function jstockPickResellerField_(inputId, pillContainerId, value) {
 
 function openReadyJerseyBatchModal() {
   window._readyBatchPhotoB64 = '';
+  window._readyBatchPhotoMime = 'image/jpeg';
+  window._readyBatchMergeGroupKey = '';
+  window._readyBatchMatchData = null;
+  window._readyBatchEdited = { reseller: false, model: false, kode: false };
   var validModels = (typeof getPricelistModels === 'function') ? getPricelistModels() : [];
   var activeRes = (window.jerseyStockState && window.jerseyStockState.reseller !== 'all')
     ? window.jerseyStockState.reseller
@@ -7094,7 +7104,7 @@ function openReadyJerseyBatchModal() {
 
   var resPillsHtml = JSTOCK_DEFAULT_RESELLERS.map(function(rName) {
     var safeR = rName.replace(/'/g, "\\'");
-    return '<button type="button" class="jstock-size-chip ' + (activeRes === rName ? 'active' : '') + '" data-reseller="' + escExcelHtml_(rName) + '" onclick="jstockPickResellerField_(\'rdyBatchReseller\', \'rdyBatchResellerPills\', \'' + safeR + '\')">' + escExcelHtml_(rName) + '</button>';
+    return '<button type="button" class="jstock-size-chip ' + (activeRes === rName ? 'active' : '') + '" data-reseller="' + escExcelHtml_(rName) + '" onclick="window._readyBatchEdited.reseller=true;jstockPickResellerField_(\'rdyBatchReseller\', \'rdyBatchResellerPills\', \'' + safeR + '\')">' + escExcelHtml_(rName) + '</button>';
   }).join('');
 
   var sizeCellsHtml = JSTOCK_SIZE_OPTIONS.map(function(sz, idx) {
@@ -7110,47 +7120,49 @@ function openReadyJerseyBatchModal() {
   }).join('');
 
   var content =
-    '<div class="modal-card" style="max-width:680px;width:96vw;">' +
+    '<div class="modal-card" style="max-width:700px;width:96vw;">' +
       '<div class="modal-header">' +
         '<div>' +
           '<h3 style="margin:0;">👕 Input Stok Jersey Massal (Multi-Size Sekaligus)</h3>' +
-          '<small style="color:var(--text-muted);">1 foto &amp; model langsung membuat banyak ukuran sekaligus ke katalog reseller</small>' +
+          '<small style="color:var(--text-muted);">Upload foto dulu: sistem otomatis cek foto kembar &amp; AI deteksi Brand/Model/Motif/Warna</small>' +
         '</div>' +
         '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
       '</div>' +
       '<div class="modal-body">' +
         '<form onsubmit="handleSaveReadyJerseyBatch(event)">' +
-          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-bottom:12px;">' +
-            '<label style="font-size:12px;font-weight:700;display:block;margin-bottom:6px;">Pilih Brand / Reseller *</label>' +
-            '<div id="rdyBatchResellerPills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">' + resPillsHtml + '</div>' +
-            '<input type="text" id="rdyBatchReseller" class="input-control" style="width:100%;" required value="' + escExcelHtml_(activeRes) + '" placeholder="Ketik brand reseller (misal: ARC SPORT, PIKNOWPIS, LOERUNK, RISEON)">' +
-          '</div>' +
-          '<div style="display:grid;grid-template-columns:116px 1fr;gap:12px;margin-bottom:12px;align-items:start;">' +
+          '<div style="display:grid;grid-template-columns:122px 1fr;gap:12px;margin-bottom:10px;align-items:start;">' +
             '<div>' +
-              '<label style="font-size:11px;font-weight:600;display:block;margin-bottom:4px;">Foto Desain</label>' +
-              '<div id="rdyBatchPhotoBox" onclick="document.getElementById(\'rdyBatchPhotoInput\').click()" style="width:110px;height:110px;border:1.5px dashed #cbd5e1;border-radius:10px;background:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;overflow:hidden;">' +
-                '<span style="font-size:22px;">📷</span><span style="font-size:10px;color:#64748b;">Upload Foto</span>' +
+              '<label style="font-size:11px;font-weight:700;display:block;margin-bottom:4px;">1. Foto Produk *</label>' +
+              '<div id="rdyBatchPhotoBox" onclick="document.getElementById(\'rdyBatchPhotoInput\').click()" style="width:116px;height:116px;border:1.5px dashed #0f766e;border-radius:10px;background:#f0fdfa;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;overflow:hidden;">' +
+                '<span style="font-size:24px;">📷</span><span style="font-size:10px;color:#0f766e;font-weight:700;">Upload Foto</span><span style="font-size:9px;color:#64748b;">Auto Scan AI</span>' +
               '</div>' +
               '<input type="file" id="rdyBatchPhotoInput" accept="image/*" style="display:none;" onchange="handleReadyBatchPhotoPick_(this)">' +
+              '<button type="button" id="btnScanBatchPhotoAi" class="btn btn-secondary btn-sm" style="width:116px;margin-top:5px;font-size:10.5px;display:none;justify-content:center;" onclick="runBatchPhotoAnalysis_(true)">✨ Scan Ulang AI</button>' +
             '</div>' +
             '<div>' +
-              '<div style="display:grid;grid-template-columns:1.5fr 1fr;gap:8px;margin-bottom:8px;">' +
+              '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:9px 10px;margin-bottom:8px;">' +
+                '<label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:5px;">2. Brand / Reseller *</label>' +
+                '<div id="rdyBatchResellerPills" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px;">' + resPillsHtml + '</div>' +
+                '<input type="text" id="rdyBatchReseller" class="input-control" style="width:100%;" required value="' + escExcelHtml_(activeRes) + '" oninput="window._readyBatchEdited.reseller=true" placeholder="Ketik brand reseller (misal: ARC SPORT, PIKNOWPIS, LOERUNK, RISEON)">' +
+              '</div>' +
+              '<div style="display:grid;grid-template-columns:1.4fr 1fr;gap:8px;">' +
                 '<div>' +
                   '<label style="font-size:12px;font-weight:600;">Nama Model Jersey *</label>' +
-                  '<input type="text" id="rdyBatchModel" list="rdyBatchModelList" class="input-control" style="width:100%;" required placeholder="Mis: PSG ARC Y5A / Piknowpis Home">' +
+                  '<input type="text" id="rdyBatchModel" list="rdyBatchModelList" class="input-control" style="width:100%;" required oninput="window._readyBatchEdited.model=true" placeholder="Mis: Riseon TurtleNeck / Oneck">' +
                   '<datalist id="rdyBatchModelList">' + validModels.map(function(m) { return '<option value="' + escExcelHtml_(m) + '">'; }).join('') + '</datalist>' +
                 '</div>' +
                 '<div>' +
-                  '<label style="font-size:12px;font-weight:600;">Prefix Kode SKU</label>' +
-                  '<input type="text" id="rdyBatchKodePrefix" class="input-control" style="width:100%;" placeholder="Mis: ARC-PSG">' +
+                  '<label style="font-size:12px;font-weight:600;">Kode Motif / Prefix</label>' +
+                  '<input type="text" id="rdyBatchKodePrefix" class="input-control" style="width:100%;" oninput="window._readyBatchEdited.kode=true" placeholder="Otomatis dari foto / isi manual">' +
                 '</div>' +
               '</div>' +
-              '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">' +
-                '<div><label style="font-size:12px;font-weight:600;">Bahan *</label><input type="text" id="rdyBatchBahan" class="input-control" style="width:100%;" value="Milano" required></div>' +
-                '<div><label style="font-size:12px;font-weight:600;">Lengan</label><select id="rdyBatchLengan" class="select-control" style="width:100%;"><option value="Pendek">Pendek</option><option value="Panjang">Panjang</option></select></div>' +
-                '<div><label style="font-size:12px;font-weight:600;">Warna</label><input type="text" id="rdyBatchWarna" class="input-control" style="width:100%;" value="Custom"></div>' +
-              '</div>' +
             '</div>' +
+          '</div>' +
+          '<div id="rdyBatchPhotoInsightBox" style="margin-bottom:10px;"></div>' +
+          '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px;">' +
+            '<div><label style="font-size:12px;font-weight:600;">Bahan *</label><input type="text" id="rdyBatchBahan" class="input-control" style="width:100%;" value="Milano" required></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">Lengan</label><select id="rdyBatchLengan" class="select-control" style="width:100%;"><option value="Pendek">Pendek</option><option value="Panjang">Panjang</option></select></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">Warna Dominan</label><input type="text" id="rdyBatchWarna" class="input-control" style="width:100%;" value="Custom"></div>' +
           '</div>' +
           '<div style="display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:10px;margin-bottom:12px;">' +
             '<div><label style="font-size:12px;font-weight:600;">Modal HPP (Rp)</label><input type="number" id="rdyBatchHargaBeli" class="input-control" style="width:100%;" min="0" value="60000"></div>' +
@@ -7159,7 +7171,7 @@ function openReadyJerseyBatchModal() {
           '</div>' +
           '<div style="border-top:1px solid #e2e8f0;padding-top:12px;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">' +
-              '<strong style="font-size:12.5px;">Pilih Ukuran &amp; Jumlah Stok Awal (Pcs)</strong>' +
+              '<strong style="font-size:12.5px;">3. Pilih Ukuran &amp; Jumlah Stok Awal (Pcs)</strong>' +
               '<div style="display:flex;gap:5px;flex-wrap:wrap;">' +
                 '<button type="button" class="jstock-size-chip" onclick="jstockApplyBatchPreset_(\'s_xl\')">Pilih S–XL</button>' +
                 '<button type="button" class="jstock-size-chip" onclick="jstockApplyBatchPreset_(\'s_xxl\')">Pilih S–XXL</button>' +
@@ -7191,10 +7203,130 @@ function handleReadyBatchPhotoPick_(inputEl) {
   var reader = new FileReader();
   reader.onload = function(ev) {
     window._readyBatchPhotoB64 = String(ev.target.result || '');
+    window._readyBatchPhotoMime = file.type || 'image/jpeg';
+    window._readyBatchMergeGroupKey = '';
+    window._readyBatchMatchData = null;
     var box = document.getElementById('rdyBatchPhotoBox');
     if (box) box.innerHTML = '<img src="' + window._readyBatchPhotoB64 + '" style="width:100%;height:100%;object-fit:cover;">';
+    var scanBtn = document.getElementById('btnScanBatchPhotoAi');
+    if (scanBtn) scanBtn.style.display = 'inline-flex';
+    runBatchPhotoAnalysis_(false);
   };
   reader.readAsDataURL(file);
+}
+
+function runBatchPhotoAnalysis_(forceApply) {
+  var b64 = window._readyBatchPhotoB64 || '';
+  if (!b64) return;
+  var insightBox = document.getElementById('rdyBatchPhotoInsightBox');
+  if (insightBox) {
+    insightBox.innerHTML = '<div style="padding:9px 12px;border-radius:10px;background:#eef2ff;border:1px solid #c7d2fe;font-size:12px;color:#3730a3;font-weight:700;">🔍 Memindai sidik jari foto &amp; menganalisis detail jersey dengan AI...</div>';
+  }
+  callBackend('apiAnalyzeReadyJerseyPhoto', {
+    base64Data: b64,
+    mimeType: window._readyBatchPhotoMime || 'image/jpeg'
+  }).then(function(res) {
+    if (!insightBox || !document.getElementById('rdyBatchPhotoBox')) return;
+    if (!res) {
+      insightBox.innerHTML = '';
+      return;
+    }
+    var htmlParts = [];
+    if (res.duplicateArticle) {
+      var dup = res.duplicateArticle;
+      window._readyBatchMatchData = dup;
+      var szStr = (dup.sizes || []).map(function(s) {
+        return escExcelHtml_(String(s.ukuran || '').replace(' (Dewasa)', '')) + ':' + (s.stokPcs || 0);
+      }).join(', ');
+      htmlParts.push(
+        '<div style="padding:10px 12px;border-radius:10px;background:#fefce8;border:1px solid #fde047;margin-bottom:6px;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+            '<div style="font-size:12px;color:#854d0e;">' +
+              '<strong>📸 Foto Ini Sudah Ada di Katalog!</strong><br>' +
+              '<span>[' + escExcelHtml_(dup.reseller) + '] <strong>' + escExcelHtml_(dup.kodeBarang) + '</strong> — ' + escExcelHtml_(dup.namaModel) + '</span> ' +
+              '<span style="font-size:11px;">(' + szStr + ')</span>' +
+            '</div>' +
+            '<button type="button" class="btn btn-primary btn-sm" style="background:#b45309;border-color:#b45309;" onclick="jstockApplyBatchDuplicate_()">Gabung &amp; Lanjutkan Size</button>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    if (res.aiSuggestion) {
+      var sug = res.aiSuggestion;
+      var ed = window._readyBatchEdited || {};
+      if (sug.reseller && (forceApply || !ed.reseller)) {
+        jstockPickResellerField_('rdyBatchReseller', 'rdyBatchResellerPills', sug.reseller);
+      }
+      if (sug.namaModel && (forceApply || !ed.model)) {
+        var mEl = document.getElementById('rdyBatchModel');
+        if (mEl) mEl.value = sug.namaModel;
+      }
+      if (sug.kodeMotif && (forceApply || !ed.kode)) {
+        var kEl = document.getElementById('rdyBatchKodePrefix');
+        if (kEl) kEl.value = sug.kodeMotif;
+      }
+      if (sug.modelLengan) {
+        var lEl = document.getElementById('rdyBatchLengan');
+        if (lEl) lEl.value = sug.modelLengan;
+      }
+      if (sug.warna) {
+        var wEl = document.getElementById('rdyBatchWarna');
+        if (wEl) wEl.value = sug.warna;
+      }
+      htmlParts.push(
+        '<div style="padding:8px 12px;border-radius:10px;background:#f0fdf4;border:1px solid #86efac;font-size:11.5px;color:#166534;">' +
+          '<strong>✨ Terdeteksi AI dari Foto:</strong> ' +
+          (sug.reseller ? ('Brand <strong>' + escExcelHtml_(sug.reseller) + '</strong> • ') : '') +
+          (sug.kodeMotif ? ('Motif <code>' + escExcelHtml_(sug.kodeMotif) + '</code> • ') : '') +
+          escExcelHtml_(sug.namaModel || '') + ' (' + escExcelHtml_(sug.modelLengan || 'Pendek') + ', ' + escExcelHtml_(sug.warna || '-') + ')' +
+          (sug.confidenceNote ? ('<div style="font-size:10.5px;color:#15803d;margin-top:2px;">' + escExcelHtml_(sug.confidenceNote) + ' — silakan koreksi jika perlu sebelum simpan.</div>') : '') +
+        '</div>'
+      );
+    } else if (res.fotoHash) {
+      htmlParts.push(
+        '<div style="padding:7px 11px;border-radius:9px;background:#f8fafc;border:1px solid #cbd5e1;font-size:11px;color:#475569;">' +
+          '🔒 Sidik jari foto <code>' + escExcelHtml_(res.fotoHash) + '</code> siap dipakai — semua ukuran dari batch ini otomatis digabung dalam 1 kartu katalog (tidak akan tertukar meski nama prefix mirip).' +
+        '</div>'
+      );
+    }
+    insightBox.innerHTML = htmlParts.join('');
+  }).catch(function() {
+    if (insightBox) insightBox.innerHTML = '';
+  });
+}
+
+function jstockApplyBatchDuplicate_() {
+  var dup = window._readyBatchMatchData;
+  if (!dup) return;
+  window._readyBatchMergeGroupKey = dup.groupKey || '';
+  jstockPickResellerField_('rdyBatchReseller', 'rdyBatchResellerPills', dup.reseller || 'ARTEES');
+  var setVal = function(id, v) { var el = document.getElementById(id); if (el && v !== undefined && v !== null) el.value = v; };
+  setVal('rdyBatchModel', dup.namaModel || '');
+  setVal('rdyBatchKodePrefix', getJStockBaseKode_(dup));
+  setVal('rdyBatchBahan', dup.bahan || 'Milano');
+  setVal('rdyBatchLengan', dup.modelLengan || 'Pendek');
+  setVal('rdyBatchWarna', dup.warna || 'Custom');
+  setVal('rdyBatchHargaBeli', dup.hargaBeli || 0);
+  setVal('rdyBatchHargaJual', dup.hargaJual || 0);
+  setVal('rdyBatchCatatan', dup.catatan || '');
+
+  var existingSizes = (dup.sizes || []).map(function(s) { return s.ukuran; });
+  for (var i = 0; i < JSTOCK_SIZE_OPTIONS.length; i++) {
+    var sz = JSTOCK_SIZE_OPTIONS[i];
+    var chk = document.getElementById('rdyBatchChk_' + i);
+    var qty = document.getElementById('rdyBatchQty_' + i);
+    var cell = document.getElementById('rdyBatchCell_' + i);
+    if (!chk || !qty || !cell) continue;
+    var already = existingSizes.indexOf(sz) !== -1;
+    var suggestOn = !already && ['S (Dewasa)', 'M (Dewasa)', 'L (Dewasa)', 'XL (Dewasa)'].indexOf(sz) !== -1;
+    chk.checked = suggestOn;
+    cell.classList.toggle('selected', suggestOn);
+    qty.disabled = !suggestOn;
+    qty.value = suggestOn ? '1' : '0';
+  }
+  jstockUpdateBatchSummary_();
+  showToast('Data artikel "' + dup.kodeBarang + '" diterapkan & ukuran yang sudah ada otomatis dilewati.', 'success');
 }
 
 function jstockToggleBatchSize_(idx) {
@@ -7280,6 +7412,7 @@ function handleSaveReadyJerseyBatch(e) {
     hargaJual: document.getElementById('rdyBatchHargaJual').value,
     catatan: document.getElementById('rdyBatchCatatan').value.trim(),
     fotoDepanBase64: window._readyBatchPhotoB64 || '',
+    mergeGroupKey: window._readyBatchMergeGroupKey || '',
     variants: variants
   };
   callBackend('apiSaveReadyJerseyBatch', payload, btn).then(function(res) {

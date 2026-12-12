@@ -1,5 +1,7 @@
+import { createHash } from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { publishRealtimeEvent } from '@/lib/realtime/ablyServer';
+import { callAiProvider } from '@/lib/ai/aiClient';
 import {
   GasUser,
   requireGasUser,
@@ -1441,7 +1443,24 @@ export interface ReadyJerseyMeta {
   modelLengan: string;
   hargaJual: number;
   fotoDepan: string;
+  fotoHash?: string;
+  groupKey?: string;
   catatan: string;
+}
+
+/** Compute deterministic 16-char SHA-256 fingerprint from base64 image data. */
+export function computeReadyFotoSha256(rawDataUrlOrB64?: string | null): string {
+  const raw = String(rawDataUrlOrB64 || '').trim();
+  if (!raw) return '';
+  const b64Part = (raw.includes('base64,') ? raw.split('base64,')[1] : raw).replace(/\s+/g, '');
+  if (!b64Part || b64Part.length < 32) return '';
+  try {
+    const buf = Buffer.from(b64Part, 'base64');
+    if (!buf.length) return '';
+    return createHash('sha256').update(buf).digest('hex').slice(0, 16);
+  } catch {
+    return '';
+  }
 }
 
 /** Resolve & normalize reseller/brand tag with auto-detection for legacy items. */
@@ -1477,6 +1496,37 @@ export async function getReadyJerseyStockCatalog(canSeePrice: boolean) {
     getSettingJson<Record<string, ReadyJerseyMeta>>(READY_JERSEY_META_KEY, {}),
   ]);
 
+  // Auto-backfill fotoHash once for existing items with photos so duplicate detection & grouping work accurately.
+  const missingHashKeys = rows
+    .filter((r) => {
+      const m = metaMap[r.id];
+      return Boolean(m?.fotoDepan) && !m?.fotoHash;
+    })
+    .map((r) => `RDY_IMG_${r.id}`);
+  if (missingHashKeys.length > 0) {
+    const imgRows = await prisma.appSetting.findMany({
+      where: { key: { in: missingHashKeys } },
+    });
+    let changed = false;
+    for (const ir of imgRows) {
+      const itemId = ir.key.replace(/^RDY_IMG_/, '');
+      let val = ir.value || '';
+      try {
+        if (val.startsWith('"')) val = JSON.parse(val);
+      } catch {
+        // keep raw value
+      }
+      const h = computeReadyFotoSha256(val);
+      if (h && metaMap[itemId]) {
+        metaMap[itemId].fotoHash = h;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await setSettingJson(READY_JERSEY_META_KEY, metaMap);
+    }
+  }
+
   return rows.map((r) => {
     const m: Partial<ReadyJerseyMeta> = metaMap[r.id] || {};
     const stokPcs = Math.max(0, Math.round(Number(r.stok) || 0));
@@ -1502,6 +1552,8 @@ export async function getReadyJerseyStockCatalog(canSeePrice: boolean) {
       potensiOmzet: Math.round(stokPcs * hargaJual),
       stockStatus,
       fotoDepan: String(m.fotoDepan || ''),
+      fotoHash: String(m.fotoHash || ''),
+      groupKey: String(m.groupKey || ''),
       catatan,
       hidePrices: !canSeePrice,
     };
@@ -1622,15 +1674,19 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
 
   const metaMap = await getSettingJson<Record<string, ReadyJerseyMeta>>(READY_JERSEY_META_KEY, {});
   let fotoDepanUrl = String(metaMap[itemId]?.fotoDepan || '');
+  let fotoHash = String(metaMap[itemId]?.fotoHash || '');
+  let groupKey = String(payload?.groupKey || metaMap[itemId]?.groupKey || '').trim();
 
   const rawFoto = String(payload?.fotoDepanBase64 || '').trim();
   const copyFotoFromId = String(payload?.copyFotoFromBarangId || '').trim();
   if (payload?.removeFoto) {
     await prisma.appSetting.deleteMany({ where: { key: `RDY_IMG_${itemId}` } });
     fotoDepanUrl = '';
+    fotoHash = '';
   } else if (rawFoto.startsWith('data:')) {
     await setSettingJson(`RDY_IMG_${itemId}`, rawFoto);
     fotoDepanUrl = `/api/media?type=readyJersey&id=${encodeURIComponent(itemId)}&v=${Date.now()}`;
+    fotoHash = computeReadyFotoSha256(rawFoto);
   } else if (!editId && !fotoDepanUrl && copyFotoFromId) {
     const srcImg = await prisma.appSetting.findUnique({ where: { key: `RDY_IMG_${copyFotoFromId}` } });
     if (srcImg?.value) {
@@ -1640,8 +1696,19 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
         create: { key: `RDY_IMG_${itemId}`, value: srcImg.value },
       });
       fotoDepanUrl = `/api/media?type=readyJersey&id=${encodeURIComponent(itemId)}&v=${Date.now()}`;
+      let rawSrc = srcImg.value;
+      try {
+        if (rawSrc.startsWith('"')) rawSrc = JSON.parse(rawSrc);
+      } catch {
+        // keep raw
+      }
+      fotoHash = computeReadyFotoSha256(rawSrc) || String(metaMap[copyFotoFromId]?.fotoHash || '');
     } else if (metaMap[copyFotoFromId]?.fotoDepan) {
       fotoDepanUrl = String(metaMap[copyFotoFromId].fotoDepan);
+      fotoHash = String(metaMap[copyFotoFromId].fotoHash || '');
+    }
+    if (!groupKey && metaMap[copyFotoFromId]?.groupKey) {
+      groupKey = String(metaMap[copyFotoFromId].groupKey);
     }
   }
 
@@ -1702,6 +1769,8 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
     modelLengan,
     hargaJual,
     fotoDepan: fotoDepanUrl,
+    fotoHash,
+    groupKey,
     catatan,
   };
   await setSettingJson(READY_JERSEY_META_KEY, metaMap);
@@ -1765,6 +1834,8 @@ export async function handleSaveReadyJerseyBatch(payload: any, token?: string | 
   const metaMap = await getSettingJson<Record<string, ReadyJerseyMeta>>(READY_JERSEY_META_KEY, {});
   const mediaVersion = Date.now();
   const batchTag = makeRand3();
+  const fotoHash = computeReadyFotoSha256(rawFoto);
+  const batchGroupKey = String(payload?.mergeGroupKey || '').trim() || `GRP-${compact}-${batchTag}`;
   const createdItems: Array<{ barangId: string; kode: string; ukuran: string; stokPcs: number }> = [];
 
   for (let idx = 0; idx < cleanVariants.length; idx++) {
@@ -1788,6 +1859,8 @@ export async function handleSaveReadyJerseyBatch(payload: any, token?: string | 
       modelLengan,
       hargaJual,
       fotoDepan: fotoDepanUrl,
+      fotoHash,
+      groupKey: batchGroupKey,
       catatan,
     };
   }
@@ -1846,7 +1919,148 @@ export async function handleSaveReadyJerseyBatch(payload: any, token?: string | 
     success: true,
     createdCount: createdItems.length,
     totalPcs,
+    groupKey: batchGroupKey,
+    fotoHash,
     message: `Berhasil membuat ${createdItems.length} ukuran "${namaModel}" (${reseller}) — total ${totalPcs} Pcs!`,
+  };
+}
+
+/**
+ * Analyze uploaded jersey product photo:
+ * 1) Compute SHA-256 fingerprint to detect matching existing Ready Stock articles (zero false merges on similar names).
+ * 2) Use Gemini Vision (when configured) to suggest Reseller brand, Model, Motif Code, Sleeve, and Color.
+ */
+export async function handleAnalyzeReadyJerseyPhoto(payload: any, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerOrAdminRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner dan Admin yang dapat memindai foto Stok Jersey Ready.');
+  }
+
+  const rawData = String(payload?.base64Data || '').trim();
+  if (!rawData) throw new Error('Data gambar wajib dikirim.');
+
+  let mimeType = String(payload?.mimeType || '').trim();
+  let pureBase64 = rawData;
+  const dataUriMatch = /^data:([^;]+);base64,(.+)$/i.exec(rawData);
+  if (dataUriMatch) {
+    mimeType = mimeType || dataUriMatch[1];
+    pureBase64 = dataUriMatch[2];
+  }
+  mimeType = mimeType || 'image/jpeg';
+  pureBase64 = pureBase64.replace(/\s+/g, '');
+
+  const fotoHash = computeReadyFotoSha256(pureBase64);
+  const catalog = await getReadyJerseyStockCatalog(true);
+  const matches = fotoHash ? catalog.filter((it) => it.fotoHash && it.fotoHash === fotoHash) : [];
+
+  let duplicateArticle: any = null;
+  if (matches.length > 0) {
+    const lead = matches[0];
+    duplicateArticle = {
+      barangId: lead.barangId,
+      groupKey: lead.groupKey || '',
+      reseller: lead.reseller,
+      namaModel: lead.namaModel,
+      kodeBarang: lead.kodeBarang,
+      bahan: lead.bahan,
+      modelLengan: lead.modelLengan,
+      warna: lead.warna,
+      hargaBeli: lead.hargaBeli,
+      hargaJual: lead.hargaJual,
+      catatan: lead.catatan,
+      fotoDepan: lead.fotoDepan,
+      totalPcs: matches.reduce((acc, x) => acc + (Number(x.stokPcs) || 0), 0),
+      sizes: matches.map((m) => ({
+        barangId: m.barangId,
+        ukuran: m.ukuran,
+        stokPcs: m.stokPcs,
+        kodeBarang: m.kodeBarang,
+      })),
+    };
+  }
+
+  // Collect known models from catalog & master pricelist so AI aligns cleanly with existing store naming.
+  const pricelistModels = await prisma.pricelistRule.findMany({
+    select: { namaModel: true },
+    distinct: ['namaModel'],
+    take: 40,
+  });
+  const knownModels = Array.from(
+    new Set([
+      ...pricelistModels.map((p) => String(p.namaModel || '').trim()).filter(Boolean),
+      ...catalog.map((c) => String(c.namaModel || '').trim()).filter(Boolean),
+    ])
+  ).slice(0, 40);
+
+  const systemPrompt = [
+    'Anda asisten katalog produk jersey konveksi ARTEES.',
+    'Analisis foto jersey dan keluarkan HANYA JSON valid tanpa markdown/teks lain.',
+    `Brand Reseller resmi yang tersedia: ${READY_JERSEY_RESELLERS.join(', ')}.`,
+    `Referensi Nama Model yang ada di toko: ${knownModels.join(' | ')}.`,
+    'Format JSON wajib:',
+    '{"reseller":"","namaModel":"","kodeMotif":"","modelLengan":"Pendek|Panjang","warna":"","confidenceNote":""}',
+    'Aturan:',
+    '- reseller: baca logo/tulisan pada dada/leher baju jika terlihat (RISEON, ARC SPORT, PIKNOWPIS, LOERUNK, ARTEES). Jika tidak terbaca pasti, isi "".',
+    '- namaModel: pilih yang paling cocok dari daftar Nama Model toko jika sesuai (cek kerah TurtleNeck/Oneck, fullprint, cewe/cowo), atau buat nama model deskriptif singkat.',
+    '- kodeMotif: buat kode motif singkat huruf kapital 2-3 kata berdasarkan motif/corak atau teks di gambar (contoh: RED RIPPLE, DAISY BLACK, PSG BLUE, EAGLE GOLD).',
+    '- modelLengan: "Panjang" atau "Pendek".',
+    '- warna: warna dominan singkat dalam Bahasa Indonesia.',
+    '- confidenceNote: penjelasan 1 kalimat singkat hal apa yang terbaca dari foto.',
+  ].join('\n');
+
+  const aiRes = await callAiProvider({
+    userId: user.userId,
+    userRole: user.role,
+    mode: 'jstock_vision',
+    systemPrompt,
+    userMessage: 'Identifikasi brand reseller, model jersey, kode motif, panjang lengan, dan warna dominan dari foto jersey ini dalam JSON.',
+    imageBase64: pureBase64,
+    imageMime: mimeType,
+  });
+
+  let aiSuggestion: {
+    reseller: string;
+    namaModel: string;
+    kodeMotif: string;
+    modelLengan: string;
+    warna: string;
+    confidenceNote: string;
+  } | null = null;
+
+  if (aiRes.ok && aiRes.reply) {
+    const cleaned = aiRes.reply
+      .replace(/```json/gi, '')
+      .replace(/```/g, '')
+      .trim();
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      try {
+        const parsed = JSON.parse(jsonMatch[0]);
+        const rawReseller = String(parsed.reseller || '').trim();
+        aiSuggestion = {
+          reseller: rawReseller ? resolveReadyJerseyReseller(rawReseller, parsed.namaModel, parsed.kodeMotif) : '',
+          namaModel: String(parsed.namaModel || '').trim(),
+          kodeMotif: String(parsed.kodeMotif || '')
+            .trim()
+            .toUpperCase()
+            .replace(/[^A-Z0-9\s-]/g, '')
+            .slice(0, 28),
+          modelLengan: String(parsed.modelLengan || '').toLowerCase().includes('panjang') ? 'Panjang' : 'Pendek',
+          warna: String(parsed.warna || '').trim(),
+          confidenceNote: String(parsed.confidenceNote || '').trim(),
+        };
+      } catch {
+        // ignore unparseable AI JSON cleanly
+      }
+    }
+  }
+
+  return {
+    fotoHash,
+    duplicateArticle,
+    aiAvailable: Boolean(aiSuggestion),
+    aiError: aiRes.ok ? '' : aiRes.reply,
+    aiSuggestion,
   };
 }
 

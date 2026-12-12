@@ -115,6 +115,7 @@ import {
   handleGetReadyJerseyStock,
   handleSaveReadyJerseyItem,
   handleSaveReadyJerseyBatch,
+  handleAnalyzeReadyJerseyPhoto,
   handleAdjustReadyJerseyStock,
   handleDeleteReadyJerseyItem,
   handleGetPurchasing,
@@ -609,6 +610,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
         break;
       case 'apiSaveReadyJerseyBatch':
         result = await handleSaveReadyJerseyBatch(param, token, cookieUser);
+        break;
+      case 'apiAnalyzeReadyJerseyPhoto':
+        result = await handleAnalyzeReadyJerseyPhoto(param, token, cookieUser);
         break;
       case 'apiAdjustReadyJerseyStock':
         result = await handleAdjustReadyJerseyStock(param, token, cookieUser);
