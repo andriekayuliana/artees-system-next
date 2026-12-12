@@ -1851,6 +1851,13 @@ export async function handleGetProductionWorksheetOffline(poId: any, token?: str
         });
       }
 
+      const jenisOrderRaw = String(targetOrder.jenisPesanan || '').trim();
+      const jenisOrderLow = jenisOrderRaw.toLowerCase();
+      const resolvedFormatPaket =
+        jenisOrderRaw && jenisOrderLow !== 'full order'
+          ? jenisOrderRaw
+          : selItem?.jenisProduk || jenisOrderRaw || 'Full Order';
+
       return {
         syncSeq: nextRealtimeSeq(),
         poCards,
@@ -1865,8 +1872,8 @@ export async function handleGetProductionWorksheetOffline(poId: any, token?: str
           sisaTagihan: canSeeFinance ? targetOrder.sisaTagihan || 0 : null,
           deadline: targetOrder.deadline || '-',
           jenisPesanan: targetOrder.jenisPesanan || 'Full Order',
-          isReadyStock: String(targetOrder.jenisPesanan || '').toLowerCase() === 'ready stock',
-          formatPaket: selItem?.jenisProduk || targetOrder.jenisPesanan || 'Full Order',
+          isReadyStock: jenisOrderLow === 'ready stock',
+          formatPaket: resolvedFormatPaket,
           bahanKain: selItem?.materialKain || '-',
           konstruksiKerah: selItem?.modelKerah || '-',
           bahanRib: selItem?.modelBawah || '-',

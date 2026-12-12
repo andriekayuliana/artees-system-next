@@ -561,11 +561,20 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
   if (totalBayar >= totalTagihan && totalTagihan > 0) statusBayar = 'Lunas';
   else if (totalBayar > 0) statusBayar = 'DP / Sebagian';
 
+  const defaultJenisProdukForOrder = (() => {
+    const jpRaw = String(payload.jenisPesanan || '').trim();
+    const jpLow = jpRaw.toLowerCase();
+    if (jpLow === 'jersey atasan saja') return 'Jersey Atasan Saja';
+    if (jpLow === 'maklun print press') return 'Maklun Print Press';
+    if (jpLow === 'ready stock') return 'Ready Stock';
+    return payload.tipeOrder === 'Online' ? 'Satuan' : 'Setelan';
+  })();
+
   const itemsToSave: any[] = isEdit && payload.preserveItems ? [] : Array.isArray(payload.items) ? [...payload.items] : [];
   if (itemsToSave.length === 0 && !(isEdit && payload.preserveItems)) {
     itemsToSave.push({
       namaModel: payload.namaModel || (payload.tipeOrder === 'Online' ? 'Jersey Custom Online' : 'Jersey Custom'),
-      jenisProduk: payload.jenisProduk || (payload.tipeOrder === 'Online' ? 'Satuan' : 'Setelan Jersey + Celana'),
+      jenisProduk: payload.jenisProduk || (payload.tipeOrder === 'Online' ? 'Satuan' : defaultJenisProdukForOrder === 'Setelan' ? 'Setelan Jersey + Celana' : defaultJenisProdukForOrder),
       bawahanType: payload.bawahanType || 'Celana Pendek',
       materialKain: payload.materialKain || 'Milano',
       modelLengan: payload.modelLengan || 'Pendek',
@@ -662,7 +671,11 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
       id: unitItemId,
       orderId,
       namaModel: it.namaModel || 'Jersey Custom',
-      jenisProduk: it.jenisProduk || 'Setelan',
+      jenisProduk:
+        it.jenisProduk ||
+        (resolvedJenisPesanan && resolvedJenisPesanan.toLowerCase() !== 'full order'
+          ? resolvedJenisPesanan
+          : defaultJenisProdukForOrder),
       bawahanType: it.bawahanType || 'Celana Pendek',
       materialKain: it.materialKain || 'Milano',
       modelLengan: it.modelLengan || 'Pendek',
