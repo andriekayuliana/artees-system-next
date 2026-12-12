@@ -156,13 +156,31 @@ function handleArteesPagSize(key, newSize, triggerEl) {
   reg.onChange(1, sz);
 }
 
+function isTrustedGoogleDriveHost_(hostname) {
+  var host = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  if (!host) return false;
+  if (host === 'drive.google.com' || host === 'docs.google.com' || host === 'drive.usercontent.google.com') {
+    return true;
+  }
+  var suffix = '.googleusercontent.com';
+  return host.length > suffix.length && host.slice(-suffix.length) === suffix;
+}
+
 function extractDriveFileId(url) {
   if (!url) return '';
   var s = String(url).trim();
-  if (!s || s.indexOf('data:') === 0 || s.indexOf('blob:') === 0) return '';
-  var m = s.match(/[?&]id=([a-zA-Z0-9_-]{10,120})/i);
-  if (m && m[1]) return m[1];
-  m = s.match(/\/(?:file\/)?d\/([a-zA-Z0-9_-]{10,120})(?:[\/=?&#]|$)/i);
+  if (!s || s.indexOf('/') === 0 || s.indexOf('data:') === 0 || s.indexOf('blob:') === 0) return '';
+  var parsed;
+  try {
+    parsed = new URL(s);
+  } catch (_eUrl) {
+    return '';
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+  if (!isTrustedGoogleDriveHost_(parsed.hostname)) return '';
+  var idParam = parsed.searchParams ? (parsed.searchParams.get('id') || '') : '';
+  if (/^[a-zA-Z0-9_-]{10,120}$/.test(idParam)) return idParam;
+  var m = String(parsed.pathname || '').match(/\/(?:file\/)?d\/([a-zA-Z0-9_-]{10,120})(?:\/|=|$)/i);
   if (m && m[1]) return m[1];
   return '';
 }
@@ -174,7 +192,13 @@ function isArteesNextJsRuntime_() {
 function resolveArteesImgUrl(url, sz) {
   if (!url) return '';
   var s = String(url).trim();
-  if (!s || s.indexOf('data:') === 0 || s.indexOf('blob:') === 0) return s;
+  if (!s || s.indexOf('data:') === 0 || s.indexOf('blob:') === 0 || s.indexOf('/') === 0) return s;
+  try {
+    var parsedSelf = new URL(s);
+    if (parsedSelf.pathname && (parsedSelf.pathname.indexOf('/api/') === 0 || parsedSelf.pathname.indexOf('/gas/') === 0)) {
+      return s;
+    }
+  } catch (_eSelf) {}
   var sizeStr = sz || 'w480';
   var isGasFrame = (!isArteesNextJsRuntime_() && typeof google !== 'undefined' && google.script && google.script.run);
   if (!isGasFrame && window.location && window.location.protocol !== 'file:') {
