@@ -1886,8 +1886,8 @@ export async function handleSaveReadyJerseyBatch(payload: any, token?: string | 
     const ukUp = v.ukuran.toUpperCase();
     const sizeSlugRaw = ukUp.includes('ANAK')
       ? (ukUp.startsWith('ANAK')
-          ? `ANAK${(ukUp.match(/\d+/) || [''])[0]}`
-          : `${ukUp.split(' ')[0].replace(/[^A-Z0-9]/g, '')}ANAK`)
+        ? `ANAK${(ukUp.match(/\d+/) || [''])[0]}`
+        : `${ukUp.split(' ')[0].replace(/[^A-Z0-9]/g, '')}ANAK`)
       : ukUp.split(' ')[0].replace(/[^A-Z0-9]/g, '');
     const sizeSlug = sizeSlugRaw.slice(0, 8) || `V${idx + 1}`;
     const autoKode = kodePrefix ? `${kodePrefix}-${sizeSlug}` : `RDY-${batchTag}-${sizeSlug}`;

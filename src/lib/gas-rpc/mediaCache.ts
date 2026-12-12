@@ -99,8 +99,8 @@ export async function getOrderItemPhotoMetaMap(orderIds?: string[]): Promise<Rec
 
   const rows = Array.isArray(orderIds)
     ? await prisma.$queryRaw<
-        Array<{ id: string; fd: string; fb: string; fk: string; fw: string }>
-      >(Prisma.sql`
+      Array<{ id: string; fd: string; fb: string; fk: string; fw: string }>
+    >(Prisma.sql`
         SELECT
           "id",
           CASE WHEN COALESCE("fotoDepan", '') = '' THEN '' WHEN "fotoDepan" LIKE 'data:%' THEN 'DATA:' || md5("fotoDepan") ELSE "fotoDepan" END AS fd,
@@ -111,8 +111,8 @@ export async function getOrderItemPhotoMetaMap(orderIds?: string[]): Promise<Rec
         WHERE "orderId" IN (${Prisma.join(orderIds)})
       `)
     : await prisma.$queryRaw<
-        Array<{ id: string; fd: string; fb: string; fk: string; fw: string }>
-      >(Prisma.sql`
+      Array<{ id: string; fd: string; fb: string; fk: string; fw: string }>
+    >(Prisma.sql`
         SELECT
           oi."id",
           CASE WHEN COALESCE(oi."fotoDepan", '') = '' THEN '' WHEN oi."fotoDepan" LIKE 'data:%' THEN 'DATA:' || md5(oi."fotoDepan") ELSE oi."fotoDepan" END AS fd,
