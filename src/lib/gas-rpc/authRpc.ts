@@ -1,5 +1,14 @@
 import { prisma } from '@/lib/prisma';
 import {
+  isUserActiveInDb,
+  invalidateUserStatusCache,
+} from '@/lib/auth';
+import {
+  checkLoginRateLimit,
+  recordFailedLoginAttempt,
+  clearLoginRateLimit,
+} from '@/lib/rateLimit';
+import {
   GasUser,
   formatWibDateTime,
   formatWibCompactDate,
@@ -63,25 +72,36 @@ function normalizeImageDataUri(base64Data: unknown, mimeType?: unknown): string 
   return s.includes('base64,') ? s : `data:${mime};base64,${s}`;
 }
 
-export async function handleAuthLogin(username: string, password: string) {
+export async function handleAuthLogin(username: string, password: string, clientIp = 'direct-local') {
   await ensureSeedUsers();
   if (!username || !password) {
     return { success: false, message: 'Username dan password wajib diisi.' };
   }
 
   const uLower = String(username).trim().toLowerCase();
+  const limitCheck = checkLoginRateLimit(clientIp, uLower);
+  if (!limitCheck.allowed) {
+    return { success: false, message: limitCheck.message };
+  }
+
   const user = await prisma.user.findUnique({ where: { username: uLower } });
   if (!user) {
+    recordFailedLoginAttempt(clientIp, uLower);
     return { success: false, message: 'Username tidak ditemukan.' };
   }
   if (user.status !== 'Aktif') {
+    recordFailedLoginAttempt(clientIp, uLower);
     return { success: false, message: 'Akun Anda dinonaktifkan. Silakan hubungi Administrator/Owner.' };
   }
 
   const ok = await verifyUserPassword(password, user.passwordHash);
   if (!ok) {
+    recordFailedLoginAttempt(clientIp, uLower);
     return { success: false, message: 'Password salah. Periksa kembali huruf besar/kecil Anda.' };
   }
+
+  clearLoginRateLimit(clientIp, uLower);
+  invalidateUserStatusCache(user.id);
 
   const nowStr = formatWibDateTime();
   await prisma.user.update({
@@ -113,7 +133,8 @@ export async function handleAuthLogin(username: string, password: string) {
 
 export async function handleVerifySession(token?: string | null, cookieUser?: GasUser | null) {
   const resolved = (token ? await verifyGasToken(token) : null) || cookieUser || null;
-  if (!resolved) return null;
+  if (!resolved || !resolved.userId) return null;
+  if (!(await isUserActiveInDb(resolved.userId))) return null;
   const avatarMap = await getUserAvatarMetaMap();
   return {
     ...resolved,

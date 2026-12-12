@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser, SESSION_COOKIE_NAME, signSessionToken } from '@/lib/auth';
+import { getCurrentUser, SESSION_COOKIE_NAME, getSessionCookieOptions, signSessionToken } from '@/lib/auth';
+import { extractTrustedClientIp } from '@/lib/rateLimit';
 import { GAS_ASSET_VERSION } from '@/lib/assetVersion';
 import { extractTokenAndParam, GasUser, bumpSyncDomains, SyncDomainKey } from '@/lib/gas-rpc/context';
 import { publishRealtimeEvent, ArteesRealtimeChannel } from '@/lib/realtime/ablyServer';
@@ -263,17 +264,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
     const cookieUser: GasUser | null = sessionCookie ? { ...sessionCookie } : null;
 
     if (fn === 'apiLogin') {
-      const res = await handleAuthLogin(String(args[0] || ''), String(args[1] || ''));
+      const clientIp = extractTrustedClientIp(req);
+      const res = await handleAuthLogin(String(args[0] || ''), String(args[1] || ''), clientIp);
       const jsonResp = NextResponse.json({ result: res });
       if (res.success && res.user) {
         const cookieJwt = await signSessionToken(res.user);
-        jsonResp.cookies.set(SESSION_COOKIE_NAME, cookieJwt, {
-          httpOnly: true,
-          sameSite: 'lax',
-          path: '/',
-          secure: process.env.NODE_ENV === 'production',
-          maxAge: 60 * 60 * 24 * 7,
-        });
+        jsonResp.cookies.set(SESSION_COOKIE_NAME, cookieJwt, getSessionCookieOptions());
       }
       return jsonResp;
     }
@@ -285,13 +281,32 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
       return jsonResp;
     }
 
+    if (fn === 'apiVerifySession') {
+      const verifyTok = typeof args[0] === 'string' && args[0].trim() ? args[0].trim() : token;
+      const verifiedUser = await handleVerifySession(verifyTok, cookieUser);
+      const jsonResp = NextResponse.json(
+        { result: verifiedUser },
+        { headers: { 'X-App-Asset-Version': GAS_ASSET_VERSION } }
+      );
+      if (verifiedUser && !cookieUser) {
+        const refreshedCookie = await signSessionToken({
+          userId: verifiedUser.userId,
+          username: verifiedUser.username,
+          namaLengkap: verifiedUser.namaLengkap,
+          departemen: verifiedUser.departemen,
+          role: verifiedUser.role,
+        });
+        jsonResp.cookies.set(SESSION_COOKIE_NAME, refreshedCookie, getSessionCookieOptions());
+      } else if (!verifiedUser && req.cookies.get(SESSION_COOKIE_NAME)?.value) {
+        jsonResp.cookies.delete(SESSION_COOKIE_NAME);
+      }
+      return jsonResp;
+    }
+
     let result: unknown;
 
     switch (fn) {
       // Auth, Branding, Logs & Setup
-      case 'apiVerifySession':
-        result = await handleVerifySession(typeof args[0] === 'string' ? args[0] : null, cookieUser);
-        break;
       case 'apiChangePassword':
         result = await handleChangePassword(String(args[0] || ''), String(args[1] || ''), String(args[2] || ''), typeof args[3] === 'string' ? args[3] : token, cookieUser);
         break;

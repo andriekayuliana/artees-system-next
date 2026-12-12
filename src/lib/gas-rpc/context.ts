@@ -2,6 +2,7 @@ import { SignJWT, jwtVerify } from 'jose';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
+import { getAuthSecretKey, isUserActiveInDb } from '@/lib/auth';
 import { invalidateServerMicroCache } from './mediaCache';
 
 export const ROLES = {
@@ -40,54 +41,32 @@ export async function verifyUserPassword(plain: string, storedHash: string): Pro
   return hashGasPassword(plain) === storedHash;
 }
 
-function getSecretKey() {
-  const secret = process.env.AUTH_SECRET || 'artees-dev-fallback-secret-change-in-prod-32chars';
-  return new TextEncoder().encode(secret);
-}
-
 export async function signGasToken(profile: GasUser): Promise<string> {
   return new SignJWT({ ...profile })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime('7d')
-    .sign(getSecretKey());
+    .sign(getAuthSecretKey());
 }
 
 export async function verifyGasToken(token?: string | null): Promise<GasUser | null> {
   if (!token || typeof token !== 'string') return null;
 
-  // Support legacy GAS TKN.<payload>.<sign> if migrated browser has one in localStorage
-  if (token.startsWith('TKN.')) {
-    const parts = token.split('.');
-    if (parts.length === 3) {
-      try {
-        const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
-        const obj = JSON.parse(payloadJson);
-        if (obj && obj.userId && obj.role) {
-          return {
-            userId: String(obj.userId),
-            username: String(obj.username || ''),
-            namaLengkap: String(obj.namaLengkap || ''),
-            departemen: String(obj.departemen || ''),
-            role: String(obj.role),
-            loginAt: obj.loginAt,
-          };
-        }
-      } catch {
-        return null;
-      }
-    }
-  }
-
   try {
-    const { payload } = await jwtVerify(token, getSecretKey());
-    if (!payload.userId) return null;
+    const { payload } = await jwtVerify(token, getAuthSecretKey(), { algorithms: ['HS256'] });
+    const userId = String(payload.userId || '').trim();
+    const role = String(payload.role || '').trim();
+    if (!userId || !role) return null;
+
+    const isActive = await isUserActiveInDb(userId);
+    if (!isActive) return null;
+
     return {
-      userId: String(payload.userId),
+      userId,
       username: String(payload.username || ''),
       namaLengkap: String(payload.namaLengkap || ''),
       departemen: String(payload.departemen || ''),
-      role: String(payload.role || ''),
+      role,
       loginAt: payload.loginAt ? String(payload.loginAt) : undefined,
     };
   } catch {
@@ -99,6 +78,9 @@ export async function requireGasUser(token?: string | null, cookieUser?: GasUser
   const verified = (await verifyGasToken(token)) || cookieUser || null;
   if (!verified || !verified.userId) {
     throw new Error('Sesi tidak valid.');
+  }
+  if (!(await isUserActiveInDb(verified.userId))) {
+    throw new Error('Akun dinonaktifkan atau sesi tidak valid.');
   }
   return verified;
 }
