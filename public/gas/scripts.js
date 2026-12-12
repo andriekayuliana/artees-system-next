@@ -6743,6 +6743,83 @@ function renderJerseyStockFilterControls_(data) {
   }
 }
 
+var JSTOCK_SIZE_RANK_ = {
+  'XS (DEWASA)': 1,
+  'S (DEWASA)': 2,
+  'M (DEWASA)': 3,
+  'L (DEWASA)': 4,
+  'XL (DEWASA)': 5,
+  'XXL (DEWASA)': 6,
+  '3XL (DEWASA)': 7,
+  '4XL (DEWASA)': 8,
+  '5XL (DEWASA)': 9,
+  'ANAK (2-4 THN)': 10,
+  'ANAK (5-7 THN)': 11,
+  'ANAK (8-12 THN)': 12,
+  'SEMUA / CAMPUR': 99
+};
+
+function getJStockBaseKode_(it) {
+  var raw = String((it && it.kodeBarang) || '').trim().toUpperCase();
+  if (!raw) return String((it && it.barangId) || '').toUpperCase();
+  var stripped = raw.replace(/-(XS|S|M|L|XL|XXL|3XL|4XL|5XL|ANAK[0-9A-Z]*)$/i, '');
+  return stripped || raw;
+}
+
+function getJStockGroupKey_(it) {
+  return [
+    String((it && it.reseller) || 'ARTEES').trim().toUpperCase(),
+    String((it && it.namaModel) || '-').trim().toUpperCase(),
+    String((it && it.modelLengan) || 'PENDEK').trim().toUpperCase(),
+    String((it && it.bahan) || 'MILANO').trim().toUpperCase(),
+    getJStockBaseKode_(it)
+  ].join('||');
+}
+
+function groupReadyJerseyCatalog_(items) {
+  var map = {};
+  var order = [];
+  (items || []).forEach(function(it) {
+    var key = getJStockGroupKey_(it);
+    if (!map[key]) {
+      map[key] = {
+        key: key,
+        reseller: it.reseller || 'ARTEES',
+        baseKode: getJStockBaseKode_(it),
+        namaModel: it.namaModel || '-',
+        bahan: it.bahan || 'Milano',
+        modelLengan: it.modelLengan || 'Pendek',
+        warna: it.warna || 'Custom',
+        hargaBeli: it.hargaBeli || 0,
+        hargaJual: it.hargaJual || 0,
+        catatan: it.catatan || '',
+        fotoDepan: it.fotoDepan || '',
+        totalPcs: 0,
+        variants: []
+      };
+      order.push(map[key]);
+    }
+    var grp = map[key];
+    if (!grp.fotoDepan && it.fotoDepan) grp.fotoDepan = it.fotoDepan;
+    if (!grp.catatan && it.catatan) grp.catatan = it.catatan;
+    if (!grp.hargaBeli && it.hargaBeli) grp.hargaBeli = it.hargaBeli;
+    if (!grp.hargaJual && it.hargaJual) grp.hargaJual = it.hargaJual;
+    grp.totalPcs += Math.max(0, Number(it.stokPcs) || 0);
+    grp.variants.push(it);
+  });
+
+  order.forEach(function(grp) {
+    grp.variants.sort(function(a, b) {
+      var ra = JSTOCK_SIZE_RANK_[String(a.ukuran || '').trim().toUpperCase()] || 50;
+      var rb = JSTOCK_SIZE_RANK_[String(b.ukuran || '').trim().toUpperCase()] || 50;
+      if (ra !== rb) return ra - rb;
+      return String(a.ukuran || '').localeCompare(String(b.ukuran || ''));
+    });
+  });
+
+  return order;
+}
+
 function renderJerseyStockMainFromCache_() {
   var data = window.cachedReadyJerseyData || { kpi: {}, resellerBreakdown: [], items: [], mutasiHistory: [] };
   var js = window.jerseyStockState;
@@ -6777,9 +6854,10 @@ function renderJerseyStockMainFromCache_() {
     return true;
   });
 
+  var groups = groupReadyJerseyCatalog_(items);
   var filteredPcs = items.reduce(function(acc, x) { return acc + (Number(x.stokPcs) || 0); }, 0);
   if (countInfo) {
-    countInfo.innerHTML = 'Menampilkan <strong>' + items.length + '</strong> SKU • <strong>' + filteredPcs + ' Pcs</strong>';
+    countInfo.innerHTML = 'Menampilkan <strong>' + groups.length + '</strong> motif (' + items.length + ' SKU • <strong>' + filteredPcs + ' Pcs</strong>)';
   }
 
   if (items.length === 0) {
@@ -6837,54 +6915,63 @@ function renderJerseyStockMainFromCache_() {
         '</tr>';
       }).join('') + '</tbody></table>';
   } else {
-    box.innerHTML = '<div class="jstock-catalog-grid">' +
-      items.map(function(it) {
-        var rTheme = getJStockResellerTheme_(it.reseller);
-        var stBg = it.stockStatus === 'Habis' ? '#fee2e2' : (it.stockStatus === 'Menipis' ? '#fef3c7' : '#dcfce7');
-        var stFg = it.stockStatus === 'Habis' ? '#991b1b' : (it.stockStatus === 'Menipis' ? '#92400e' : '#166534');
-        var safeId = String(it.barangId || '').replace(/'/g, "\\'");
-        var safeTitle = String(it.namaModel || '').replace(/'/g, "\\'");
-        var safeFoto = String(it.fotoDepan || '').replace(/'/g, "\\'");
-        var mediaHtml = it.fotoDepan
-          ? '<img src="' + it.fotoDepan + '" alt="' + escExcelHtml_(it.namaModel) + '" onclick="openReturPhotoPreview(\'' + safeFoto + '\', \'' + safeTitle + '\')">'
-          : '<div onclick="openReadyJerseyModal(\'' + safeId + '\')" style="text-align:center;color:#94a3b8;padding:16px;"><div style="font-size:34px;">👕</div><div style="font-size:11px;font-weight:700;">Klik Edit untuk upload foto</div></div>';
+    box.innerHTML = '<div class="jstock-catalog-grid grouped">' +
+      groups.map(function(grp) {
+        var rTheme = getJStockResellerTheme_(grp.reseller);
+        var stBg = grp.totalPcs <= 0 ? '#fee2e2' : (grp.totalPcs <= 3 ? '#fef3c7' : '#dcfce7');
+        var stFg = grp.totalPcs <= 0 ? '#991b1b' : (grp.totalPcs <= 3 ? '#92400e' : '#166534');
+        var leadId = String((grp.variants[0] && grp.variants[0].barangId) || '').replace(/'/g, "\\'");
+        var safeModel = String(grp.namaModel || '').replace(/'/g, "\\'");
+        var safeFoto = String(grp.fotoDepan || '').replace(/'/g, "\\'");
+        var mediaHtml = grp.fotoDepan
+          ? '<img src="' + grp.fotoDepan + '" alt="' + escExcelHtml_(grp.baseKode + ' - ' + grp.namaModel) + '" onclick="openReturPhotoPreview(\'' + safeFoto + '\', \'' + safeModel + '\')">'
+          : '<div onclick="openReadyJerseyModal(\'' + leadId + '\')" style="text-align:center;color:#94a3b8;padding:16px;"><div style="font-size:34px;">👕</div><div style="font-size:11px;font-weight:700;">Klik Edit untuk upload foto</div></div>';
+
+        var sizeRowsHtml = grp.variants.map(function(v) {
+          var vId = String(v.barangId || '').replace(/'/g, "\\'");
+          var vTitle = String((v.namaModel || '') + ' (' + (v.ukuran || '') + ')').replace(/'/g, "\\'");
+          var shortSize = String(v.ukuran || '-').replace(' (Dewasa)', '');
+          var isEmpty = (Number(v.stokPcs) || 0) <= 0;
+          return '<div class="jstock-size-row ' + (isEmpty ? 'empty' : '') + '">' +
+            '<div style="display:flex;align-items:center;gap:7px;min-width:0;">' +
+              '<span class="jstock-size-badge" title="' + escExcelHtml_(v.ukuran || '') + '">' + escExcelHtml_(shortSize) + '</span>' +
+              '<strong style="font-size:13px;color:' + (isEmpty ? '#dc2626' : '#0f172a') + ';white-space:nowrap;">' + v.stokPcs + ' <span style="font-size:11px;font-weight:600;">Pcs</span></strong>' +
+            '</div>' +
+            '<div style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">' +
+              '<button type="button" class="jstock-qbtn sm minus" ' + (isEmpty ? 'disabled ' : '') + 'onclick="jstockQuickAdjust_(\'' + vId + '\', -1, this)" title="Kurangi 1 Pcs (' + escExcelHtml_(shortSize) + ')">-1</button>' +
+              '<button type="button" class="jstock-qbtn sm plus" onclick="jstockQuickAdjust_(\'' + vId + '\', 1, this)" title="Tambah 1 Pcs (' + escExcelHtml_(shortSize) + ')">+1</button>' +
+              '<button type="button" class="jstock-mini-btn" style="color:#059669;" onclick="openAdjustReadyJerseyModal(\'' + vId + '\')" title="Opname / Set Stok">±</button>' +
+              '<button type="button" class="jstock-mini-btn" style="color:#2563eb;" onclick="openReadyJerseyModal(\'' + vId + '\')" title="Edit Varian Ini">✏️</button>' +
+              '<button type="button" class="jstock-mini-btn" style="color:#dc2626;" onclick="handleDeleteReadyJersey(\'' + vId + '\', \'' + vTitle + '\')" title="Hapus Varian Ini">🗑️</button>' +
+            '</div>' +
+          '</div>';
+        }).join('');
 
         return '<div class="jstock-card">' +
           '<div class="jstock-card-media">' +
             mediaHtml +
-            '<span class="jstock-badge-tl" style="background:' + rTheme.bg + ';color:' + rTheme.fg + ';border:1px solid ' + rTheme.bd + ';">' + escExcelHtml_(it.reseller || 'ARTEES') + '</span>' +
-            '<span class="jstock-badge-tr" style="background:' + stBg + ';color:' + stFg + ';">' + escExcelHtml_(it.stockStatus) + '</span>' +
+            '<span class="jstock-badge-tl" style="background:' + rTheme.bg + ';color:' + rTheme.fg + ';border:1px solid ' + rTheme.bd + ';">' + escExcelHtml_(grp.reseller || 'ARTEES') + '</span>' +
+            '<span class="jstock-badge-tr" style="background:' + stBg + ';color:' + stFg + ';">Total: ' + grp.totalPcs + ' Pcs</span>' +
           '</div>' +
           '<div class="jstock-card-body">' +
             '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">' +
-              '<div class="jstock-card-title">' + escExcelHtml_(it.namaModel) + '</div>' +
-              '<code style="font-size:10.5px;font-weight:700;color:#1d4ed8;background:#eff6ff;border:1px solid #dbeafe;padding:2px 6px;border-radius:5px;white-space:nowrap;">' + escExcelHtml_(it.kodeBarang) + '</code>' +
+              '<div class="jstock-card-title">' + escExcelHtml_(grp.namaModel) + '</div>' +
+              '<code style="font-size:10.5px;font-weight:700;color:#1d4ed8;background:#eff6ff;border:1px solid #dbeafe;padding:2px 6px;border-radius:5px;white-space:nowrap;">' + escExcelHtml_(grp.baseKode) + '</code>' +
             '</div>' +
             '<div class="jstock-meta-tags">' +
-              '<span class="jstock-tag" style="background:#0f172a;color:#ffffff;border-color:#0f172a;">' + escExcelHtml_(it.ukuran) + '</span>' +
-              '<span class="jstock-tag">' + escExcelHtml_(it.bahan) + '</span>' +
-              '<span class="jstock-tag">' + escExcelHtml_(it.modelLengan || 'Pendek') + '</span>' +
+              '<span class="jstock-tag">' + grp.variants.length + ' Size</span>' +
+              '<span class="jstock-tag">' + escExcelHtml_(grp.bahan) + '</span>' +
+              '<span class="jstock-tag">' + escExcelHtml_(grp.modelLengan || 'Pendek') + '</span>' +
             '</div>' +
             (!hidePrices
               ? '<div style="display:flex;justify-content:space-between;font-size:12px;color:#475569;padding-top:2px;">' +
-                  '<span>Modal: <strong>Rp ' + (it.hargaBeli || 0).toLocaleString('id-ID') + '</strong></span>' +
-                  '<span>Jual: <strong style="color:#0f766e;">Rp ' + (it.hargaJual || 0).toLocaleString('id-ID') + '</strong></span>' +
+                  '<span>Modal: <strong>Rp ' + (grp.hargaBeli || 0).toLocaleString('id-ID') + '</strong></span>' +
+                  '<span>Jual: <strong style="color:#0f766e;">Rp ' + (grp.hargaJual || 0).toLocaleString('id-ID') + '</strong></span>' +
                 '</div>'
               : '') +
-            (it.catatan ? '<div style="font-size:11.5px;color:#64748b;background:#f8fafc;padding:4px 8px;border-radius:6px;">📍 ' + escExcelHtml_(it.catatan) + '</div>' : '') +
-            '<div class="jstock-quick-strip">' +
-              '<button type="button" class="jstock-qbtn minus" ' + (it.stokPcs <= 0 ? 'disabled ' : '') + 'onclick="jstockQuickAdjust_(\'' + safeId + '\', -1, this)" title="Klik cepat kurangi 1 Pcs">-1</button>' +
-              '<div style="text-align:center;">' +
-                '<div style="font-size:17px;font-weight:800;color:' + (it.stokPcs <= 0 ? '#dc2626' : '#0f172a') + ';line-height:1.1;">' + it.stokPcs + ' <span style="font-size:11.5px;font-weight:700;">Pcs</span></div>' +
-                '<div style="font-size:10px;color:#64748b;font-weight:600;">Klik Cepat Stok</div>' +
-              '</div>' +
-              '<button type="button" class="jstock-qbtn plus" onclick="jstockQuickAdjust_(\'' + safeId + '\', 1, this)" title="Klik cepat tambah 1 Pcs">+1</button>' +
-            '</div>' +
-            '<div class="jstock-card-actions">' +
-              '<button type="button" class="btn btn-secondary btn-sm" style="color:#059669;justify-content:center;" onclick="openAdjustReadyJerseyModal(\'' + safeId + '\')">± Opname</button>' +
-              '<button type="button" class="btn btn-secondary btn-sm" style="color:#2563eb;justify-content:center;" onclick="openReadyJerseyModal(\'' + safeId + '\')">Edit</button>' +
-              '<button type="button" class="btn btn-secondary btn-sm" style="color:#dc2626;justify-content:center;" onclick="handleDeleteReadyJersey(\'' + safeId + '\', \'' + safeTitle + '\')">Hapus</button>' +
-            '</div>' +
+            (grp.catatan ? '<div style="font-size:11.5px;color:#64748b;background:#f8fafc;padding:4px 8px;border-radius:6px;">📍 ' + escExcelHtml_(grp.catatan) + '</div>' : '') +
+            '<div class="jstock-size-list">' + sizeRowsHtml + '</div>' +
+            '<button type="button" class="jstock-add-size-btn" onclick="openReadyJerseyModal(\'\', \'' + leadId + '\')">+ Tambah Size untuk Artikel Ini</button>' +
           '</div>' +
         '</div>';
       }).join('') + '</div>';
@@ -7206,18 +7293,34 @@ function handleSaveReadyJerseyBatch(e) {
   });
 }
 
-function openReadyJerseyModal(barangId) {
+function openReadyJerseyModal(barangId, prefillFromId) {
   var list = window.cachedReadyJerseyList || [];
   var it = barangId ? list.find(function(x) { return x.barangId === barangId; }) : null;
+  var src = (!it && prefillFromId) ? list.find(function(x) { return x.barangId === prefillFromId; }) : null;
   window._readyJerseyPhotoB64 = '';
   window._readyJerseyRemoveFoto = false;
+  window._readyJerseyCopyFotoFromId = src ? src.barangId : '';
 
   var validModels = (typeof getPricelistModels === 'function') ? getPricelistModels() : [];
   var sizeOpts = JSTOCK_SIZE_OPTIONS.concat(['Semua / Campur']);
   var curUk = it ? it.ukuran : 'L (Dewasa)';
-  var curReseller = it
-    ? (it.reseller || 'ARTEES')
+  if (src) {
+    var srcKey = getJStockGroupKey_(src);
+    var usedSizes = list.filter(function(x) { return getJStockGroupKey_(x) === srcKey; }).map(function(x) { return x.ukuran; });
+    var candidateSizes = ['S (Dewasa)', 'M (Dewasa)', 'L (Dewasa)', 'XL (Dewasa)', 'XXL (Dewasa)', 'XS (Dewasa)'];
+    for (var cs = 0; cs < candidateSizes.length; cs++) {
+      if (usedSizes.indexOf(candidateSizes[cs]) === -1) {
+        curUk = candidateSizes[cs];
+        break;
+      }
+    }
+  }
+  var tmpl = it || src;
+  var curReseller = tmpl
+    ? (tmpl.reseller || 'ARTEES')
     : ((window.jerseyStockState && window.jerseyStockState.reseller !== 'all') ? window.jerseyStockState.reseller : 'ARC SPORT');
+  var previewFoto = (it && it.fotoDepan) ? it.fotoDepan : (src && src.fotoDepan ? src.fotoDepan : '');
+  var defaultKode = it ? it.kodeBarang : (src ? getJStockBaseKode_(src) : '');
 
   var resPillsHtml = JSTOCK_DEFAULT_RESELLERS.map(function(rName) {
     var safeR = rName.replace(/'/g, "\\'");
@@ -7227,7 +7330,7 @@ function openReadyJerseyModal(barangId) {
   var content =
     '<div class="modal-card" style="max-width:580px;width:96vw;">' +
       '<div class="modal-header">' +
-        '<h3>' + (it ? ('✏️ Edit Stok Jersey Ready: ' + escExcelHtml_(it.namaModel)) : '👕 Tambah 1 Varian Stok Jersey Ready') + '</h3>' +
+        '<h3>' + (it ? ('✏️ Edit Stok Jersey Ready: ' + escExcelHtml_(it.namaModel)) : (src ? ('➕ Tambah Size Baru: ' + escExcelHtml_(src.kodeBarang || src.namaModel)) : '👕 Tambah 1 Varian Stok Jersey Ready')) + '</h3>' +
         '<button class="btn-icon btn-secondary" onclick="closeModal()">✕</button>' +
       '</div>' +
       '<div class="modal-body">' +
@@ -7241,23 +7344,24 @@ function openReadyJerseyModal(barangId) {
             '<div>' +
               '<label style="font-size:11px;font-weight:600;display:block;margin-bottom:4px;">Foto Jersey</label>' +
               '<div id="rdyPhotoPreviewBox" onclick="document.getElementById(\'rdyPhotoInput\').click()" style="width:110px;height:110px;border:1.5px dashed #cbd5e1;border-radius:10px;background:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;overflow:hidden;position:relative;">' +
-                (it && it.fotoDepan
-                  ? '<img src="' + it.fotoDepan + '" style="width:100%;height:100%;object-fit:cover;">'
+                (previewFoto
+                  ? '<img src="' + previewFoto + '" style="width:100%;height:100%;object-fit:cover;">'
                   : '<span style="font-size:22px;">📷</span><span style="font-size:10px;color:#64748b;">Upload Foto</span>') +
               '</div>' +
               '<input type="file" id="rdyPhotoInput" accept="image/*" style="display:none;" onchange="handleReadyJerseyPhotoPick_(this)">' +
+              (src && previewFoto ? '<div style="font-size:10px;color:#0f766e;font-weight:700;margin-top:4px;text-align:center;">Foto artikel otomatis dipakai</div>' : '') +
               (it && it.fotoDepan ? '<button type="button" class="btn btn-secondary btn-sm" style="width:100%;margin-top:4px;font-size:10px;color:#dc2626;" onclick="window._readyJerseyRemoveFoto=true;window._readyJerseyPhotoB64=\'\';document.getElementById(\'rdyPhotoPreviewBox\').innerHTML=\'<span style=\\\'font-size:10px;color:#dc2626;\\\'>Foto Dihapus</span>\';">Hapus Foto</button>' : '') +
             '</div>' +
             '<div>' +
               '<div style="display:grid;grid-template-columns:1.5fr 1fr;gap:8px;margin-bottom:8px;">' +
                 '<div>' +
                   '<label style="font-size:12px;font-weight:600;">Nama Model Jersey *</label>' +
-                  '<input type="text" id="rdyNamaModel" list="rdyModelSugg" class="input-control" style="width:100%;" required value="' + (it ? escExcelHtml_(it.namaModel) : '') + '" placeholder="Mis: Riseon Hitam Fullprint">' +
+                  '<input type="text" id="rdyNamaModel" list="rdyModelSugg" class="input-control" style="width:100%;" required value="' + (tmpl ? escExcelHtml_(tmpl.namaModel) : '') + '" placeholder="Mis: Riseon Hitam Fullprint">' +
                   '<datalist id="rdyModelSugg">' + validModels.map(function(m) { return '<option value="' + escExcelHtml_(m) + '">'; }).join('') + '</datalist>' +
                 '</div>' +
                 '<div>' +
-                  '<label style="font-size:12px;font-weight:600;">Kode SKU</label>' +
-                  '<input type="text" id="rdyKode" class="input-control" style="width:100%;" value="' + (it ? escExcelHtml_(it.kodeBarang) : '') + '" placeholder="Otomatis jika kosong">' +
+                  '<label style="font-size:12px;font-weight:600;">Kode Motif / SKU</label>' +
+                  '<input type="text" id="rdyKode" class="input-control" style="width:100%;" value="' + escExcelHtml_(defaultKode) + '" placeholder="Mis: DARK MOTION">' +
                 '</div>' +
               '</div>' +
               '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">' +
@@ -7269,13 +7373,13 @@ function openReadyJerseyModal(barangId) {
                 '</div>' +
                 '<div>' +
                   '<label style="font-size:12px;font-weight:600;">Bahan *</label>' +
-                  '<input type="text" id="rdyBahan" class="input-control" style="width:100%;" value="' + (it ? escExcelHtml_(it.bahan) : 'Milano') + '" required>' +
+                  '<input type="text" id="rdyBahan" class="input-control" style="width:100%;" value="' + (tmpl ? escExcelHtml_(tmpl.bahan) : 'Milano') + '" required>' +
                 '</div>' +
                 '<div>' +
                   '<label style="font-size:12px;font-weight:600;">Lengan</label>' +
                   '<select id="rdyLengan" class="select-control" style="width:100%;">' +
-                    '<option value="Pendek"' + (!it || it.modelLengan === 'Pendek' ? ' selected' : '') + '>Pendek</option>' +
-                    '<option value="Panjang"' + (it && it.modelLengan === 'Panjang' ? ' selected' : '') + '>Panjang</option>' +
+                    '<option value="Pendek"' + (!tmpl || tmpl.modelLengan === 'Pendek' ? ' selected' : '') + '>Pendek</option>' +
+                    '<option value="Panjang"' + (tmpl && tmpl.modelLengan === 'Panjang' ? ' selected' : '') + '>Panjang</option>' +
                   '</select>' +
                 '</div>' +
               '</div>' +
@@ -7285,12 +7389,12 @@ function openReadyJerseyModal(barangId) {
             (!it
               ? '<div><label style="font-size:12px;font-weight:600;">Stok Awal (Pcs) *</label><input type="number" id="rdyStok" class="input-control" style="width:100%;" min="0" value="1" required></div>'
               : '<div><label style="font-size:12px;font-weight:600;">Stok Saat Ini</label><input type="text" class="input-control" style="width:100%;background:#f8fafc;font-weight:700;" value="' + it.stokPcs + ' Pcs (ubah via ± / -1 / +1)" readonly></div>') +
-            '<div><label style="font-size:12px;font-weight:600;">HPP / Modal (Rp)</label><input type="number" id="rdyHargaBeli" class="input-control" style="width:100%;" min="0" value="' + (it ? it.hargaBeli : 60000) + '"></div>' +
-            '<div><label style="font-size:12px;font-weight:600;">Harga Jual Default (Rp)</label><input type="number" id="rdyHargaJual" class="input-control" style="width:100%;" min="0" value="' + (it ? it.hargaJual : 125000) + '"></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">HPP / Modal (Rp)</label><input type="number" id="rdyHargaBeli" class="input-control" style="width:100%;" min="0" value="' + (tmpl ? tmpl.hargaBeli : 60000) + '"></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">Harga Jual Default (Rp)</label><input type="number" id="rdyHargaJual" class="input-control" style="width:100%;" min="0" value="' + (tmpl ? tmpl.hargaJual : 125000) + '"></div>' +
           '</div>' +
           '<div style="display:grid;grid-template-columns:1fr 1.6fr;gap:10px;margin-bottom:12px;">' +
-            '<div><label style="font-size:12px;font-weight:600;">Warna Dominan</label><input type="text" id="rdyWarna" class="input-control" style="width:100%;" value="' + (it ? escExcelHtml_(it.warna) : 'Custom') + '"></div>' +
-            '<div><label style="font-size:12px;font-weight:600;">Catatan / Lokasi Rak</label><input type="text" id="rdyCatatan" class="input-control" style="width:100%;" value="' + (it ? escExcelHtml_(it.catatan) : '') + '" placeholder="Mis: Rak Ready #1"></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">Warna Dominan</label><input type="text" id="rdyWarna" class="input-control" style="width:100%;" value="' + (tmpl ? escExcelHtml_(tmpl.warna) : 'Custom') + '"></div>' +
+            '<div><label style="font-size:12px;font-weight:600;">Catatan / Lokasi Rak</label><input type="text" id="rdyCatatan" class="input-control" style="width:100%;" value="' + (tmpl ? escExcelHtml_(tmpl.catatan) : '') + '" placeholder="Mis: Rak Ready #1"></div>' +
           '</div>' +
           '<div class="modal-footer" style="padding:12px 0 0 0;background:transparent;">' +
             '<button type="button" class="btn btn-secondary" onclick="closeModal()">Batal</button>' +
@@ -7336,6 +7440,7 @@ function handleSaveReadyJerseyItem(e, barangId) {
     hargaJual: document.getElementById('rdyHargaJual').value,
     catatan: document.getElementById('rdyCatatan').value,
     fotoDepanBase64: window._readyJerseyPhotoB64 || '',
+    copyFotoFromBarangId: (!barangId && window._readyJerseyCopyFotoFromId) ? window._readyJerseyCopyFotoFromId : '',
     removeFoto: !!window._readyJerseyRemoveFoto
   };
   callBackend('apiSaveReadyJerseyItem', payload, btn).then(function(res) {

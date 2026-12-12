@@ -1624,12 +1624,25 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
   let fotoDepanUrl = String(metaMap[itemId]?.fotoDepan || '');
 
   const rawFoto = String(payload?.fotoDepanBase64 || '').trim();
+  const copyFotoFromId = String(payload?.copyFotoFromBarangId || '').trim();
   if (payload?.removeFoto) {
     await prisma.appSetting.deleteMany({ where: { key: `RDY_IMG_${itemId}` } });
     fotoDepanUrl = '';
   } else if (rawFoto.startsWith('data:')) {
     await setSettingJson(`RDY_IMG_${itemId}`, rawFoto);
     fotoDepanUrl = `/api/media?type=readyJersey&id=${encodeURIComponent(itemId)}&v=${Date.now()}`;
+  } else if (!editId && !fotoDepanUrl && copyFotoFromId) {
+    const srcImg = await prisma.appSetting.findUnique({ where: { key: `RDY_IMG_${copyFotoFromId}` } });
+    if (srcImg?.value) {
+      await prisma.appSetting.upsert({
+        where: { key: `RDY_IMG_${itemId}` },
+        update: { value: srcImg.value },
+        create: { key: `RDY_IMG_${itemId}`, value: srcImg.value },
+      });
+      fotoDepanUrl = `/api/media?type=readyJersey&id=${encodeURIComponent(itemId)}&v=${Date.now()}`;
+    } else if (metaMap[copyFotoFromId]?.fotoDepan) {
+      fotoDepanUrl = String(metaMap[copyFotoFromId].fotoDepan);
+    }
   }
 
   const existing = editId ? await prisma.inventoryItem.findUnique({ where: { id: editId } }) : null;
@@ -1751,13 +1764,14 @@ export async function handleSaveReadyJerseyBatch(payload: any, token?: string | 
   const nowStr = formatWibDateOnly();
   const metaMap = await getSettingJson<Record<string, ReadyJerseyMeta>>(READY_JERSEY_META_KEY, {});
   const mediaVersion = Date.now();
+  const batchTag = makeRand3();
   const createdItems: Array<{ barangId: string; kode: string; ukuran: string; stokPcs: number }> = [];
 
   for (let idx = 0; idx < cleanVariants.length; idx++) {
     const v = cleanVariants[idx];
-    const itemId = `RDY-${compact}-${makeRand3()}${idx}`;
+    const itemId = `RDY-${compact}-${batchTag}${idx}`;
     const sizeSlug = v.ukuran.split(' ')[0].replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6) || `V${idx + 1}`;
-    const autoKode = kodePrefix ? `${kodePrefix}-${sizeSlug}` : `RDY-${itemId.slice(-4)}-${sizeSlug}`;
+    const autoKode = kodePrefix ? `${kodePrefix}-${sizeSlug}` : `RDY-${batchTag}-${sizeSlug}`;
     const kode = v.kodeBarang || autoKode;
     let fotoDepanUrl = '';
     if (rawFoto.startsWith('data:')) {
