@@ -1432,7 +1432,8 @@ export async function handleSaveMakloonKainUsage(payload: any, token?: string | 
 export const READY_JERSEY_CATEGORY = 'Jersey Ready';
 export const READY_JERSEY_META_KEY = 'READY_JERSEY_META_JSON';
 export const READY_ORDER_ITEMS_KEY = 'READY_ORDER_ITEMS_JSON';
-export const READY_JERSEY_RESELLERS = ['ARC SPORT', 'PIKNOWPIS', 'LOERUNK', 'RISEON', 'ARTEES'] as const;
+export const READY_JERSEY_OWN_BRANDS = ['RISEON', 'ARTEES', 'ARTEES STUDIO'] as const;
+export const READY_JERSEY_RESELLERS = ['RISEON', 'ARTEES', 'ARTEES STUDIO', 'ARC SPORT', 'PIKNOWPIS', 'LOERUNK'] as const;
 
 export interface ReadyJerseyMeta {
   reseller?: string;
@@ -1463,6 +1464,12 @@ export function computeReadyFotoSha256(rawDataUrlOrB64?: string | null): string 
   }
 }
 
+/** Check whether a Ready Jersey brand belongs to Artees' own internal brands (not external reseller). */
+export function isOwnReadyJerseyBrand(reseller?: string | null): boolean {
+  const norm = String(reseller || '').trim().toUpperCase();
+  return (READY_JERSEY_OWN_BRANDS as readonly string[]).includes(norm);
+}
+
 /** Resolve & normalize reseller/brand tag with auto-detection for legacy items. */
 export function resolveReadyJerseyReseller(
   resellerRaw?: string | null,
@@ -1473,6 +1480,7 @@ export function resolveReadyJerseyReseller(
   const explicit = String(resellerRaw || '').trim();
   const haystack = `${explicit} ${namaModel || ''} ${kodeBarang || ''} ${catatan || ''}`.toUpperCase();
   if (explicit) {
+    if (haystack.includes('ARTEES STUDIO')) return 'ARTEES STUDIO';
     if (haystack.includes('ARC')) return 'ARC SPORT';
     if (haystack.includes('PIKNOW')) return 'PIKNOWPIS';
     if (haystack.includes('LOERUNK')) return 'LOERUNK';
@@ -1480,6 +1488,7 @@ export function resolveReadyJerseyReseller(
     if (haystack.includes('ARTEES')) return 'ARTEES';
     return explicit.toUpperCase();
   }
+  if (haystack.includes('ARTEES STUDIO')) return 'ARTEES STUDIO';
   if (haystack.includes('ARC')) return 'ARC SPORT';
   if (haystack.includes('PIKNOW')) return 'PIKNOWPIS';
   if (haystack.includes('LOERUNK')) return 'LOERUNK';
@@ -1487,7 +1496,7 @@ export function resolveReadyJerseyReseller(
   return 'ARTEES';
 }
 
-export async function getReadyJerseyStockCatalog(canSeePrice: boolean) {
+export async function getReadyJerseyStockCatalog(canSeeModal: boolean) {
   const [rows, metaMap] = await Promise.all([
     prisma.inventoryItem.findMany({
       where: { kategori: READY_JERSEY_CATEGORY, NOT: { status: 'Dihapus' } },
@@ -1530,16 +1539,18 @@ export async function getReadyJerseyStockCatalog(canSeePrice: boolean) {
   return rows.map((r) => {
     const m: Partial<ReadyJerseyMeta> = metaMap[r.id] || {};
     const stokPcs = Math.max(0, Math.round(Number(r.stok) || 0));
-    const hargaBeli = canSeePrice ? Math.round(Number(r.hargaBeli) || 0) : 0;
+    const hargaBeli = canSeeModal ? Math.round(Number(r.hargaBeli) || 0) : 0;
     const hargaJual = Math.round(Number(m.hargaJual) || 0);
     const stockStatus = stokPcs <= 0 ? 'Habis' : stokPcs <= 3 ? 'Menipis' : 'Aman';
     const namaModel = String(m.namaModel || r.nama || '-');
     const catatan = String(m.catatan || '');
     const reseller = resolveReadyJerseyReseller(m.reseller, namaModel, r.kode, catatan);
+    const isOwnBrand = isOwnReadyJerseyBrand(reseller);
     return {
       barangId: r.id,
       kodeBarang: r.kode,
       reseller,
+      isOwnBrand,
       namaModel,
       bahan: String(m.bahan || 'Milano'),
       ukuran: String(m.ukuran || 'L (Dewasa)'),
@@ -1548,23 +1559,24 @@ export async function getReadyJerseyStockCatalog(canSeePrice: boolean) {
       stokPcs,
       hargaBeli,
       hargaJual,
-      nilaiModal: canSeePrice ? Math.round(stokPcs * hargaBeli) : 0,
-      potensiOmzet: Math.round(stokPcs * hargaJual),
+      nilaiModal: canSeeModal ? Math.round(stokPcs * hargaBeli) : 0,
+      potensiOmzet: isOwnBrand ? Math.round(stokPcs * hargaJual) : 0,
       stockStatus,
       fotoDepan: String(m.fotoDepan || ''),
       fotoHash: String(m.fotoHash || ''),
       groupKey: String(m.groupKey || ''),
       catatan,
-      hidePrices: !canSeePrice,
+      hideModal: !canSeeModal,
+      hidePrices: false,
     };
   });
 }
 
 export async function handleGetReadyJerseyStock(_param?: any, token?: string | null, cookieUser?: GasUser | null) {
   const user = await requireGasUser(token, cookieUser);
-  const canSeePrice = isOwnerOrAdminRole(user.role);
+  const canSeeModal = isOwnerRole(user.role);
   const [items, mutRows] = await Promise.all([
-    getReadyJerseyStockCatalog(canSeePrice),
+    getReadyJerseyStockCatalog(canSeeModal),
     prisma.inventoryMutasi.findMany({
       where: { barangId: { startsWith: 'RDY-' } },
       orderBy: { id: 'desc' },
@@ -1573,12 +1585,14 @@ export async function handleGetReadyJerseyStock(_param?: any, token?: string | n
   ]);
 
   const itemMap: Record<string, any> = {};
-  const resellerMap: Record<string, { reseller: string; skuCount: number; totalPcs: number; habisCount: number; menipisCount: number; nilaiModal: number }> = {};
+  const resellerMap: Record<string, { reseller: string; isOwnBrand: boolean; skuCount: number; totalPcs: number; habisCount: number; menipisCount: number; nilaiModal: number }> = {};
   for (const rName of READY_JERSEY_RESELLERS) {
-    resellerMap[rName] = { reseller: rName, skuCount: 0, totalPcs: 0, habisCount: 0, menipisCount: 0, nilaiModal: 0 };
+    resellerMap[rName] = { reseller: rName, isOwnBrand: isOwnReadyJerseyBrand(rName), skuCount: 0, totalPcs: 0, habisCount: 0, menipisCount: 0, nilaiModal: 0 };
   }
 
   let totalPcsReady = 0;
+  let ownPcsReady = 0;
+  let resellerPcsReady = 0;
   let lowStockCount = 0;
   let habisCount = 0;
   let totalNilaiModal = 0;
@@ -1587,14 +1601,19 @@ export async function handleGetReadyJerseyStock(_param?: any, token?: string | n
   for (const it of items) {
     itemMap[it.barangId] = it;
     totalPcsReady += it.stokPcs;
+    if (it.isOwnBrand) {
+      ownPcsReady += it.stokPcs;
+      totalNilaiModal += it.nilaiModal;
+      totalPotensiOmzet += it.potensiOmzet;
+    } else {
+      resellerPcsReady += it.stokPcs;
+    }
     if (it.stokPcs <= 0) habisCount++;
     if (it.stokPcs <= 3) lowStockCount++;
-    totalNilaiModal += it.nilaiModal;
-    totalPotensiOmzet += it.potensiOmzet;
 
     const rKey = it.reseller || 'ARTEES';
     if (!resellerMap[rKey]) {
-      resellerMap[rKey] = { reseller: rKey, skuCount: 0, totalPcs: 0, habisCount: 0, menipisCount: 0, nilaiModal: 0 };
+      resellerMap[rKey] = { reseller: rKey, isOwnBrand: isOwnReadyJerseyBrand(rKey), skuCount: 0, totalPcs: 0, habisCount: 0, menipisCount: 0, nilaiModal: 0 };
     }
     resellerMap[rKey].skuCount++;
     resellerMap[rKey].totalPcs += it.stokPcs;
@@ -1604,21 +1623,29 @@ export async function handleGetReadyJerseyStock(_param?: any, token?: string | n
   }
 
   let totalTerjualPcs = 0;
+  let ownTerjualPcs = 0;
+  let resellerTerjualPcs = 0;
   const mutasiHistory = mutRows.map((mr) => {
     const info = itemMap[mr.barangId] || {};
     const jLow = String(mr.jenis || '').toLowerCase();
     const isMasuk = jLow.includes('masuk');
-    if (jLow.includes('order ready')) totalTerjualPcs += Math.round(Number(mr.jumlah) || 0);
+    const qtyNum = Math.round(Number(mr.jumlah) || 0);
+    if (jLow.includes('order ready')) {
+      totalTerjualPcs += qtyNum;
+      if (info.isOwnBrand !== false) ownTerjualPcs += qtyNum;
+      else resellerTerjualPcs += qtyNum;
+    }
     return {
       mutasiId: mr.id,
       tanggal: String(mr.tanggal || '-').slice(0, 10),
       barangId: mr.barangId,
       kodeBarang: info.kodeBarang || mr.barangId,
       reseller: info.reseller || 'ARTEES',
+      isOwnBrand: info.isOwnBrand !== false,
       namaModel: info.namaModel ? `${info.namaModel} (${info.ukuran})` : mr.barangId,
       jenis: mr.jenis,
       isMasuk,
-      jumlah: Math.round(Number(mr.jumlah) || 0),
+      jumlah: qtyNum,
       satuan: mr.satuan || 'Pcs',
       refTransaksi: mr.refTransaksi || '-',
       operator: mr.operator || '-',
@@ -1628,20 +1655,25 @@ export async function handleGetReadyJerseyStock(_param?: any, token?: string | n
 
   const resellerBreakdown = Object.values(resellerMap).map((rb) => ({
     ...rb,
-    nilaiModal: canSeePrice ? Math.round(rb.nilaiModal) : 0,
+    nilaiModal: canSeeModal ? Math.round(rb.nilaiModal) : 0,
   }));
 
   return {
-    hidePrices: !canSeePrice,
+    hideModal: !canSeeModal,
+    hidePrices: !canSeeModal,
     resellerBreakdown,
     kpi: {
       totalVarian: items.length,
       totalPcsReady,
+      ownPcsReady,
+      resellerPcsReady,
       lowStockCount,
       habisCount,
-      totalNilaiModal: canSeePrice ? Math.round(totalNilaiModal) : 0,
-      totalPotensiOmzet: canSeePrice ? Math.round(totalPotensiOmzet) : 0,
+      totalNilaiModal: canSeeModal ? Math.round(totalNilaiModal) : 0,
+      totalPotensiOmzet: Math.round(totalPotensiOmzet),
       totalTerjualPcs,
+      ownTerjualPcs,
+      resellerTerjualPcs,
     },
     items,
     mutasiHistory,
@@ -1659,7 +1691,8 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
   const bahan = String(payload?.bahan || 'Milano').trim() || 'Milano';
   const warna = String(payload?.warna || 'Custom').trim() || 'Custom';
   const modelLengan = String(payload?.modelLengan || 'Pendek').trim() || 'Pendek';
-  const hargaBeli = Math.max(0, Math.round(parseFloat(payload?.hargaBeli) || 0));
+  const isOwner = isOwnerRole(user.role);
+  const hargaBeli = isOwner ? Math.max(0, Math.round(parseFloat(payload?.hargaBeli) || 0)) : 0;
   const hargaJual = Math.max(0, Math.round(parseFloat(payload?.hargaJual) || 0));
   const stokInput = Math.max(0, Math.round(parseFloat(payload?.stokPcs) || 0));
   const catatan = String(payload?.catatan || '').trim();
@@ -1713,6 +1746,9 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
   }
 
   const existing = editId ? await prisma.inventoryItem.findUnique({ where: { id: editId } }) : null;
+  const effectiveHargaBeli = isOwner
+    ? hargaBeli
+    : (existing ? Math.max(0, Math.round(Number(existing.hargaBeli) || 0)) : 0);
   const finalStok = existing ? Math.max(0, Math.round(Number(existing.stok) || 0)) : stokInput;
   const nextStatus = finalStok <= 0 ? 'Habis' : finalStok <= 3 ? 'Menipis' : 'Aman';
   const displayName = `${namaModel} (${ukuran})`;
@@ -1725,8 +1761,8 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
         nama: displayName,
         kategori: READY_JERSEY_CATEGORY,
         satuan: 'Pcs',
-        hargaBeli,
-        nilaiPersediaan: Math.round(finalStok * hargaBeli),
+        hargaBeli: effectiveHargaBeli,
+        nilaiPersediaan: Math.round(finalStok * effectiveHargaBeli),
         status: nextStatus,
       },
     });
@@ -1739,8 +1775,8 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
         kategori: READY_JERSEY_CATEGORY,
         satuan: 'Pcs',
         stok: finalStok,
-        hargaBeli,
-        nilaiPersediaan: Math.round(finalStok * hargaBeli),
+        hargaBeli: effectiveHargaBeli,
+        nilaiPersediaan: Math.round(finalStok * effectiveHargaBeli),
         status: nextStatus,
       },
     });
@@ -1784,7 +1820,7 @@ export async function handleSaveReadyJerseyItem(payload: any, token?: string | n
       itemId,
       existing ? existing.nama : '-',
       `[${reseller}] ${displayName} (${finalStok} Pcs)`,
-      `HPP Rp ${hargaBeli} • Jual Rp ${hargaJual}`
+      isOwner ? `HPP Rp ${effectiveHargaBeli} • Jual Rp ${hargaJual}` : `Jual Rp ${hargaJual}`
     ),
   ]);
 
@@ -1809,7 +1845,8 @@ export async function handleSaveReadyJerseyBatch(payload: any, token?: string | 
   const bahan = String(payload?.bahan || 'Milano').trim() || 'Milano';
   const warna = String(payload?.warna || 'Custom').trim() || 'Custom';
   const modelLengan = String(payload?.modelLengan || 'Pendek').trim() || 'Pendek';
-  const hargaBeli = Math.max(0, Math.round(parseFloat(payload?.hargaBeli) || 0));
+  const isOwner = isOwnerRole(user.role);
+  const hargaBeli = isOwner ? Math.max(0, Math.round(parseFloat(payload?.hargaBeli) || 0)) : 0;
   const hargaJual = Math.max(0, Math.round(parseFloat(payload?.hargaJual) || 0));
   const catatan = String(payload?.catatan || '').trim();
   const reseller = resolveReadyJerseyReseller(payload?.reseller, namaModel, kodePrefix, catatan);
@@ -1949,10 +1986,12 @@ export async function handleAnalyzeReadyJerseyPhoto(payload: any, token?: string
   mimeType = mimeType || 'image/jpeg';
   pureBase64 = pureBase64.replace(/\s+/g, '');
 
+  const canSeeModal = isOwnerRole(user.role);
   const fotoHash = computeReadyFotoSha256(pureBase64);
-  const catalog = await getReadyJerseyStockCatalog(true);
+  const catalog = await getReadyJerseyStockCatalog(canSeeModal);
   const matches = fotoHash ? catalog.filter((it) => it.fotoHash && it.fotoHash === fotoHash) : [];
 
+  // Only return duplicateArticle with safe fields (no hargaBeli if non-Owner)
   let duplicateArticle: any = null;
   if (matches.length > 0) {
     const lead = matches[0];

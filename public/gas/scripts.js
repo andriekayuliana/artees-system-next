@@ -6443,12 +6443,18 @@ function switchInvSubTab() {
 // ============================================================================
 // MENU KHUSUS: STOK JERSEY READY & MULTI-RESELLER (/jersey-stock)
 // ============================================================================
-var JSTOCK_DEFAULT_RESELLERS = ['ARC SPORT', 'PIKNOWPIS', 'LOERUNK', 'RISEON', 'ARTEES'];
+var JSTOCK_OWN_BRANDS = ['RISEON', 'ARTEES', 'ARTEES STUDIO'];
+var JSTOCK_DEFAULT_RESELLERS = ['RISEON', 'ARTEES', 'ARTEES STUDIO', 'ARC SPORT', 'PIKNOWPIS', 'LOERUNK'];
 var JSTOCK_SIZE_OPTIONS = [
   'XS (Dewasa)', 'S (Dewasa)', 'M (Dewasa)', 'L (Dewasa)', 'XL (Dewasa)',
   'XXL (Dewasa)', '3XL (Dewasa)', '4XL (Dewasa)', '5XL (Dewasa)',
   'Anak (2-4 Thn)', 'Anak (5-7 Thn)', 'Anak (8-12 Thn)'
 ];
+
+function isOwnJStockBrand_(reseller) {
+  var k = String(reseller || '').trim().toUpperCase();
+  return JSTOCK_OWN_BRANDS.indexOf(k) !== -1;
+}
 
 window.jerseyStockState = window.jerseyStockState || {
   subTab: 'ready',
@@ -6466,6 +6472,7 @@ window.jerseyStockState = window.jerseyStockState || {
 
 function getJStockResellerTheme_(reseller) {
   var key = String(reseller || 'ARTEES').trim().toUpperCase();
+  if (key === 'ARTEES STUDIO') return { label: 'ARTEES STUDIO', bg: '#f0fdf4', fg: '#15803d', bd: '#86efac' };
   if (key.indexOf('ARC') !== -1) return { label: 'ARC SPORT', bg: '#d1fae5', fg: '#065f46', bd: '#6ee7b7' };
   if (key.indexOf('PIKNOW') !== -1) return { label: 'PIKNOWPIS', bg: '#e0e7ff', fg: '#3730a3', bd: '#a5b4fc' };
   if (key.indexOf('LOERUNK') !== -1) return { label: 'LOERUNK', bg: '#ffedd5', fg: '#9a3412', bd: '#fdba74' };
@@ -6513,7 +6520,7 @@ function loadJerseyStockView(container, silent) {
                 '<span style="font-size:11.5px;font-weight:700;color:#0f766e;">Sinkron Otomatis ke Order Online &amp; Offline</span>' +
               '</div>' +
               '<h2 style="margin:6px 0 4px;font-size:20px;font-weight:800;color:#0f172a;">Gudang Stok Jersey Ready &amp; Katalog Reseller</h2>' +
-              '<p style="margin:0;font-size:12.5px;color:#475569;">Kelola stok siap kirim per brand reseller (<strong>ARC SPORT</strong>, <strong>PIKNOWPIS</strong>, <strong>LOERUNK</strong>, <strong>RISEON</strong>, <strong>ARTEES</strong>) lengkap dengan klik cepat <code>-1 / +1</code>, input multi-size sekaligus, dan katalog Ex-Retur.</p>' +
+              '<p style="margin:0;font-size:12.5px;color:#475569;">Brand Pribadi: <strong>RISEON</strong>, <strong>ARTEES</strong>, <strong>ARTEES STUDIO</strong> &bull; Stok Reseller (Non-Omzet Toko): <strong>ARC SPORT</strong>, <strong>PIKNOWPIS</strong>, <strong>LOERUNK</strong>.</p>' +
             '</div>' +
             '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">' +
               '<button type="button" class="btn btn-secondary" style="border-color:#0f766e;color:#0f766e;background:#ffffff;" onclick="openReadyJerseyModal()">+ Tambah 1 Varian</button>' +
@@ -6598,7 +6605,7 @@ function renderJerseyStockKPI_() {
   var retRes = window.cachedReturStockData || { kpi: {} };
   var k = readyRes.kpi || {};
   var rk = retRes.kpi || {};
-  var hidePrices = !!readyRes.hidePrices || !getStagePermissions().canSeeFinance;
+  var canSeeModal = getStagePermissions().isOwner && !readyRes.hideModal;
 
   var rdyBtn = document.getElementById('jstockSubBtnReady');
   if (rdyBtn) rdyBtn.innerHTML = '👕 Stok Jersey Ready (' + (k.totalPcsReady || 0) + ' Pcs)';
@@ -6611,25 +6618,25 @@ function renderJerseyStockKPI_() {
     '<div class="jstock-kpi-card">' +
       '<div class="jstock-kpi-label">Total Stok Ready</div>' +
       '<div class="jstock-kpi-val" style="color:#0f766e;">' + (k.totalPcsReady || 0) + ' <span style="font-size:13px;font-weight:700;">Pcs</span></div>' +
-      '<div class="jstock-kpi-sub">' + (k.totalVarian || 0) + ' varian SKU terdaftar</div>' +
+      '<div class="jstock-kpi-sub">Pribadi: <strong>' + (k.ownPcsReady || 0) + '</strong> &bull; Reseller: <strong>' + (k.resellerPcsReady || 0) + ' Pcs</strong></div>' +
     '</div>' +
     '<div class="jstock-kpi-card">' +
       '<div class="jstock-kpi-label">Perlu Restock</div>' +
       '<div class="jstock-kpi-val" style="color:' + ((k.lowStockCount || 0) > 0 ? '#b45309' : '#16a34a') + ';">' + (k.lowStockCount || 0) + ' <span style="font-size:13px;font-weight:700;">SKU</span></div>' +
-      '<div class="jstock-kpi-sub">Habis (0): <strong>' + (k.habisCount || 0) + '</strong> • Terjual: <strong>' + (k.totalTerjualPcs || 0) + ' Pcs</strong></div>' +
+      '<div class="jstock-kpi-sub">Habis (0): <strong>' + (k.habisCount || 0) + '</strong> &bull; Terjual: <strong>' + (k.ownTerjualPcs || 0) + ' Pribadi</strong> / ' + (k.resellerTerjualPcs || 0) + ' Res</div>' +
     '</div>' +
-    (!hidePrices
+    (canSeeModal
       ? '<div class="jstock-kpi-card">' +
-          '<div class="jstock-kpi-label">Nilai Modal (HPP)</div>' +
+          '<div class="jstock-kpi-label">Nilai Modal Brand Pribadi</div>' +
           '<div class="jstock-kpi-val">Rp ' + (k.totalNilaiModal || 0).toLocaleString('id-ID') + '</div>' +
-          '<div class="jstock-kpi-sub">Aset stok siap jual di rak</div>' +
-        '</div>' +
-        '<div class="jstock-kpi-card">' +
-          '<div class="jstock-kpi-label">Potensi Omzet Jual</div>' +
-          '<div class="jstock-kpi-val" style="color:#2563eb;">Rp ' + (k.totalPotensiOmzet || 0).toLocaleString('id-ID') + '</div>' +
-          '<div class="jstock-kpi-sub">Estimasi harga jual katalog</div>' +
+          '<div class="jstock-kpi-sub">Khusus Riseon, Artees &amp; Artees Studio (Owner Only)</div>' +
         '</div>'
       : '') +
+    '<div class="jstock-kpi-card">' +
+      '<div class="jstock-kpi-label">Potensi Omzet Brand Pribadi</div>' +
+      '<div class="jstock-kpi-val" style="color:#2563eb;">Rp ' + (k.totalPotensiOmzet || 0).toLocaleString('id-ID') + '</div>' +
+      '<div class="jstock-kpi-sub">Hanya Riseon, Artees &amp; Artees Studio (Reseller tidak dihitung)</div>' +
+    '</div>' +
     '<div class="jstock-kpi-card">' +
       '<div class="jstock-kpi-label">Ex-Retur Siap Jual</div>' +
       '<div class="jstock-kpi-val" style="color:#7c3aed;">' + (rk.siapJualPcs || 0) + ' <span style="font-size:13px;font-weight:700;">Pcs</span></div>' +
@@ -6689,8 +6696,9 @@ function renderJerseyStockFilterControls_(data) {
     breakdown.forEach(function(rb) {
       var isAct = js.reseller === rb.reseller;
       var safeR = String(rb.reseller || '').replace(/'/g, "\\'");
+      var kindTag = (rb.isOwnBrand === false) ? ' <span style="font-size:9.5px;opacity:0.78;font-weight:600;">(Reseller)</span>' : '';
       html += '<button type="button" class="jstock-pill ' + (isAct ? 'active' : '') + '" onclick="jstockSetFilter_(\'reseller\', \'' + safeR + '\')">' +
-        '<span>' + escExcelHtml_(rb.reseller) + '</span>' +
+        '<span>' + escExcelHtml_(rb.reseller) + kindTag + '</span>' +
         '<span class="jstock-pill-count">' + (rb.totalPcs || 0) + ' Pcs</span>' +
       '</button>';
     });
@@ -6846,7 +6854,7 @@ function renderJerseyStockMainFromCache_() {
 
   renderJerseyStockFilterControls_(data);
 
-  var hidePrices = !!data.hidePrices || !getStagePermissions().canSeeFinance;
+  var canSeeModal = getStagePermissions().isOwner && !data.hideModal;
   var q = String(js.search || '').toLowerCase().trim();
   var items = (data.items || []).filter(function(it) {
     if (js.reseller !== 'all' && (it.reseller || 'ARTEES') !== js.reseller) return false;
@@ -6881,7 +6889,7 @@ function renderJerseyStockMainFromCache_() {
     box.innerHTML =
       '<table class="data-table"><thead><tr>' +
         '<th>Reseller</th><th>Kode</th><th>Foto &amp; Model</th><th>Ukuran</th><th>Bahan &amp; Lengan</th><th>Klik Cepat Stok</th><th>Status</th>' +
-        (!hidePrices ? '<th>Modal HPP</th><th>Harga Jual</th>' : '') +
+        (canSeeModal ? '<th>Modal HPP</th>' : '') + '<th>Harga Jual / Jasa</th>' +
         '<th>Rak / Catatan</th><th>Aksi</th>' +
       '</tr></thead><tbody>' +
       items.map(function(it) {
@@ -6911,7 +6919,8 @@ function renderJerseyStockMainFromCache_() {
             '<button type="button" class="jstock-qbtn plus" onclick="jstockQuickAdjust_(\'' + safeId + '\', 1, this)" title="Tambah 1 Pcs">+1</button>' +
           '</div></td>' +
           '<td>' + stBadge + '</td>' +
-          (!hidePrices ? ('<td>Rp ' + (it.hargaBeli || 0).toLocaleString('id-ID') + '</td><td><strong style="color:#0f766e;">Rp ' + (it.hargaJual || 0).toLocaleString('id-ID') + '</strong></td>') : '') +
+          (canSeeModal ? ('<td>Rp ' + (it.hargaBeli || 0).toLocaleString('id-ID') + '</td>') : '') +
+          '<td><strong style="color:' + (it.isOwnBrand === false ? '#475569' : '#0f766e') + ';">Rp ' + (it.hargaJual || 0).toLocaleString('id-ID') + '</strong>' + (it.isOwnBrand === false ? '<div style="font-size:10px;color:#64748b;">Stok Reseller</div>' : '') + '</td>' +
           '<td style="font-size:12px;color:var(--text-muted);">' + escExcelHtml_(it.catatan || '-') + '</td>' +
           '<td><div style="display:flex;gap:4px;flex-wrap:wrap;">' +
             '<button type="button" class="btn btn-secondary btn-sm" style="color:#059669;" onclick="openAdjustReadyJerseyModal(\'' + safeId + '\')" title="Atur Stok / Opname">± Opname</button>' +
@@ -6953,10 +6962,11 @@ function renderJerseyStockMainFromCache_() {
           '</div>';
         }).join('');
 
+        var isOwnGrp = isOwnJStockBrand_(grp.reseller);
         return '<div class="jstock-card">' +
           '<div class="jstock-card-media">' +
             mediaHtml +
-            '<span class="jstock-badge-tl" style="background:' + rTheme.bg + ';color:' + rTheme.fg + ';border:1px solid ' + rTheme.bd + ';">' + escExcelHtml_(grp.reseller || 'ARTEES') + '</span>' +
+            '<span class="jstock-badge-tl" style="background:' + rTheme.bg + ';color:' + rTheme.fg + ';border:1px solid ' + rTheme.bd + ';">' + escExcelHtml_(grp.reseller || 'ARTEES') + (!isOwnGrp ? ' • Reseller' : '') + '</span>' +
             '<span class="jstock-badge-tr" style="background:' + stBg + ';color:' + stFg + ';">Total: ' + grp.totalPcs + ' Pcs</span>' +
           '</div>' +
           '<div class="jstock-card-body">' +
@@ -6968,13 +6978,12 @@ function renderJerseyStockMainFromCache_() {
               '<span class="jstock-tag">' + grp.variants.length + ' Size</span>' +
               '<span class="jstock-tag">' + escExcelHtml_(grp.bahan) + '</span>' +
               '<span class="jstock-tag">' + escExcelHtml_(grp.modelLengan || 'Pendek') + '</span>' +
+              (!isOwnGrp ? '<span class="jstock-tag" style="background:#f1f5f9;color:#475569;">Non-Omzet Toko</span>' : '') +
             '</div>' +
-            (!hidePrices
-              ? '<div style="display:flex;justify-content:space-between;font-size:12px;color:#475569;padding-top:2px;">' +
-                  '<span>Modal: <strong>Rp ' + (grp.hargaBeli || 0).toLocaleString('id-ID') + '</strong></span>' +
-                  '<span>Jual: <strong style="color:#0f766e;">Rp ' + (grp.hargaJual || 0).toLocaleString('id-ID') + '</strong></span>' +
-                '</div>'
-              : '') +
+            '<div style="display:flex;justify-content:space-between;font-size:12px;color:#475569;padding-top:2px;">' +
+              (canSeeModal ? ('<span>Modal: <strong>Rp ' + (grp.hargaBeli || 0).toLocaleString('id-ID') + '</strong></span>') : '<span></span>') +
+              '<span>' + (isOwnGrp ? 'Jual: ' : 'Tarif/Jual: ') + '<strong style="color:' + (isOwnGrp ? '#0f766e' : '#475569') + ';">Rp ' + (grp.hargaJual || 0).toLocaleString('id-ID') + '</strong></span>' +
+            '</div>' +
             (grp.catatan ? '<div style="font-size:11.5px;color:#64748b;background:#f8fafc;padding:4px 8px;border-radius:6px;">📍 ' + escExcelHtml_(grp.catatan) + '</div>' : '') +
             '<div class="jstock-size-list">' + sizeRowsHtml + '</div>' +
             '<button type="button" class="jstock-add-size-btn" onclick="openReadyJerseyModal(\'\', \'' + leadId + '\')">+ Tambah Size untuk Artikel Ini</button>' +
@@ -7164,9 +7173,11 @@ function openReadyJerseyBatchModal() {
             '<div><label style="font-size:12px;font-weight:600;">Lengan</label><select id="rdyBatchLengan" class="select-control" style="width:100%;"><option value="Pendek">Pendek</option><option value="Panjang">Panjang</option></select></div>' +
             '<div><label style="font-size:12px;font-weight:600;">Warna Dominan</label><input type="text" id="rdyBatchWarna" class="input-control" style="width:100%;" value="Custom"></div>' +
           '</div>' +
-          '<div style="display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:10px;margin-bottom:12px;">' +
-            '<div><label style="font-size:12px;font-weight:600;">Modal HPP (Rp)</label><input type="number" id="rdyBatchHargaBeli" class="input-control" style="width:100%;" min="0" value="60000"></div>' +
-            '<div><label style="font-size:12px;font-weight:600;">Harga Jual (Rp)</label><input type="number" id="rdyBatchHargaJual" class="input-control" style="width:100%;" min="0" value="125000"></div>' +
+          '<div style="display:grid;grid-template-columns:' + (getStagePermissions().isOwner ? '1fr 1fr 1.3fr' : '1fr 1.5fr') + ';gap:10px;margin-bottom:12px;">' +
+            (getStagePermissions().isOwner
+              ? '<div><label style="font-size:12px;font-weight:600;">Modal HPP (Rp)</label><input type="number" id="rdyBatchHargaBeli" class="input-control" style="width:100%;" min="0" value="60000"></div>'
+              : '') +
+            '<div><label style="font-size:12px;font-weight:600;">Harga Jual / Tagihan (Rp)</label><input type="number" id="rdyBatchHargaJual" class="input-control" style="width:100%;" min="0" value="125000"></div>' +
             '<div><label style="font-size:12px;font-weight:600;">Catatan / Lokasi Rak</label><input type="text" id="rdyBatchCatatan" class="input-control" style="width:100%;" placeholder="Mis: Rak ARC Baris 2"></div>' +
           '</div>' +
           '<div style="border-top:1px solid #e2e8f0;padding-top:12px;">' +
@@ -7408,7 +7419,7 @@ function handleSaveReadyJerseyBatch(e) {
     bahan: document.getElementById('rdyBatchBahan').value.trim(),
     modelLengan: document.getElementById('rdyBatchLengan').value,
     warna: document.getElementById('rdyBatchWarna').value.trim(),
-    hargaBeli: document.getElementById('rdyBatchHargaBeli').value,
+    hargaBeli: document.getElementById('rdyBatchHargaBeli') ? document.getElementById('rdyBatchHargaBeli').value : 0,
     hargaJual: document.getElementById('rdyBatchHargaJual').value,
     catatan: document.getElementById('rdyBatchCatatan').value.trim(),
     fotoDepanBase64: window._readyBatchPhotoB64 || '',
@@ -7518,12 +7529,14 @@ function openReadyJerseyModal(barangId, prefillFromId) {
               '</div>' +
             '</div>' +
           '</div>' +
-          '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:10px;">' +
+          '<div style="display:grid;grid-template-columns:' + (getStagePermissions().isOwner ? '1fr 1fr 1fr' : '1fr 1fr') + ';gap:10px;margin-bottom:10px;">' +
             (!it
               ? '<div><label style="font-size:12px;font-weight:600;">Stok Awal (Pcs) *</label><input type="number" id="rdyStok" class="input-control" style="width:100%;" min="0" value="1" required></div>'
               : '<div><label style="font-size:12px;font-weight:600;">Stok Saat Ini</label><input type="text" class="input-control" style="width:100%;background:#f8fafc;font-weight:700;" value="' + it.stokPcs + ' Pcs (ubah via ± / -1 / +1)" readonly></div>') +
-            '<div><label style="font-size:12px;font-weight:600;">HPP / Modal (Rp)</label><input type="number" id="rdyHargaBeli" class="input-control" style="width:100%;" min="0" value="' + (tmpl ? tmpl.hargaBeli : 60000) + '"></div>' +
-            '<div><label style="font-size:12px;font-weight:600;">Harga Jual Default (Rp)</label><input type="number" id="rdyHargaJual" class="input-control" style="width:100%;" min="0" value="' + (tmpl ? tmpl.hargaJual : 125000) + '"></div>' +
+            (getStagePermissions().isOwner
+              ? '<div><label style="font-size:12px;font-weight:600;">HPP / Modal (Rp)</label><input type="number" id="rdyHargaBeli" class="input-control" style="width:100%;" min="0" value="' + (tmpl ? tmpl.hargaBeli : 60000) + '"></div>'
+              : '') +
+            '<div><label style="font-size:12px;font-weight:600;">Harga Jual / Tagihan (Rp)</label><input type="number" id="rdyHargaJual" class="input-control" style="width:100%;" min="0" value="' + (tmpl ? tmpl.hargaJual : 125000) + '"></div>' +
           '</div>' +
           '<div style="display:grid;grid-template-columns:1fr 1.6fr;gap:10px;margin-bottom:12px;">' +
             '<div><label style="font-size:12px;font-weight:600;">Warna Dominan</label><input type="text" id="rdyWarna" class="input-control" style="width:100%;" value="' + (tmpl ? escExcelHtml_(tmpl.warna) : 'Custom') + '"></div>' +
@@ -7569,7 +7582,7 @@ function handleSaveReadyJerseyItem(e, barangId) {
     modelLengan: document.getElementById('rdyLengan').value,
     warna: document.getElementById('rdyWarna').value,
     stokPcs: document.getElementById('rdyStok') ? document.getElementById('rdyStok').value : 0,
-    hargaBeli: document.getElementById('rdyHargaBeli').value,
+    hargaBeli: document.getElementById('rdyHargaBeli') ? document.getElementById('rdyHargaBeli').value : 0,
     hargaJual: document.getElementById('rdyHargaJual').value,
     catatan: document.getElementById('rdyCatatan').value,
     fotoDepanBase64: window._readyJerseyPhotoB64 || '',
@@ -13236,6 +13249,7 @@ function resolveCustomerResellerHint_() {
   var pelEl = document.getElementById('ordPelanggan');
   var raw = String(pelEl ? pelEl.value : '').trim().toUpperCase();
   if (!raw) return '';
+  if (raw.indexOf('ARTEES STUDIO') !== -1) return 'ARTEES STUDIO';
   if (raw.indexOf('ARC') !== -1) return 'ARC SPORT';
   if (raw.indexOf('PIKNOW') !== -1) return 'PIKNOWPIS';
   if (raw.indexOf('LOERUNK') !== -1) return 'LOERUNK';

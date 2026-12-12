@@ -793,7 +793,7 @@ export async function handleSaveOrder(payload: any, token?: string | null, cooki
         }
         const curStok = Math.max(0, Math.round(Number(inv.stok) || 0));
         if (curStok < qtyTake) {
-          throw new Error(`Stok Ready "${inv.nama}" hanya tersisa ${curStok} Pcs (order butuh ${qtyTake} Pcs). Tambah stok dulu di menu Stok & Inventaris.`);
+          throw new Error(`Stok Ready "${inv.nama}" hanya tersisa ${curStok} Pcs (order butuh ${qtyTake} Pcs). Tambah stok dulu di menu Stok Jersey Ready.`);
         }
         const sisaStok = curStok - qtyTake;
         const meta = readyMetaMap[inv.id];
