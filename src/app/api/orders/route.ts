@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, ROLES } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { isOwnerOrAdminRole } from '@/lib/gas-rpc/context';
 import { getOrderItemPhotoMetaMap, ORDER_ITEM_LIGHT_SELECT, invalidateServerMicroCache } from '@/lib/gas-rpc/mediaCache';
 import { sanitizeAndValidateMediaInput } from '@/lib/mediaSecurity';
 
@@ -13,7 +14,7 @@ export async function GET(req: Request) {
   const q = (searchParams.get('q') || '').trim();
   const statusBayar = searchParams.get('statusBayar') || 'all';
 
-  const canSeeFinance = user.role === ROLES.OWNER || user.role === ROLES.ADMIN;
+  const canSeeFinance = isOwnerOrAdminRole(user.role);
 
   const orders = await prisma.order.findMany({
     where: {
@@ -22,13 +23,13 @@ export async function GET(req: Request) {
       ...(statusBayar !== 'all' ? { statusBayar } : {}),
       ...(q
         ? {
-            OR: [
-              { nomorOrder: { contains: q, mode: 'insensitive' } },
-              { namaPelanggan: { contains: q, mode: 'insensitive' } },
-              { akunToko: { contains: q, mode: 'insensitive' } },
-              { nomorMarketplace: { contains: q, mode: 'insensitive' } },
-            ],
-          }
+          OR: [
+            { nomorOrder: { contains: q, mode: 'insensitive' } },
+            { namaPelanggan: { contains: q, mode: 'insensitive' } },
+            { akunToko: { contains: q, mode: 'insensitive' } },
+            { nomorMarketplace: { contains: q, mode: 'insensitive' } },
+          ],
+        }
         : {}),
     },
     include: {
@@ -43,15 +44,21 @@ export async function GET(req: Request) {
     ...o,
     items: o.items.map((it) => ({
       ...it,
+      hargaSatuan: canSeeFinance ? it.hargaSatuan : 0,
+      subtotal: canSeeFinance ? it.subtotal : 0,
       fotoDepan: photoMap[it.id]?.fotoDepan || '',
       fotoBelakang: photoMap[it.id]?.fotoBelakang || '',
       fotoKerah: photoMap[it.id]?.fotoKerah || '',
       fotoBawah: photoMap[it.id]?.fotoBawah || '',
     })),
     hargaKotor: canSeeFinance ? o.hargaKotor : null,
+    diskon: canSeeFinance ? o.diskon : null,
+    biayaTambahan: canSeeFinance ? o.biayaTambahan : null,
+    biayaAdminMarketplace: canSeeFinance ? o.biayaAdminMarketplace : null,
     totalTagihan: canSeeFinance ? o.totalTagihan : null,
     totalBayar: canSeeFinance ? o.totalBayar : null,
     sisaTagihan: canSeeFinance ? o.sisaTagihan : null,
+    statusBayar: canSeeFinance ? o.statusBayar : '-',
   }));
 
   return NextResponse.json({ items: safeOrders, canSeeFinance });
@@ -118,8 +125,8 @@ export async function POST(req: Request) {
       totalBayar >= totalTagihan && totalTagihan > 0
         ? 'Lunas'
         : totalBayar > 0
-        ? 'DP / Sebagian'
-        : 'Belum Bayar';
+          ? 'DP / Sebagian'
+          : 'Belum Bayar';
 
     const itemsCreate: Array<{
       id: string;

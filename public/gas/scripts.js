@@ -167,12 +167,16 @@ function extractDriveFileId(url) {
   return '';
 }
 
+function isArteesNextJsRuntime_() {
+  return Boolean(typeof window !== 'undefined' && window.__ARTEES_NEXT_SHIM__ === true);
+}
+
 function resolveArteesImgUrl(url, sz) {
   if (!url) return '';
   var s = String(url).trim();
   if (!s || s.indexOf('data:') === 0 || s.indexOf('blob:') === 0) return s;
   var sizeStr = sz || 'w480';
-  var isGasFrame = (typeof google !== 'undefined' && google.script && google.script.run);
+  var isGasFrame = (!isArteesNextJsRuntime_() && typeof google !== 'undefined' && google.script && google.script.run);
   if (!isGasFrame && window.location && window.location.protocol !== 'file:') {
     var id = extractDriveFileId(s);
     if (id) {
@@ -180,6 +184,14 @@ function resolveArteesImgUrl(url, sz) {
     }
   }
   return s;
+}
+
+function resolveArteesPopupImgUrl_(url, sz) {
+  var resolved = resolveArteesImgUrl(url, sz);
+  if (resolved && resolved.indexOf('/') === 0 && window.location && window.location.origin && window.location.origin !== 'null') {
+    return window.location.origin + resolved;
+  }
+  return resolved;
 }
 
 function handleArteesImgError(imgEl) {
@@ -455,30 +467,29 @@ function initAppSession(user) {
 }
 
 function applyTopAppLogo(logoUrl) {
-  var resolvedLogo = logoUrl || '/gas/logo.svg';
+  var resolvedLogo = logoUrl ? resolveArteesImgUrl(logoUrl, 'w480') : '/gas/logo.svg';
   window.ARTEES_SJ_LOGO_URI = resolvedLogo;
   var loginImg = document.getElementById('loginBrandLogoImg');
-  if (loginImg) loginImg.src = resolvedLogo;
+  if (loginImg) {
+    loginImg.setAttribute('data-public-logo', '1');
+    loginImg.onerror = function() { handleArteesImgError(this); };
+    loginImg.src = resolvedLogo;
+  }
   var badge = document.getElementById('sidebarLogoBadge');
   var img = document.getElementById('sidebarLogoImg');
   var letter = document.getElementById('sidebarLogoLetter');
   var prev = document.getElementById('settingsLogoPreview');
   if (img && letter) {
-    if (logoUrl) {
-      img.src = logoUrl;
-      img.style.display = 'block';
-      letter.style.display = 'none';
-      if (badge) badge.style.background = '#ffffff';
-    } else {
-      img.src = '/gas/logo.svg';
-      img.style.display = 'block';
-      letter.style.display = 'none';
-      if (badge) badge.style.background = '#ffffff';
-    }
+    img.setAttribute('data-public-logo', '1');
+    img.onerror = function() { handleArteesImgError(this); };
+    img.src = resolvedLogo;
+    img.style.display = 'block';
+    letter.style.display = 'none';
+    if (badge) badge.style.background = '#ffffff';
   }
   if (prev) {
     prev.innerHTML = logoUrl
-      ? '<img src="' + escExcelHtml_(logoUrl) + '" style="max-height:64px;max-width:180px;object-fit:contain;border-radius:8px;">'
+      ? '<img src="' + escExcelHtml_(resolvedLogo) + '" data-public-logo="1" onerror="handleArteesImgError(this)" style="max-height:64px;max-width:180px;object-fit:contain;border-radius:8px;">'
       : '<span style="font-size:16px;font-weight:900;color:#4f46e5;">A — Default</span>';
   }
 }
@@ -488,9 +499,10 @@ function applyUserSidebarAvatar_(avatarUrl, displayName) {
   if (!el) return;
   var initial = String(displayName || 'U').trim().charAt(0).toUpperCase() || 'U';
   if (avatarUrl) {
+    var safeAvatar = resolveArteesImgUrl(avatarUrl, 'w200');
     el.style.overflow = 'hidden';
     el.style.padding = '0';
-    el.innerHTML = '<img src="' + escExcelHtml_(avatarUrl) + '" alt="' + escExcelHtml_(initial) + '" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;" onerror="var p=this.parentNode;if(p){p.innerText=\'' + initial.replace(/'/g, '') + '\';}">';
+    el.innerHTML = '<img src="' + escExcelHtml_(safeAvatar) + '" alt="' + escExcelHtml_(initial) + '" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;" onerror="var p=this.parentNode;if(p){p.innerText=\'' + initial.replace(/'/g, '') + '\';}">';
   } else {
     el.innerHTML = '';
     el.innerText = initial;
@@ -521,8 +533,9 @@ function getBusinessProfileConfig_() {
 function applyTopAppSignature(signatureUrl) {
   var prev = document.getElementById('settingsSignaturePreview');
   if (prev) {
-    prev.innerHTML = signatureUrl
-      ? '<img src="' + escExcelHtml_(signatureUrl) + '" style="max-height:64px;max-width:180px;object-fit:contain;border-radius:8px;">'
+    var resolvedSig = signatureUrl ? resolveArteesImgUrl(signatureUrl, 'w480') : '';
+    prev.innerHTML = resolvedSig
+      ? '<img src="' + escExcelHtml_(resolvedSig) + '" onerror="handleArteesImgError(this)" style="max-height:64px;max-width:180px;object-fit:contain;border-radius:8px;">'
       : '<span style="font-size:12px;color:var(--text-muted);font-weight:600;">Belum ada tanda tangan / stempel</span>';
   }
 }
@@ -2959,7 +2972,7 @@ function printMakloonSuratJalan(sjId) {
     '</style></head><body>' +
     '<div class="sj-sheet">' +
       '<div class="sj-top">' +
-        '<div class="sj-brand-box"><img class="sj-logo-img" src="' + ARTEES_SJ_LOGO_URI + '" alt="ARTEES"><div class="sj-brand-name">ARTEES</div></div>' +
+        '<div class="sj-brand-box"><img class="sj-logo-img" src="' + escExcelHtml_(resolveArteesPopupImgUrl_(ARTEES_SJ_LOGO_URI, 'w480')) + '" alt="ARTEES"><div class="sj-brand-name">ARTEES</div></div>' +
         '<div class="sj-title">SURAT JALAN MAKLOON</div>' +
       '</div>' +
       '<div class="sj-meta">' +
@@ -6908,7 +6921,7 @@ function renderJerseyStockMainFromCache_() {
         var safeTitle = String(it.namaModel || '').replace(/'/g, "\\'");
         var safeFoto = String(it.fotoDepan || '').replace(/'/g, "\\'");
         var thumbHtml = it.fotoDepan
-          ? '<img src="' + it.fotoDepan + '" onclick="openReturPhotoPreview(\'' + safeFoto + '\', \'' + safeTitle + '\')" style="width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;cursor:pointer;flex-shrink:0;background:#fff;">'
+          ? '<img src="' + escExcelHtml_(resolveArteesImgUrl(it.fotoDepan, 'w480')) + '" onclick="openReturPhotoPreview(\'' + safeFoto + '\', \'' + safeTitle + '\')" onerror="handleArteesImgError(this)" style="width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;cursor:pointer;flex-shrink:0;background:#fff;">'
           : '<div style="width:44px;height:44px;border-radius:8px;border:1px dashed #cbd5e1;background:#f8fafc;color:#94a3b8;font-size:15px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">👕</div>';
         return '<tr>' +
           '<td><span class="jstock-reseller-badge" style="background:' + rTheme.bg + ';color:' + rTheme.fg + ';border:1px solid ' + rTheme.bd + ';">' + escExcelHtml_(it.reseller || 'ARTEES') + '</span></td>' +
@@ -6944,7 +6957,7 @@ function renderJerseyStockMainFromCache_() {
         var safeModel = String(grp.namaModel || '').replace(/'/g, "\\'");
         var safeFoto = String(grp.fotoDepan || '').replace(/'/g, "\\'");
         var mediaHtml = grp.fotoDepan
-          ? '<img src="' + grp.fotoDepan + '" alt="' + escExcelHtml_(grp.baseKode + ' - ' + grp.namaModel) + '" onclick="openReturPhotoPreview(\'' + safeFoto + '\', \'' + safeModel + '\')">'
+          ? '<img src="' + escExcelHtml_(resolveArteesImgUrl(grp.fotoDepan, 'w480')) + '" alt="' + escExcelHtml_(grp.baseKode + ' - ' + grp.namaModel) + '" onclick="openReturPhotoPreview(\'' + safeFoto + '\', \'' + safeModel + '\')" onerror="handleArteesImgError(this)">'
           : '<div onclick="openReadyJerseyModal(\'' + leadId + '\')" style="text-align:center;color:#94a3b8;padding:16px;"><div style="font-size:34px;">👕</div><div style="font-size:11px;font-weight:700;">Klik Edit untuk upload foto</div></div>';
 
         var sizeRowsHtml = grp.variants.map(function(v) {
@@ -7494,7 +7507,7 @@ function openReadyJerseyModal(barangId, prefillFromId) {
               '<label style="font-size:11px;font-weight:600;display:block;margin-bottom:4px;">Foto Jersey</label>' +
               '<div id="rdyPhotoPreviewBox" onclick="document.getElementById(\'rdyPhotoInput\').click()" style="width:110px;height:110px;border:1.5px dashed #cbd5e1;border-radius:10px;background:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;overflow:hidden;position:relative;">' +
                 (previewFoto
-                  ? '<img src="' + previewFoto + '" style="width:100%;height:100%;object-fit:cover;">'
+                  ? '<img src="' + escExcelHtml_(resolveArteesImgUrl(previewFoto, 'w480')) + '" onerror="handleArteesImgError(this)" style="width:100%;height:100%;object-fit:cover;">'
                   : '<span style="font-size:22px;">📷</span><span style="font-size:10px;color:#64748b;">Upload Foto</span>') +
               '</div>' +
               '<input type="file" id="rdyPhotoInput" accept="image/*" style="display:none;" onchange="handleReadyJerseyPhotoPick_(this)">' +
@@ -7682,7 +7695,7 @@ function renderReturStockTable() {
       var pill = it.status === 'Siap Jual' ? 'success' : (it.status === 'Rusak' ? 'qc' : 'sublim');
       var safeTitle = String(it.namaModel || '').replace(/'/g, "\\'");
       var thumbHtml = it.fotoDepan
-        ? '<img src="' + it.fotoDepan + '" onclick="openReturPhotoPreview(\'' + String(it.fotoDepan).replace(/'/g, "\\'") + '\', \'' + safeTitle + '\')" title="Klik untuk perbesar foto depan" style="width:48px;height:48px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;cursor:pointer;flex-shrink:0;background:#fff;">'
+        ? '<img src="' + escExcelHtml_(resolveArteesImgUrl(it.fotoDepan, 'w480')) + '" onclick="openReturPhotoPreview(\'' + String(it.fotoDepan).replace(/'/g, "\\'") + '\', \'' + safeTitle + '\')" onerror="handleArteesImgError(this)" title="Klik untuk perbesar foto depan" style="width:48px;height:48px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;cursor:pointer;flex-shrink:0;background:#fff;">'
         : '<button type="button" onclick="openUploadReturPhotoModal(\'' + it.returId + '\', \'' + safeTitle + '\')" title="Upload Foto Depan (Maks 1 MB)" style="width:48px;height:48px;border-radius:8px;border:1.5px dashed #cbd5e1;background:#f8fafc;color:#64748b;font-size:10px;cursor:pointer;flex-shrink:0;display:flex;flex-direction:column;align-items:center;justify-content:center;">📷<span>Foto</span></button>';
 
       return '<tr>' +
@@ -7709,11 +7722,12 @@ function renderReturStockTable() {
 }
 
 function openReturPhotoPreview(url, title) {
+  var resolvedUrl = resolveArteesImgUrl(url, 'w1200');
   var html =
     '<div class="modal-card" style="max-width:540px;width:95vw;">' +
       '<div class="modal-header"><h3>🖼️ Foto Depan: ' + (title || 'Produk Retur') + '</h3><button class="btn-icon btn-secondary" onclick="closeModal()">✕</button></div>' +
       '<div class="modal-body" style="text-align:center;background:#f8fafc;">' +
-        '<img src="' + url + '" style="max-width:100%;max-height:68vh;border-radius:12px;object-fit:contain;box-shadow:0 6px 20px rgba(0,0,0,0.1);">' +
+        '<img src="' + escExcelHtml_(resolvedUrl) + '" onerror="handleArteesImgError(this)" style="max-width:100%;max-height:68vh;border-radius:12px;object-fit:contain;box-shadow:0 6px 20px rgba(0,0,0,0.1);">' +
       '</div>' +
     '</div>';
   openModal(html);
@@ -11388,7 +11402,7 @@ function openSlipGajiPrint(slipId) {
   if (!s) return;
   var brandName = (window.cachedAppSettings && window.cachedAppSettings.namaUsaha) || 'ARTEES PRINTING SUBLIME';
   var brandLogoSrc = (window.cachedAppSettings && window.cachedAppSettings.logoUrl) ? window.cachedAppSettings.logoUrl : ARTEES_SJ_LOGO_URI;
-  var brandLogo = '<img src="' + brandLogoSrc + '" style="height:46px;width:46px;object-fit:contain;border-radius:50%;background:#000;display:block;">';
+  var brandLogo = '<img src="' + escExcelHtml_(resolveArteesImgUrl(brandLogoSrc, 'w480')) + '" data-public-logo="1" onerror="handleArteesImgError(this)" style="height:46px;width:46px;object-fit:contain;border-radius:50%;background:#000;display:block;">';
   var isLunas = s.statusBayar === 'Lunas';
 
   var html =
@@ -11989,7 +12003,7 @@ function loadSettingsView(container) {
         '</div>' +
         '<div style="padding:18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;">' +
           '<div id="settingsLogoPreview" style="width:140px;height:72px;border-radius:12px;border:1px dashed #cbd5e1;background:#f8fafc;display:flex;align-items:center;justify-content:center;padding:8px;">' +
-            (window.cachedAppLogoUrl ? '<img src="' + escExcelHtml_(window.cachedAppLogoUrl) + '" style="max-height:58px;max-width:124px;object-fit:contain;border-radius:8px;">' : '<span style="font-size:14px;font-weight:900;color:#4f46e5;">ARTEES™ (Default)</span>') +
+            (window.cachedAppLogoUrl ? '<img src="' + escExcelHtml_(resolveArteesImgUrl(window.cachedAppLogoUrl, 'w480')) + '" data-public-logo="1" onerror="handleArteesImgError(this)" style="max-height:58px;max-width:124px;object-fit:contain;border-radius:8px;">' : '<span style="font-size:14px;font-weight:900;color:#4f46e5;">ARTEES™ (Default)</span>') +
           '</div>' +
           '<div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:180px;">' +
             '<input type="file" id="appLogoFileInput" accept="image/*" class="input-control" style="width:100%;" onchange="handleAppLogoUpload(event)">' +
@@ -12007,7 +12021,7 @@ function loadSettingsView(container) {
         '</div>' +
         '<div style="padding:18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;">' +
           '<div id="settingsSignaturePreview" style="width:140px;height:72px;border-radius:12px;border:1px dashed #cbd5e1;background:#f8fafc;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;">' +
-            (sigUrl ? '<img src="' + escExcelHtml_(sigUrl) + '" style="max-height:58px;max-width:124px;object-fit:contain;border-radius:8px;">' : '<span style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Belum ada tanda tangan / stempel</span>') +
+            (sigUrl ? '<img src="' + escExcelHtml_(resolveArteesImgUrl(sigUrl, 'w480')) + '" onerror="handleArteesImgError(this)" style="max-height:58px;max-width:124px;object-fit:contain;border-radius:8px;">' : '<span style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Belum ada tanda tangan / stempel</span>') +
           '</div>' +
           '<div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:180px;">' +
             '<input type="file" id="appSignatureFileInput" accept="image/*" class="input-control" style="width:100%;" onchange="handleSignatureUpload(event)">' +
@@ -12075,7 +12089,7 @@ function loadSettingsView(container) {
       var u = users[i];
       var initial = String(u.namaLengkap || u.username || 'U').trim().charAt(0).toUpperCase() || 'U';
       var avatarHtml = u.avatarUrl
-        ? '<img src="' + escExcelHtml_(u.avatarUrl) + '" alt="' + escExcelHtml_(initial) + '" style="width:38px;height:38px;border-radius:50%;object-fit:cover;border:2px solid #e2e8f0;display:block;margin:0 auto;">'
+        ? '<img src="' + escExcelHtml_(resolveArteesImgUrl(u.avatarUrl, 'w200')) + '" alt="' + escExcelHtml_(initial) + '" onerror="handleArteesImgError(this)" style="width:38px;height:38px;border-radius:50%;object-fit:cover;border:2px solid #e2e8f0;display:block;margin:0 auto;">'
         : '<div style="width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#4f46e5);color:#fff;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;margin:0 auto;">' + escExcelHtml_(initial) + '</div>';
 
       var pwdCell = '';
@@ -12689,7 +12703,7 @@ function renderMakloonExtraPhotosForm_() {
             list.map(function(ep, idx) {
               return '<div style="background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;">' +
                 '<div style="position:relative;height:95px;background:#f1f5f9;border-radius:6px;overflow:hidden;display:flex;align-items:center;justify-content:center;">' +
-                  '<img src="' + escExcelHtml_(ep.url) + '" style="max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in;" onclick="openLightbox(\'' + escExcelHtml_(ep.url) + '\', \'' + escExcelHtml_(ep.label || ('Panel #' + (idx + 1))) + '\')">' +
+                  '<img src="' + escExcelHtml_(resolveArteesImgUrl(ep.url, 'w480')) + '" onerror="handleArteesImgError(this)" style="max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in;" onclick="openLightbox(\'' + escExcelHtml_(ep.url) + '\', \'' + escExcelHtml_(ep.label || ('Panel #' + (idx + 1))) + '\')">' +
                   '<button type="button" onclick="removeMakloonExtraPhoto_(' + idx + ')" title="Hapus gambar" style="position:absolute;top:4px;right:4px;background:rgba(220,38,38,0.9);color:#fff;border:none;border-radius:50%;width:20px;height:20px;font-size:11px;cursor:pointer;line-height:20px;text-align:center;">✕</button>' +
                 '</div>' +
                 '<input type="text" class="input-control" style="font-size:11px;padding:4px 6px;" value="' + escExcelHtml_(ep.label || '') + '" placeholder="Label panel (mis: Lengan)" oninput="updateMakloonExtraPhotoLabel_(' + idx + ', this.value)">' +
@@ -13582,7 +13596,7 @@ function renderOrderItemPhotoSlot(idx, slot, inputId, label, plusText, imgUrl) {
     '<div style="font-size:10px;color:var(--text-muted);margin-bottom:2px;text-align:center;">' + label + '</div>' +
     '<div class="order-item-photo-preview" onclick="document.getElementById(\'' + inputId + '\').click()">' +
       (imgUrl
-        ? '<img src="' + imgUrl + '">' +
+        ? '<img src="' + escExcelHtml_(resolveArteesImgUrl(imgUrl, 'w480')) + '" onerror="handleArteesImgError(this)">' +
           '<button type="button" onclick="removeItemPhoto(event, ' + idx + ', \'' + slot + '\', \'' + inputId + '\')" title="Hapus gambar" ' +
           'style="position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;border:none;background:rgba(220,38,38,0.92);color:#fff;font-size:11px;font-weight:800;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;box-shadow:0 1px 3px rgba(0,0,0,0.3);">✕</button>'
         : '<span style="font-size:10px;color:var(--primary);font-weight:700;">' + plusText + '</span>') +
@@ -18961,7 +18975,7 @@ function printSuratJalan(noSJ) {
       var ph = function(url, lbl) {
         return '<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px;text-align:center;">' +
           '<div style="font-size:10px;font-weight:bold;margin-bottom:4px;">' + lbl + '</div>' +
-          (url ? '<img src="' + url + '" style="width:100%;height:130px;object-fit:contain;background:#f8fafc;border-radius:4px;">' : '<div style="height:130px;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#94a3b8;font-size:11px;">Tidak ada foto</div>') +
+          (url ? '<img src="' + escExcelHtml_(resolveArteesPopupImgUrl_(url, 'w600')) + '" style="width:100%;height:130px;object-fit:contain;background:#f8fafc;border-radius:4px;">' : '<div style="height:130px;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#94a3b8;font-size:11px;">Tidak ada foto</div>') +
         '</div>';
       };
       return '<div style="border:1.5px solid #0f172a;border-radius:8px;padding:12px;margin:12px 0;page-break-inside:avoid;">' +
@@ -19020,7 +19034,7 @@ function printSuratJalan(noSJ) {
       '<div class="sj-top">' +
         '<div class="sj-brand-wrap">' +
           '<div class="sj-brand-box">' +
-            '<img class="sj-logo-img" src="' + ARTEES_SJ_LOGO_URI + '" alt="ARTEES">' +
+            '<img class="sj-logo-img" src="' + escExcelHtml_(resolveArteesPopupImgUrl_(ARTEES_SJ_LOGO_URI, 'w480')) + '" alt="ARTEES">' +
             '<div class="sj-brand-sep"></div>' +
             '<div class="sj-brand-name">ARTEES</div>' +
           '</div>' +
@@ -19973,7 +19987,7 @@ function printInvoiceJahitSabtu() {
   var konvDisplay = selKonvKeys.length === 1 ? selKonvKeys[0] : ((konv === 'all') ? 'Semua Mitra Konveksi' : konv);
   var bp = getBusinessProfileConfig_();
   var sigImgHtml = window.cachedSignatureUrl
-    ? '<div style="height:54px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;"><img src="' + escExcelHtml_(window.cachedSignatureUrl) + '" style="max-height:50px;max-width:155px;object-fit:contain;"></div>'
+    ? '<div style="height:54px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;"><img src="' + escExcelHtml_(resolveArteesImgUrl(window.cachedSignatureUrl, 'w480')) + '" onerror="handleArteesImgError(this)" style="max-height:50px;max-width:155px;object-fit:contain;"></div>'
     : '<div style="height:42px;"></div>';
 
   var invHtml =
@@ -22145,7 +22159,7 @@ function openOrderJobsheetPDF(orderId) {
       return '<div style="border:1px solid #cbd5e1;border-radius:6px;background:#ffffff;overflow:hidden;display:flex;flex-direction:column;">' +
         '<div style="background:#f1f5f9;padding:4px 8px;font-size:9px;font-weight:800;letter-spacing:0.6px;color:#0f172a;border-bottom:1px solid #cbd5e1;text-transform:uppercase;">' + title + '</div>' +
         '<div style="height:175px;display:flex;align-items:center;justify-content:center;background:#ffffff;padding:6px;">' +
-          (url ? '<img src="' + url + '" style="max-width:100%;max-height:100%;object-fit:contain;">' : '<span style="font-size:10px;color:#94a3b8;">NO IMAGE</span>') +
+          (url ? '<img src="' + escExcelHtml_(resolveArteesPopupImgUrl_(url, 'w800')) + '" style="max-width:100%;max-height:100%;object-fit:contain;">' : '<span style="font-size:10px;color:#94a3b8;">NO IMAGE</span>') +
         '</div>' +
       '</div>';
     }
@@ -23084,7 +23098,7 @@ function openMakloonInvoicePrint(makloonId) {
   var brandName = (window.cachedAppSettings && window.cachedAppSettings.namaUsaha) || 'ARTEES SUBLIM & KONVEKSI';
   var brandSub = (window.cachedAppSettings && window.cachedAppSettings.tagline) || 'Digital Sublimation Printing & Sportswear Production';
   var brandLogoSrc = (window.cachedAppSettings && window.cachedAppSettings.logoUrl) ? window.cachedAppSettings.logoUrl : ARTEES_SJ_LOGO_URI;
-  var brandLogo = '<img src="' + brandLogoSrc + '" style="height:50px;width:50px;object-fit:contain;border-radius:50%;background:#000;display:block;">';
+  var brandLogo = '<img src="' + escExcelHtml_(resolveArteesImgUrl(brandLogoSrc, 'w480')) + '" data-public-logo="1" onerror="handleArteesImgError(this)" style="height:50px;width:50px;object-fit:contain;border-radius:50%;background:#000;display:block;">';
   var stColor = m.statusBayar === 'Lunas' ? '#16a34a' : (m.statusBayar === 'DP' ? '#d97706' : '#dc2626');
   var stBg = m.statusBayar === 'Lunas' ? '#dcfce7' : (m.statusBayar === 'DP' ? '#fef3c7' : '#fee2e2');
 
@@ -23213,7 +23227,7 @@ function openCustomerInvoicePDF(orderId) {
     var sisaVal = parseFloat(ord.sisaTagihan) || 0;
     var bp = getBusinessProfileConfig_();
     var sigImgHtml = window.cachedSignatureUrl
-      ? '<div style="height:54px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;"><img src="' + escExcelHtml_(window.cachedSignatureUrl) + '" style="max-height:50px;max-width:155px;object-fit:contain;"></div>'
+      ? '<div style="height:54px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;"><img src="' + escExcelHtml_(resolveArteesImgUrl(window.cachedSignatureUrl, 'w480')) + '" onerror="handleArteesImgError(this)" style="max-height:50px;max-width:155px;object-fit:contain;"></div>'
       : '<div style="height:42px;"></div>';
 
     var invHtml =

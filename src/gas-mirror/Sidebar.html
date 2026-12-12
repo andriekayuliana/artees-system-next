@@ -3,7 +3,7 @@
   <a class="sidebar-header" id="sidebarHomeLink" href="/dashboard" onclick="return navigateHome(event)"
     style="text-decoration:none;color:inherit;cursor:pointer;" title="Kembali ke Beranda (Home)">
     <div class="logo-badge" id="sidebarLogoBadge" style="overflow:hidden;">
-      <img id="sidebarLogoImg" src="/gas/logo.svg" alt="Logo" onerror="this.src='/gas/logo.svg'"
+      <img id="sidebarLogoImg" src="/gas/logo.svg" alt="Logo" data-public-logo="1" onerror="if(typeof handleArteesImgError==='function'){handleArteesImgError(this)}else{this.src='/gas/logo.svg'}"
         style="display:block;width:100%;height:100%;object-fit:contain;background:#fff;padding:2px;border-radius:10px;">
       <span id="sidebarLogoLetter" style="display:none;">A</span>
     </div>
