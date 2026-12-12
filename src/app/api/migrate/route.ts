@@ -67,6 +67,7 @@ export async function POST(req: Request) {
     const cuttingMap: Record<string, boolean> = flags.cutting || {};
     const makloonPartsMap: Record<string, unknown> = flags.makloonParts || {};
     const userPassMap: Record<string, string> = flags.userPassMap || {};
+    void userPassMap;
 
     const stats: Record<string, number> = {};
 
@@ -79,7 +80,7 @@ export async function POST(req: Request) {
           id: str(r[0]),
           username: uname,
           passwordHash: str(r[2]),
-          loginPwdRef: userPassMap[uname] || null,
+          loginPwdRef: null,
           namaLengkap: str(r[3], uname),
           nomorHp: str(r[4], '-'),
           departemen: str(r[5], 'Operasional'),
@@ -95,7 +96,7 @@ export async function POST(req: Request) {
         create: u,
         update: {
           passwordHash: u.passwordHash,
-          loginPwdRef: u.loginPwdRef ?? undefined,
+          loginPwdRef: null,
           namaLengkap: u.namaLengkap,
           nomorHp: u.nomorHp,
           departemen: u.departemen,

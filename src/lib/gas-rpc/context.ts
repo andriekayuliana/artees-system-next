@@ -1,8 +1,13 @@
 import { SignJWT, jwtVerify } from 'jose';
-import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
-import { getAuthSecretKey, isUserActiveInDb } from '@/lib/auth';
+import {
+  getAuthSecretKey,
+  isUserActiveInDb,
+  hashGasPassword,
+  hashPasswordBcrypt,
+  isBcryptHash,
+  verifyPassword,
+} from '@/lib/auth';
 import { invalidateServerMicroCache } from './mediaCache';
 
 export const ROLES = {
@@ -27,19 +32,9 @@ export type GasUser = {
   loginAt?: string;
 };
 
-const GAS_AUTH_SALT = 'artees_salt_2026';
+export { hashGasPassword, hashPasswordBcrypt, isBcryptHash };
 
-export function hashGasPassword(password: string): string {
-  return crypto.createHash('sha256').update(password + GAS_AUTH_SALT).digest('base64');
-}
-
-export async function verifyUserPassword(plain: string, storedHash: string): Promise<boolean> {
-  if (!plain || !storedHash) return false;
-  if (storedHash.startsWith('$2a$') || storedHash.startsWith('$2b$') || storedHash.startsWith('$2y$')) {
-    return bcrypt.compare(plain, storedHash);
-  }
-  return hashGasPassword(plain) === storedHash;
-}
+export const verifyUserPassword = verifyPassword;
 
 export async function signGasToken(profile: GasUser): Promise<string> {
   return new SignJWT({ ...profile })

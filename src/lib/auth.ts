@@ -26,6 +26,7 @@ export type SessionUser = {
 
 const COOKIE_NAME = 'artees_session';
 const GAS_AUTH_SALT = 'artees_salt_2026';
+export const BCRYPT_COST = 10;
 const DEV_FALLBACK_SECRET = 'artees-dev-fallback-secret-change-in-prod-32chars';
 const USER_ACTIVE_TTL_MS = 30_000;
 const USER_ACTIVE_CACHE_MAX = 500;
@@ -92,16 +93,95 @@ export function hashGasPassword(password: string): string {
   return crypto.createHash('sha256').update(password + GAS_AUTH_SALT).digest('base64');
 }
 
-export async function hashPasswordBcrypt(password: string): Promise<string> {
-  return bcrypt.hash(password, 10);
+/** Returns true when storedHash uses the bcrypt format ($2a$/$2b$/$2y$). */
+export function isBcryptHash(storedHash?: string | null): boolean {
+  const s = String(storedHash || '');
+  return s.startsWith('$2a$') || s.startsWith('$2b$') || s.startsWith('$2y$');
 }
 
+export async function hashPasswordBcrypt(password: string): Promise<string> {
+  return bcrypt.hash(password, BCRYPT_COST);
+}
+
+/** Verifies plain password against bcrypt or legacy salted SHA-256 hash using timing-safe equality. */
 export async function verifyPassword(plain: string, storedHash: string): Promise<boolean> {
   if (!plain || !storedHash) return false;
-  if (storedHash.startsWith('$2a$') || storedHash.startsWith('$2b$') || storedHash.startsWith('$2y$')) {
+  if (isBcryptHash(storedHash)) {
     return bcrypt.compare(plain, storedHash);
   }
-  return hashGasPassword(plain) === storedHash;
+  const actualBuf = Buffer.from(hashGasPassword(plain), 'utf8');
+  const expectedBuf = Buffer.from(storedHash, 'utf8');
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+/** Generates a cryptographically strong unbiased random temporary password (min 12 chars). */
+export function generateStrongTempPassword(length = 12): string {
+  const targetLen = Math.max(12, length);
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%*-_';
+  const all = upper + lower + digits + symbols;
+
+  const pickChar = (alphabet: string): string => {
+    const limit = Math.floor(256 / alphabet.length) * alphabet.length;
+    while (true) {
+      const byte = crypto.randomBytes(1)[0];
+      if (byte < limit) return alphabet[byte % alphabet.length];
+    }
+  };
+
+  const chars = [pickChar(upper), pickChar(lower), pickChar(digits), pickChar(symbols)];
+  while (chars.length < targetLen) {
+    chars.push(pickChar(all));
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const limit = Math.floor(256 / (i + 1)) * (i + 1);
+    let rand = 256;
+    while (rand >= limit) {
+      rand = crypto.randomBytes(1)[0];
+    }
+    const j = rand % (i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
+/**
+ * Updates lastLogin and non-blockingly upgrades legacy SHA-256 hashes to bcrypt
+ * while clearing any leftover plaintext loginPwdRef. Failures never lock out valid logins.
+ */
+export async function completeLoginSecurityUpdate(
+  user: { id: string; passwordHash: string; loginPwdRef: string | null },
+  plainPassword: string,
+  nowStr: string
+): Promise<void> {
+  const needsBcrypt = !isBcryptHash(user.passwordHash);
+  let upgradedHash: string | undefined;
+
+  if (needsBcrypt) {
+    try {
+      upgradedHash = await hashPasswordBcrypt(plainPassword);
+    } catch {
+      console.warn('[AuthBcryptUpgradeFallback] Hash upgrade skipped for user:', user.id);
+    }
+  }
+
+  try {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        lastLogin: nowStr,
+        ...(upgradedHash ? { passwordHash: upgradedHash } : {}),
+        ...(user.loginPwdRef !== null || upgradedHash ? { loginPwdRef: null } : {}),
+      },
+    });
+  } catch {
+    console.warn('[AuthLoginUpdateFallback] Failed to persist login security update for user:', user.id);
+  }
 }
 
 /** Returns the HS256 signing key, failing closed in production when AUTH_SECRET is missing or < 32 chars. */

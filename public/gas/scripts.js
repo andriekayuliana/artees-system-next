@@ -12064,7 +12064,7 @@ function loadSettingsView(container) {
       '<th>Nama Lengkap</th>' +
       '<th>Departemen</th>' +
       '<th>Role</th>' +
-      (isOwner ? '<th>Password Login (Khusus Owner)</th>' : '') +
+      (isOwner ? '<th>Keamanan &amp; Reset Sandi</th>' : '') +
       '<th>Login Terakhir</th>' +
       '<th>Status</th>' +
       '<th>Aksi</th>' +
@@ -12072,7 +12072,6 @@ function loadSettingsView(container) {
 
     for (var i = 0; i < users.length; i++) {
       var u = users[i];
-      var pwdTxt = u.loginPassword || '';
       var initial = String(u.namaLengkap || u.username || 'U').trim().charAt(0).toUpperCase() || 'U';
       var avatarHtml = u.avatarUrl
         ? '<img src="' + escExcelHtml_(u.avatarUrl) + '" alt="' + escExcelHtml_(initial) + '" style="width:38px;height:38px;border-radius:50%;object-fit:cover;border:2px solid #e2e8f0;display:block;margin:0 auto;">'
@@ -12080,13 +12079,14 @@ function loadSettingsView(container) {
 
       var pwdCell = '';
       if (isOwner) {
+        var algoBadge = u.hasBcrypt
+          ? '<span class="status-pill success" style="font-size:10px;padding:2px 6px;">Bcrypt</span>'
+          : '<span class="status-pill neutral" style="font-size:10px;padding:2px 6px;" title="Akan otomatis ditingkatkan ke Bcrypt saat pengguna login">SHA-256</span>';
         pwdCell = '<td>' +
-          (pwdTxt
-            ? '<div style="display:inline-flex;align-items:center;gap:6px;background:#f1f5f9;padding:3px 8px;border-radius:6px;">' +
-                '<code id="pwdMask_' + i + '" data-pwd="' + pwdTxt.replace(/"/g, '&quot;') + '" data-shown="0" style="font-size:12px;">••••••</code>' +
-                '<button type="button" class="btn btn-secondary btn-sm" style="padding:1px 6px;font-size:11px;" onclick="toggleUserPwdReveal(' + i + ')" title="Tampilkan / Sembunyikan">👁</button>' +
-              '</div>'
-            : '<small style="color:var(--text-muted);font-style:italic;">Edit sandi untuk catat</small>') +
+          '<div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+            algoBadge +
+            '<button type="button" class="btn btn-secondary btn-sm" style="padding:2px 8px;font-size:11px;color:#b45309;border-color:#fde68a;background:#fffbeb;font-weight:700;" data-uid="' + escExcelHtml_(u.userId) + '" data-uname="' + escExcelHtml_(u.username) + '" onclick="handleQuickResetUserPassword(this)" title="Buat sandi acak baru satu kali (Khusus Owner)">🔄 Reset Sandi Cepat</button>' +
+          '</div>' +
         '</td>';
       }
       html += '<tr>' +
@@ -12194,17 +12194,60 @@ function handleResetSignatureLogo() {
   });
 }
 
-function toggleUserPwdReveal(idx) {
-  var el = document.getElementById('pwdMask_' + idx);
+function copyTempPasswordValue_() {
+  var el = document.getElementById('tempPwdDisplayBox');
   if (!el) return;
-  var shown = el.getAttribute('data-shown') === '1';
-  if (shown) {
-    el.textContent = '••••••';
-    el.setAttribute('data-shown', '0');
+  var txt = el.textContent || '';
+  if (!txt) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(function() {
+      showToast('Sandi sementara berhasil disalin ke clipboard.', 'success');
+    }).catch(function() {
+      showToast('Salin sandi secara manual dari kotak di layar.', 'info');
+    });
   } else {
-    el.textContent = el.getAttribute('data-pwd') || '';
-    el.setAttribute('data-shown', '1');
+    showToast('Salin sandi secara manual dari kotak di layar.', 'info');
   }
+}
+
+function showTempPasswordModal_(username, tempPassword, subtitleText) {
+  openModal(
+    '<div class="modal-header">' +
+      '<h3>🔑 Sandi Sementara Akun (' + escExcelHtml_(username) + ')</h3>' +
+      '<button type="button" class="btn-icon" onclick="closeModal()">✕</button>' +
+    '</div>' +
+    '<div class="modal-body">' +
+      '<p style="margin:0 0 10px;font-size:13px;">' + escExcelHtml_(subtitleText || 'Sandi sementara berhasil dibuat:') + '</p>' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;padding:12px 14px;margin-bottom:10px;">' +
+        '<code id="tempPwdDisplayBox" style="font-size:16px;font-weight:800;letter-spacing:0.5px;color:#0f172a;user-select:all;">' + escExcelHtml_(tempPassword) + '</code>' +
+        '<button type="button" class="btn btn-primary btn-sm" onclick="copyTempPasswordValue_()">📋 Salin Sandi</button>' +
+      '</div>' +
+      '<div style="background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.5;">' +
+        '<strong>Penting:</strong> Sandi ini hanya ditampilkan <strong>satu kali</strong> dan tidak disimpan dalam bentuk teks terbuka di server. Segera salin dan kirim ke petugas terkait.' +
+      '</div>' +
+    '</div>' +
+    '<div class="modal-footer">' +
+      '<button type="button" class="btn btn-primary" onclick="closeModal()">Saya Sudah Menyalin</button>' +
+    '</div>'
+  );
+}
+
+function handleQuickResetUserPassword(btnEl) {
+  var userId = btnEl && btnEl.getAttribute ? btnEl.getAttribute('data-uid') : '';
+  var username = btnEl && btnEl.getAttribute ? btnEl.getAttribute('data-uname') : '';
+  if (!userId) return;
+  if (!confirm('Reset sandi sementara untuk akun "' + username + '"? Sandi lama akan langsung diganti dengan sandi acak kuat.')) {
+    return;
+  }
+  callBackend('apiResetUserPassword', { userId: userId }, btnEl).then(function(res) {
+    if (res && res.tempPassword) {
+      loadSettingsView(document.getElementById('viewContainer'));
+      showTempPasswordModal_(res.username || username, res.tempPassword, 'Reset sandi berhasil. Berikan sandi acak berikut kepada petugas:');
+    } else {
+      showToast((res && res.message) || 'Reset sandi selesai.', 'success');
+      loadSettingsView(document.getElementById('viewContainer'));
+    }
+  });
 }
 
 function handleAppLogoUpload(event) {
@@ -17201,8 +17244,8 @@ function openUserModal(userId) {
           '</div>' +
         '</div>' +
         '<div class="form-group">' +
-          '<label>' + (isEdit ? 'Password Login Baru (Opsional)' : 'Password Login') + '</label>' +
-          '<input type="text" id="usrPassword" class="input-control" value="' + (isEdit && u.loginPassword ? String(u.loginPassword).replace(/"/g, '&quot;') : '') + '" placeholder="' + (isEdit ? 'Kosongkan jika tidak ingin mengganti password' : 'Kosongkan untuk password default') + '">' +
+          '<label>' + (isEdit ? 'Password Login Baru (Opsional)' : 'Password Login (Opsional)') + '</label>' +
+          '<input type="password" id="usrPassword" class="input-control" value="" autocomplete="new-password" placeholder="' + (isEdit ? 'Kosongkan jika tidak ingin mengganti password' : 'Kosongkan untuk buat sandi acak otomatis (min. 12 karakter)') + '">' +
         '</div>' +
       '</div>' +
       '<div class="modal-footer">' +
@@ -17272,6 +17315,9 @@ function handleSaveUser(e, userId) {
     showToast(res.message || 'Data pengguna berhasil disimpan!', 'success');
     closeModal();
     loadSettingsView(document.getElementById('viewContainer'));
+    if (res && res.tempPassword) {
+      showTempPasswordModal_(payload.username, res.tempPassword, 'Akun baru berhasil dibuat dengan sandi acak otomatis:');
+    }
   });
 }
 

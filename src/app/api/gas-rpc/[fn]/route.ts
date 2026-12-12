@@ -11,6 +11,7 @@ import {
   handleChangePassword,
   handleGetUsers,
   handleSaveUser,
+  handleResetUserPassword,
   handleDeleteUser,
   handleGetTeamChatContacts,
   handleGetAppBranding,
@@ -155,6 +156,7 @@ import { ensureSeedUsers } from '@/lib/seed';
 
 const MUTATION_DOMAIN_MAP: Record<string, SyncDomainKey[]> = {
   apiSaveUser: ['master'],
+  apiResetUserPassword: ['master'],
   apiSaveUserAvatar: ['master'],
   apiDeleteUser: ['master'],
   apiChangePassword: ['master'],
@@ -319,6 +321,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ fn:
       case 'apiSaveUser':
         result = await handleSaveUser(param, token, cookieUser);
         break;
+      case 'apiResetUserPassword': {
+        const targetId = typeof param === 'object' && param !== null ? String((param as { userId?: string }).userId || '') : String(param || args[0] || '');
+        result = await handleResetUserPassword(targetId, token, cookieUser);
+        break;
+      }
       case 'apiSaveUserAvatar':
         result = await handleSaveUserAvatar(param, token, cookieUser);
         break;

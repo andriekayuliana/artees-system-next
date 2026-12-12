@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { ensureSeedUsers } from '@/lib/seed';
-import { SESSION_COOKIE_NAME, getSessionCookieOptions, signSessionToken, verifyPassword, invalidateUserStatusCache } from '@/lib/auth';
+import { SESSION_COOKIE_NAME, getSessionCookieOptions, signSessionToken, verifyPassword, invalidateUserStatusCache, completeLoginSecurityUpdate } from '@/lib/auth';
 import {
   extractTrustedClientIp,
   checkLoginRateLimit,
@@ -46,10 +46,7 @@ export async function POST(req: Request) {
     invalidateUserStatusCache(user.id);
 
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { lastLogin: now },
-    });
+    await completeLoginSecurityUpdate(user, password, now);
 
     const profile = {
       userId: user.id,

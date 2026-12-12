@@ -2,6 +2,10 @@ import { prisma } from '@/lib/prisma';
 import {
   isUserActiveInDb,
   invalidateUserStatusCache,
+  completeLoginSecurityUpdate,
+  generateStrongTempPassword,
+  hashPasswordBcrypt,
+  isBcryptHash,
 } from '@/lib/auth';
 import {
   checkLoginRateLimit,
@@ -12,7 +16,6 @@ import {
   GasUser,
   formatWibDateTime,
   formatWibCompactDate,
-  hashGasPassword,
   verifyUserPassword,
   signGasToken,
   verifyGasToken,
@@ -104,10 +107,7 @@ export async function handleAuthLogin(username: string, password: string, client
   invalidateUserStatusCache(user.id);
 
   const nowStr = formatWibDateTime();
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { lastLogin: nowStr, loginPwdRef: password },
-  });
+  await completeLoginSecurityUpdate(user, password, nowStr);
 
   const avatarMap = await getUserAvatarMetaMap();
   const sessionProfile: GasUser & { avatarUrl?: string } = {
@@ -166,11 +166,17 @@ export async function handleChangePassword(
   const ok = await verifyUserPassword(oldPass, dbUser.passwordHash);
   if (!ok) return { success: false, message: 'Password lama salah.' };
 
+  const cleanNew = String(newPass || '');
+  if (cleanNew.trim().length < 6) {
+    return { success: false, message: 'Password baru minimal 6 karakter.' };
+  }
+
+  const newBcryptHash = await hashPasswordBcrypt(cleanNew);
   await prisma.user.update({
     where: { id: userId },
-    data: { passwordHash: hashGasPassword(newPass), loginPwdRef: newPass },
+    data: { passwordHash: newBcryptHash, loginPwdRef: null },
   });
-  await logGasActivity(user.userId, user.username, 'Ubah Password', 'Users', userId, 'Hash Lama', 'Hash Baru', 'Pengguna mengganti sandi mandiri');
+  await logGasActivity(user.userId, user.username, 'Ubah Password', 'Users', userId, 'Hash Lama', 'Bcrypt', 'Pengguna mengganti sandi mandiri');
   return { success: true, message: 'Password berhasil diubah!' };
 }
 
@@ -240,7 +246,7 @@ export async function handleGetUsers(token?: string | null, cookieUser?: GasUser
       avatarUrl: avatarMap[u.id] || '',
     };
     if (isOwner) {
-      obj.loginPassword = u.loginPwdRef || '';
+      obj.hasBcrypt = isBcryptHash(u.passwordHash);
     }
     return obj;
   });
@@ -256,7 +262,8 @@ export async function handleSaveUser(userData: any, token?: string | null, cooki
   if (userData?.userId) {
     const existing = await prisma.user.findUnique({ where: { id: userData.userId } });
     if (!existing) return { success: false, message: 'ID pengguna tidak ditemukan.' };
-    const pwd = userData.password && String(userData.password).trim() !== '' ? String(userData.password) : null;
+    const pwd = userData.password && String(userData.password).trim() !== '' ? String(userData.password).trim() : null;
+    const pwdHash = pwd ? await hashPasswordBcrypt(pwd) : undefined;
     await prisma.user.update({
       where: { id: userData.userId },
       data: {
@@ -265,9 +272,11 @@ export async function handleSaveUser(userData: any, token?: string | null, cooki
         departemen: userData.departemen ?? existing.departemen,
         role: userData.role ?? existing.role,
         status: userData.status ?? existing.status,
-        ...(pwd ? { passwordHash: hashGasPassword(pwd), loginPwdRef: pwd } : {}),
+        loginPwdRef: null,
+        ...(pwdHash ? { passwordHash: pwdHash } : {}),
       },
     });
+    invalidateUserStatusCache(userData.userId);
     let avatarUrl: string | undefined;
     if (userData?.resetAvatar) {
       await prisma.appSetting.deleteMany({ where: { key: `USER_AVATAR_${userData.userId}` } });
@@ -277,7 +286,7 @@ export async function handleSaveUser(userData: any, token?: string | null, cooki
       await setSettingJson(`USER_AVATAR_${userData.userId}`, dataUri);
       avatarUrl = dehydrateRawPhotoValue(dataUri, { type: 'avatar', id: userData.userId });
     }
-    await logGasActivity(user.userId, user.username, 'Edit Pengguna', 'Users', userData.userId, '-', existing.username, 'Update profil pengguna');
+    await logGasActivity(user.userId, user.username, 'Edit Pengguna', 'Users', userData.userId, '-', existing.username, pwdHash ? 'Update profil & sandi bcrypt pengguna' : 'Update profil pengguna');
     return { success: true, userId: userData.userId, avatarUrl, message: 'Data pengguna berhasil diperbarui.' };
   }
 
@@ -288,13 +297,16 @@ export async function handleSaveUser(userData: any, token?: string | null, cooki
 
   const count = await prisma.user.count();
   const newId = 'USR-' + formatWibCompactDate() + '-' + String(count + 1).padStart(3, '0');
-  const initPass = userData.password || 'artees123';
+  const providedPass = userData.password && String(userData.password).trim() !== '' ? String(userData.password).trim() : '';
+  const generatedPass = providedPass ? '' : generateStrongTempPassword(12);
+  const initPass = providedPass || generatedPass;
+  const initHash = await hashPasswordBcrypt(initPass);
   await prisma.user.create({
     data: {
       id: newId,
       username: uname,
-      passwordHash: hashGasPassword(initPass),
-      loginPwdRef: initPass,
+      passwordHash: initHash,
+      loginPwdRef: null,
       namaLengkap: userData.namaLengkap || uname,
       nomorHp: userData.nomorHp || '-',
       departemen: userData.departemen || 'Umum',
@@ -311,7 +323,63 @@ export async function handleSaveUser(userData: any, token?: string | null, cooki
     newAvatarUrl = dehydrateRawPhotoValue(dataUri, { type: 'avatar', id: newId });
   }
   await logGasActivity(user.userId, user.username, 'Tambah Pengguna', 'Users', newId, '-', uname, 'Membuat akun baru');
-  return { success: true, userId: newId, avatarUrl: newAvatarUrl, message: 'Pengguna baru berhasil ditambahkan dengan ID: ' + newId };
+  return {
+    success: true,
+    userId: newId,
+    avatarUrl: newAvatarUrl,
+    ...(generatedPass ? { tempPassword: generatedPass } : {}),
+    message: 'Pengguna baru berhasil ditambahkan dengan ID: ' + newId,
+  };
+}
+
+/**
+ * Generates a cryptographically strong temporary password (Owner-only), stores only its
+ * bcrypt hash, clears loginPwdRef, logs the reset event without logging secrets, and
+ * returns the one-time password to the Owner UI.
+ */
+export async function handleResetUserPassword(targetUserId: string, token?: string | null, cookieUser?: GasUser | null) {
+  const user = await requireGasUser(token, cookieUser);
+  if (!isOwnerRole(user.role)) {
+    throw new Error('Akses ditolak: Hanya Owner yang berhak melakukan Reset Sandi Cepat.');
+  }
+
+  const id = String(targetUserId || '').trim();
+  if (!id) throw new Error('ID pengguna wajib diisi.');
+
+  const target = await prisma.user.findUnique({
+    where: { id },
+    select: { id: true, username: true, namaLengkap: true },
+  });
+  if (!target) throw new Error('Akun pengguna tidak ditemukan.');
+
+  const tempPassword = generateStrongTempPassword(12);
+  const newHash = await hashPasswordBcrypt(tempPassword);
+
+  await prisma.user.update({
+    where: { id: target.id },
+    data: { passwordHash: newHash, loginPwdRef: null },
+  });
+  invalidateUserStatusCache(target.id);
+
+  await logGasActivity(
+    user.userId,
+    user.username,
+    'Reset Sandi Cepat',
+    'Users',
+    target.id,
+    '-',
+    target.username,
+    `Owner mereset sandi sementara untuk akun ${target.username}`
+  );
+
+  return {
+    success: true,
+    userId: target.id,
+    username: target.username,
+    namaLengkap: target.namaLengkap,
+    tempPassword,
+    message: `Sandi baru untuk ${target.username} berhasil dibuat (hanya ditampilkan satu kali).`,
+  };
 }
 
 export async function handleSaveUserAvatar(payload: any, token?: string | null, cookieUser?: GasUser | null) {
